@@ -176,6 +176,17 @@ export function compactHistory(messages: readonly Message[]): Message[] {
 }
 
 /**
+ * Which questions `compactHistory` keeps, by their place among the questions
+ * asked (0 for the first): every answered one, and the last. What the panel
+ * keeps beside the conversation by question (its offers) is renumbered with it.
+ */
+export function keptQuestions(messages: readonly Message[]): number[] {
+  const at = messages.map((m, i) => (isQuestion(m) ? i : -1)).filter((i) => i >= 0);
+  const lastQ = at[at.length - 1] ?? 0;
+  return at.flatMap((i, n) => (i >= lastQ || answerAfter(messages, i, lastQ) ? [n] : []));
+}
+
+/**
  * The answer given to the question at `i`, before index `end`: the text of an
  * assistant turn that asked for no tools. A turn that asked for tools is
  * narration ("Let me check."), never the answer, so a question whose last step

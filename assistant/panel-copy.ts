@@ -3,14 +3,39 @@ import type { LlmRedactionKind } from "../llm/input-gate";
 import type { Message } from "./conversation";
 import { ASSISTANT_MODEL_NOT_APPROVED_MESSAGE, MODEL_NOT_APPROVED_MESSAGE, MODEL_NOT_APPROVED_STATUS } from "./approved-models";
 import { ASSISTANT_DEFAULT_NAME } from "./withheld";
+import { MAX_OFFERS_KEPT, toOffer, type AssistantOffer } from "./offers";
 
 // The Ask the Hub panel's pure half: what it stores for the tab, how it reads
 // that back, and the words it shows when a step fails. Kept out of the React
 // file so a hub's server code and its tests can use it without a DOM.
 
-/** What the panel keeps for the tab: the conversation and the Hub links tools returned in it. */
-export type StoredConversation = { messages: Message[]; links: string[] };
+/**
+ * An offer as the panel keeps it: under which question it came (its place
+ * among the questions asked, 0 for the first) and whether a form has taken it.
+ */
+export type StoredOffer = AssistantOffer & { q: number; added?: true };
+
+/**
+ * What the panel keeps for the tab: the conversation, the Hub links tools
+ * returned in it and (v0.43.0) the wording offered in it. `offers` is absent
+ * in a conversation stored before v0.43.0 and in one with none.
+ */
+export type StoredConversation = { messages: Message[]; links: string[]; offers?: StoredOffer[] };
 export const EMPTY_CONVERSATION: StoredConversation = { messages: [], links: [] };
+
+/**
+ * Offers after the conversation was compacted: `kept` is `keptQuestions` of
+ * the conversation before compaction. An offer under a question that was
+ * dropped goes with it; the newest MAX_OFFERS_KEPT stay.
+ */
+export function renumberOffers(offers: readonly StoredOffer[], kept: readonly number[]): StoredOffer[] {
+  const out: StoredOffer[] = [];
+  for (const o of offers) {
+    const q = kept.indexOf(o.q);
+    if (q >= 0) out.push({ ...o, q });
+  }
+  return out.slice(-MAX_OFFERS_KEPT);
+}
 
 /** The remembered-view key for one role's conversation; Sign Out clears every `sf.view.*` key. */
 export const conversationKey = (role: string) => `assistant.${role}`;
@@ -78,7 +103,17 @@ export function readStoredConversation(initial: StoredConversation, value: unkno
   const v = value as Partial<StoredConversation>;
   if (!Array.isArray(v.messages) || !Array.isArray(v.links)) return initial;
   if (!v.messages.every(messageOk)) return initial;
-  return { messages: v.messages as Message[], links: v.links.filter((l): l is string => typeof l === "string") };
+  const offers: StoredOffer[] = [];
+  for (const raw of Array.isArray(v.offers) ? v.offers.slice(-MAX_OFFERS_KEPT) : []) {
+    const r = raw as Partial<StoredOffer> | null;
+    const offer = r && typeof r.id === "string" && r.id.length <= 200 ? toOffer(r, r.id) : null;
+    if (offer && Number.isInteger(r!.q) && (r!.q as number) >= 0) offers.push({ ...offer, q: r!.q as number, ...(r!.added === true ? { added: true as const } : {}) });
+  }
+  return {
+    messages: v.messages as Message[],
+    links: v.links.filter((l): l is string => typeof l === "string"),
+    ...(offers.length > 0 ? { offers } : {}),
+  };
 }
 
 /** The header trigger: the header's one filled control, the primary button's

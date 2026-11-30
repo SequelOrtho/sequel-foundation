@@ -18,6 +18,7 @@ export {
   parseConversation,
   answerText,
   compactHistory,
+  keptQuestions,
   exchanges,
   fit,
   capToolResult,
@@ -38,6 +39,20 @@ export { isHubPath, linksInToolResult, renderAnswer } from "./render";
 export type { Inline, Block } from "./render";
 export { assistantEnabled, ASSISTANT_ON_WORDS } from "./enabled";
 export {
+  toOffer,
+  offerResult,
+  offersInToolResult,
+  onAssistantOffer,
+  sendAssistantOffer,
+  ASSISTANT_OFFER_EVENT,
+  ASSISTANT_OFFER_PROMPT,
+  MAX_OFFER_TEXT_CHARS,
+  MAX_OFFER_LABEL_CHARS,
+  MAX_OFFERS_PER_RESULT,
+  MAX_OFFERS_KEPT,
+} from "./offers";
+export type { AssistantOffer, OfferTaken } from "./offers";
+export {
   EMPTY_CONVERSATION,
   conversationKey,
   STEP_TIMEOUT_MS,
@@ -47,9 +62,10 @@ export {
   stepErrorMessage,
   redactionNotice,
   readStoredConversation,
+  renumberOffers,
   ASK_BUTTON_CLASS,
 } from "./panel-copy";
-export type { StoredConversation } from "./panel-copy";
+export type { StoredConversation, StoredOffer } from "./panel-copy";
 export {
   MODEL_NOT_APPROVED_STATUS,
   MODEL_NOT_APPROVED_MESSAGE,

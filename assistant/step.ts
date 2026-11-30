@@ -16,6 +16,7 @@ import {
   type UserMessage,
 } from "./conversation";
 import { linksInToolResult } from "./render";
+import { ASSISTANT_OFFER_PROMPT, offersInToolResult, type AssistantOffer } from "./offers";
 import { ASSISTANT_PRIVACY_PROMPT } from "./withheld";
 import {
   AssistantModelNotApprovedError,
@@ -131,6 +132,15 @@ export type StepOptions = {
    * prefix, so the hub's prompt need not say how to report withheld fields.
    */
   system: { prompt: string; context?: string };
+  /**
+   * Optional: the names of this step's offer tools (AI-CRAFT §2.6 "An offer is
+   * added by a click", v0.43.0). Only a result of one of these, and only one
+   * that is not an error, is read for offers (`offersInToolResult`), so text a
+   * reading tool found in a record can never become one. An offer tool writes
+   * nothing: it checks wording against the hub's own rules and hands it back.
+   * With any named, the loop adds ASSISTANT_OFFER_PROMPT to the cached prompt.
+   */
+  offerTools?: readonly string[];
   /** A safe label for a tool name in the log; an unknown name should read "unknown". */
   toolLabel?: (name: string) => string;
   /** A progress line to show while a tool runs ("Reading your requests…"). */
@@ -168,6 +178,8 @@ export type StepResult = {
   done: boolean;
   /** Hub links the tools returned this step (the answer may link only these). */
   links: string[];
+  /** Wording the offer tools handed back this step, for the panel's cards. Never sent back to the server. */
+  offers: AssistantOffer[];
   toolsUsed: string[];
 };
 
@@ -201,6 +213,8 @@ export async function runAssistantStep(opts: StepOptions): Promise<StepResult> {
   const startedAt = Date.now();
   const turns: Message[] = [];
   const links: string[] = [];
+  const offers: AssistantOffer[] = [];
+  const offerTools = new Set((opts.offerTools ?? []).filter((name) => opts.tools.some((t) => t.name === name)));
   const toolsUsed: string[] = [];
 
   const calls = pendingToolCalls(messages);
@@ -247,6 +261,7 @@ export async function runAssistantStep(opts: StepOptions): Promise<StepResult> {
         isError = true;
       }
       links.push(...linksInToolResult(content));
+      if (!isError && offerTools.has(call.name)) offers.push(...offersInToolResult(content, call.id));
       results.push({ type: "tool_result", tool_use_id: call.id, content, ...(isError ? { is_error: true } : {}) });
     }
     turns.push({ role: "user", content: results } satisfies UserMessage);
@@ -265,6 +280,7 @@ export async function runAssistantStep(opts: StepOptions): Promise<StepResult> {
   // viewer context.
   const system: Anthropic.TextBlockParam[] = [
     { type: "text", text: opts.system.prompt },
+    ...(offerTools.size > 0 ? [{ type: "text" as const, text: ASSISTANT_OFFER_PROMPT }] : []),
     { type: "text", text: ASSISTANT_PRIVACY_PROMPT, cache_control: { type: "ephemeral" } },
     ...(opts.system.context ? [{ type: "text" as const, text: opts.system.context }] : []),
   ];
@@ -303,7 +319,7 @@ export async function runAssistantStep(opts: StepOptions): Promise<StepResult> {
   if (process.env.NODE_ENV !== "test") {
     console.info(stepLogLine(stepsSinceQuestion([...history, reply]), toolsUsed, response.stop_reason));
   }
-  return { turns, done, links: [...new Set(links)], toolsUsed };
+  return { turns, done, links: [...new Set(links)], offers, toolsUsed };
 }
 
 /** Thrown when a tool runs past its share of the step budget. */

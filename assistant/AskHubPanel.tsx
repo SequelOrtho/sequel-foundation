@@ -6,7 +6,8 @@ import { Button } from "../ui/Button";
 import { inputClasses } from "../ui/input-class";
 import { useRememberedState } from "../ui/useRememberedState";
 import { consumeLlmStream } from "../llm/stream-client";
-import { compactHistory, exchanges, MAX_QUESTION_CHARS, MAX_STEPS, type Message } from "./conversation";
+import { compactHistory, exchanges, keptQuestions, MAX_QUESTION_CHARS, MAX_STEPS, type Message } from "./conversation";
+import { MAX_OFFERS_KEPT, sendAssistantOffer, type AssistantOffer } from "./offers";
 import { renderAnswer, type Inline } from "./render";
 import { ASSISTANT_DEFAULT_NAME, assistantPrivacyNote } from "./withheld";
 import {
@@ -15,6 +16,8 @@ import {
   EMPTY_CONVERSATION,
   readStoredConversation,
   redactionNotice,
+  renumberOffers,
+  type StoredOffer,
   stepErrorMessage,
   STEP_TIMEOUT_MS,
 } from "./panel-copy";
@@ -27,7 +30,12 @@ import {
 // at a time and keeps the conversation for this tab only, under the
 // remembered-view prefix (`sf.view.assistant.<role>`), so Sign Out, the
 // signed-out screen and a role switch clear it. It reads; it never changes
-// anything.
+// anything. Where a hub has an offer tool (AI-CRAFT §2.6 "An offer is added by
+// a click", v0.43.0), wording it offers shows as a card under the answer, with
+// a button: the click hands the wording to a form open on the page
+// (`sendAssistantOffer`), which puts it into its own unsaved state. The panel
+// then closes so the person sees where it went. Nothing is sent to the server
+// by that click.
 //
 // The panel is a native modal <dialog> docked to the right: Escape, ✕ and a
 // backdrop click close it, focus returns to the button, and a
@@ -40,7 +48,29 @@ import {
 // words), the textarea placeholder and the button's tooltip.
 
 /** What one step of the hub's route streams back as its result. */
-export type AskHubStepAnswer = { turns: Message[]; done: boolean; links: string[]; redactions?: string[] };
+export type AskHubStepAnswer = { turns: Message[]; done: boolean; links: string[]; offers?: AssistantOffer[]; redactions?: string[] };
+
+/** The words on an offer's card. Buttons are Title Case; the rest are sentences. */
+export type AskHubOfferCopy = {
+  /** The button that hands the wording to the open form ("Add to My Draft"). */
+  action: string;
+  /** Said on a card whose wording a form took ("Added to your draft. It is not saved until you save the draft."). */
+  added: string;
+  /** Said when no open form took it ("Open this card's draft editor, then press the button again."). */
+  missed: string;
+  /** The link to the page whose form takes it ("Open the Draft Editor →"). */
+  open: string;
+  /** The line above the wording ("Suggested wording, to check with your team"). */
+  heading: string;
+};
+
+export const DEFAULT_OFFER_COPY: AskHubOfferCopy = {
+  action: "Add to My Form",
+  added: "Added to your form. It is not saved until you save the form.",
+  missed: "The form this goes into is not open on this page. Open it, then press the button again.",
+  open: "Open the Form →",
+  heading: "Suggested wording, to check before you use it",
+};
 
 export type AskHubPanelProps = {
   /** The active role: the conversation is kept per role, so a role switch starts clean. */
@@ -69,7 +99,61 @@ export type AskHubPanelProps = {
    * to the family sentence); `false` = no line.
    */
   privacyNote?: string | boolean;
+  /** The words on an offer's card, where the hub has an offer tool; any left out fall back to DEFAULT_OFFER_COPY. */
+  offerCopy?: Partial<AskHubOfferCopy>;
 };
+
+function OfferCard({
+  offer,
+  copy,
+  missed,
+  busy,
+  onAdd,
+  onNavigate,
+}: {
+  offer: StoredOffer;
+  copy: AskHubOfferCopy;
+  missed: boolean;
+  /** A question is being answered: the conversation is being rewritten step by step, so a press waits for it. */
+  busy: boolean;
+  onAdd: () => void;
+  onNavigate: () => void;
+}) {
+  return (
+    <div data-offer={offer.id} className="rounded-lg border border-dashed border-zinc-300 px-3 py-2 dark:border-zinc-600">
+      <p className="text-xs font-semibold text-brand-muted">
+        <span aria-hidden="true">✎ </span>
+        {copy.heading}
+      </p>
+      <p className="mt-0.5 text-xs text-brand-muted">{offer.label}</p>
+      <p className="mt-1 whitespace-pre-wrap break-words">{offer.text}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="outline" onClick={onAdd} disabled={busy} aria-label={`${copy.action}: ${offer.label}`}>
+          {copy.action}
+        </Button>
+        {offer.added && (
+          <span role="status" className="text-xs text-brand-muted">
+            <span aria-hidden="true">✓ </span>
+            {copy.added}
+          </span>
+        )}
+      </div>
+      {missed && (
+        <p role="status" className="mt-2 text-xs text-brand-muted">
+          {copy.missed}
+          {offer.link && (
+            <>
+              {" "}
+              <Link href={offer.link} onClick={onNavigate} className="whitespace-nowrap font-medium text-brand underline underline-offset-2">
+                {copy.open}
+              </Link>
+            </>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function InlineText({ parts, onNavigate }: { parts: Inline[]; onNavigate: () => void }) {
   return (
@@ -131,8 +215,14 @@ export function AskHubPanel({
   endpoint = "/api/assistant/step",
   privacyNote,
   name = ASSISTANT_DEFAULT_NAME,
+  offerCopy,
 }: AskHubPanelProps) {
   const privacyText = privacyNoteText(privacyNote, name);
+  const copy: AskHubOfferCopy = { ...DEFAULT_OFFER_COPY, ...offerCopy };
+  // Offers no open form took, for this visit to the page: each says so and links to its form.
+  const [missed, setMissed] = useState<ReadonlySet<string>>(new Set());
+  // What a form asked to run once the panel has closed (moving focus to where the wording went).
+  const afterClose = useRef<(() => void) | null>(null);
   const [open, setOpen] = useState(false);
   const [stored, setStored, resetStored] = useRememberedState(
     conversationKey(role),
@@ -169,7 +259,19 @@ export function AskHubPanel({
     return () => {
       if (typeof el.close === "function" && el.open) el.close();
       else el.removeAttribute("open");
-      if (trigger && trigger.isConnected) trigger.focus();
+      // A form that took an offer says where focus goes; otherwise back to the button.
+      const after = afterClose.current;
+      afterClose.current = null;
+      let moved = false;
+      if (after) {
+        try {
+          after();
+          moved = true;
+        } catch {
+          // The form's own focus move failed: fall back to the button.
+        }
+      }
+      if (!moved && trigger && trigger.isConnected) trigger.focus();
     };
   }, [open]);
 
@@ -191,9 +293,14 @@ export function AskHubPanel({
     setNotice(null);
     setQuestion("");
     setBusy(true);
-    let messages = compactHistory([...stored.messages, { role: "user", content: q }]);
+    const asked: Message[] = [...stored.messages, { role: "user", content: q }];
+    let messages = compactHistory(asked);
     let known = stored.links;
-    setStored({ messages, links: known });
+    // Offers follow their questions through the compaction; new ones go under this question.
+    let offers = renumberOffers(stored.offers ?? [], keptQuestions(asked));
+    const asking = exchanges(messages).length - 1;
+    const keep = () => ({ messages, links: known, ...(offers.length > 0 ? { offers } : {}) });
+    setStored(keep());
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
         setStatus("Thinking…");
@@ -208,7 +315,10 @@ export function AskHubPanel({
         if (removed) setNotice(removed);
         messages = [...messages, ...out.turns];
         known = [...new Set([...known, ...out.links])];
-        setStored({ messages, links: known });
+        const have = new Set(offers.map((o) => o.id));
+        const fresh = (out.offers ?? []).filter((o) => !have.has(o.id)).map((o) => ({ ...o, q: asking }));
+        if (fresh.length > 0) offers = [...offers, ...fresh].slice(-MAX_OFFERS_KEPT);
+        setStored(keep());
         if (out.done) break;
       }
     } catch (err) {
@@ -230,7 +340,28 @@ export function AskHubPanel({
     }
   }
 
+  function addOffer(offer: StoredOffer) {
+    // While a question is being answered the loop writes the conversation from its own copy each step, and a mark made
+    // now would be written over: the button is disabled then, and a press that slips through does nothing.
+    if (busy) return;
+    const sent = sendAssistantOffer(offer);
+    if (!sent.taken) {
+      setMissed((m) => new Set(m).add(offer.id));
+      return;
+    }
+    setMissed((m) => {
+      const next = new Set(m);
+      next.delete(offer.id);
+      return next;
+    });
+    setStored({ ...stored, offers: (stored.offers ?? []).map((o) => (o.id === offer.id ? { ...o, added: true as const } : o)) });
+    // The form has the wording in its unsaved state: close, so the person sees it there.
+    afterClose.current = sent.after ?? null;
+    setOpen(false);
+  }
+
   function newConversation() {
+    setMissed(new Set());
     resetStored();
     setError(null);
     setNotice(null);
@@ -319,6 +450,11 @@ export function AskHubPanel({
                     {x.question}
                   </p>
                   {x.answer && <Answer text={x.answer} links={links} onNavigate={close} />}
+                  {(stored.offers ?? [])
+                    .filter((o) => o.q === i)
+                    .map((o) => (
+                      <OfferCard key={o.id} offer={o} copy={copy} missed={missed.has(o.id)} busy={busy} onAdd={() => addOffer(o)} onNavigate={close} />
+                    ))}
                 </div>
               ))}
             </div>
