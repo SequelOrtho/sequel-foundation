@@ -138,7 +138,7 @@ describe("AlertsBell", () => {
   it("says the alerts could not be loaded when the feed fails before any load: a quiet mark, never a count, and Try Again", async () => {
     fetchMock.mockResolvedValue(jsonResponse({}, false));
     document.title = "Page · Hub";
-    const { container } = render(<AlertsBell feed={feed} emptyText="Nothing yet." />);
+    let { container } = render(<AlertsBell feed={feed} emptyText="Nothing yet." />);
     const bell = await screen.findByRole("button", { name: "Alerts — could not be loaded" });
     // The mark is not the red count, and nothing reaches the tab.
     expect(container.querySelector("[data-alerts-failed]")?.textContent).toBe("!");
@@ -146,19 +146,39 @@ describe("AlertsBell", () => {
     expect(container.querySelector("[aria-live]")?.textContent).toBe("Alerts could not be loaded");
     expect(document.title).toBe("Page · Hub");
     fireEvent.click(bell);
-    expect(screen.getByRole("status").textContent).toContain("Alerts could not be loaded.");
+    expect(screen.getByText(/Alerts could not be loaded\./)).toBeTruthy();
     expect(screen.queryByText("Loading alerts…")).toBeNull();
     expect(screen.queryByText("Nothing yet.")).toBeNull();
     // A second failure keeps the message; a read that works brings the list.
     fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
-    await waitFor(() => expect((screen.getByRole("button", { name: "Try Again" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByRole("status").textContent).toContain("Alerts could not be loaded.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try Again" }).getAttribute("aria-busy")).toBeNull());
+    expect(screen.getByText(/Alerts could not be loaded\./)).toBeTruthy();
+    // A retry that failed leaves nothing behind: when a poll then recovers by itself, focus stays where the person put it.
+    const elsewhere = document.createElement("input");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    fetchMock.mockResolvedValueOnce(jsonResponse(feedBody(alert())));
+    await act(async () => {
+      await feed.refreshAlerts();
+    });
+    expect(screen.getByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+    // Down again from the start: this time the person's own retry works.
+    await act(async () => {
+      feed.resetForTests();
+      fetchMock.mockResolvedValue(jsonResponse({}, false));
+      await feed.refreshAlerts();
+    });
+    cleanup();
+    ({ container } = render(<AlertsBell feed={feed} emptyText="Nothing yet." />));
+    fireEvent.click(await screen.findByRole("button", { name: "Alerts — could not be loaded" }));
     fetchMock.mockResolvedValue(jsonResponse(feedBody(alert())));
     fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
     expect(await screen.findByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
     expect(container.querySelector("[data-alerts-failed]")).toBeNull();
     // Try Again took its own button away: focus is on the bell, not lost.
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Alerts — 1 unread" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Alerts — 1 unread" })));
     expect(screen.queryByText("Alerts could not be loaded.")).toBeNull();
     expect(screen.getByText(/assigned you Work Item/)).toBeTruthy();
   });
@@ -326,8 +346,8 @@ describe("AlertsManager", () => {
     expect(await screen.findByText(/assigned you Work Item/)).toBeTruthy();
     expect(screen.queryByText("Alerts could not be loaded.")).toBeNull();
     // Focus is on the list Try Again brought, not lost with the button.
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
     expect((document.activeElement as HTMLElement).contains(screen.getByText(/assigned you Work Item/))).toBe(true);
-    expect(document.activeElement).not.toBe(document.body);
   });
   it("the unread tab's empty state carries the hub's hint", async () => {
     fetchMock.mockResolvedValue(jsonResponse(feedBody(alert({ readBy: [VIEWER] }))));

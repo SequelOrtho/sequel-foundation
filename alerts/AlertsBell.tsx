@@ -70,14 +70,23 @@ export function AlertsBell({
   const panelRef = useFitInViewport<HTMLDivElement>(open);
   const panelId = useId();
   // Try Again that worked takes its own button away: focus goes to the bell,
-  // never nowhere. Only after the person's own press, so a poll that recovers
-  // by itself never moves focus.
-  const retried = useRef(false);
+  // never nowhere. The flag is set when the person's own retry has ended and
+  // read on the render that follows, worked or not, so a retry that failed
+  // leaves nothing behind and a poll that recovers by itself never moves focus.
+  const retryEnded = useRef(false);
   useEffect(() => {
-    if (!retried.current || failed) return;
-    retried.current = false;
-    wrapRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [failed]);
+    if (!retryEnded.current) return;
+    retryEnded.current = false;
+    if (!failed) wrapRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  });
+  function tryAgain() {
+    if (retrying) return;
+    setRetrying(true);
+    void feed.refreshAlerts().finally(() => {
+      retryEnded.current = true;
+      setRetrying(false);
+    });
+  }
 
   function closeToBell() {
     setOpen(false);
@@ -160,7 +169,7 @@ export function AlertsBell({
           </div>
           {failed ? (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              <p role="status" className="text-zinc-900 dark:text-zinc-100">
+              <p className="text-zinc-900 dark:text-zinc-100">
                 <span aria-hidden className="mr-1">
                   ⚠
                 </span>
@@ -168,14 +177,9 @@ export function AlertsBell({
               </p>
               <button
                 type="button"
-                disabled={retrying}
                 aria-busy={retrying || undefined}
-                onClick={() => {
-                  retried.current = true;
-                  setRetrying(true);
-                  void feed.refreshAlerts().finally(() => setRetrying(false));
-                }}
-                className="font-medium text-brand hover:underline disabled:cursor-progress"
+                onClick={tryAgain}
+                className="font-medium text-brand hover:underline aria-busy:cursor-progress"
               >
                 Try Again
               </button>

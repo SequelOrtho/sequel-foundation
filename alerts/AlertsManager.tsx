@@ -54,14 +54,23 @@ export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stam
   const [retrying, setRetrying] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   // Try Again that worked takes its own button away: focus goes to the list it brought,
-  // never nowhere. Only after the person's own press, so a poll that recovers
-  // by itself never moves focus.
-  const retried = useRef(false);
+  // never nowhere. The flag is set when the person's own retry has ended and
+  // read on the render that follows, worked or not, so a retry that failed
+  // leaves nothing behind and a poll that recovers by itself never moves focus.
+  const retryEnded = useRef(false);
   useEffect(() => {
-    if (!retried.current || failed) return;
-    retried.current = false;
-    listRef.current?.focus();
-  }, [failed]);
+    if (!retryEnded.current) return;
+    retryEnded.current = false;
+    if (!failed) listRef.current?.focus();
+  });
+  function tryAgain() {
+    if (retrying) return;
+    setRetrying(true);
+    void feed.refreshAlerts().finally(() => {
+      retryEnded.current = true;
+      setRetrying(false);
+    });
+  }
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"read" | "unread" | "remove" | "all-read" | "undo" | null>(null);
   const [undo, setUndo] = useState<AlertRow[] | null>(null);
@@ -206,11 +215,7 @@ export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stam
             variant="outline"
             size="sm"
             busy={retrying}
-            onClick={() => {
-              retried.current = true;
-              setRetrying(true);
-              void feed.refreshAlerts().finally(() => setRetrying(false));
-            }}
+            onClick={tryAgain}
           >
             Try Again
           </Button>
