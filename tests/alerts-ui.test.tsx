@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AlertsBell, AlertsManager, createAlertsFeed, pickAlertTab, pollAllowed, POLL_IDLE_MS } from "../alerts/ui";
 import { rowsFor, isAlertRow, type AlertRow, type HubAlertBase } from "../alerts";
@@ -120,9 +121,28 @@ describe("the feed", () => {
 });
 
 describe("AlertsBell", () => {
-  it("renders nothing until loaded, then names the unread count, lists the alerts and marks one read when opened", async () => {
-    const { container } = render(<AlertsBell feed={feed} title="Task alerts" links={[{ href: "/my-tasks", label: "Open My Tasks" }]} />);
-    expect(container.innerHTML).toBe("");
+  it("is there before the feed has loaded, with no count, no tab badge and a list that says it is loading", () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    document.title = "Page · Hub";
+    const { container } = render(<AlertsBell feed={feed} emptyText="Nothing yet." />);
+    const bell = screen.getByRole("button", { name: "Alerts" });
+    // No count on the bell, none announced, none in the tab.
+    expect(bell.textContent).toBe("🔔");
+    expect(container.querySelector("[aria-live]")?.textContent).toBe("");
+    expect(document.title).toBe("Page · Hub");
+    fireEvent.click(bell);
+    expect(screen.getByText("Loading alerts…")).toBeTruthy();
+    expect(screen.queryByText("Nothing yet.")).toBeNull();
+    expect((screen.getByRole("button", { name: "Mark All Read" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("is in the server's HTML, so a header keeps its shape from the first paint", () => {
+    const html = renderToString(<AlertsBell feed={feed} />);
+    expect(html).toContain('aria-label="Alerts"');
+    expect(html).not.toContain("unread");
+  });
+  it("keeps its place when loaded, then names the unread count, lists the alerts and marks one read when opened", async () => {
+    render(<AlertsBell feed={feed} title="Task alerts" links={[{ href: "/my-tasks", label: "Open My Tasks" }]} />);
+    expect(screen.getByRole("button", { name: "Task alerts" })).toBeTruthy();
     const bell = await screen.findByRole("button", { name: "Task alerts — 1 unread" });
     expect(document.title.startsWith("(1)")).toBe(true);
     fireEvent.click(bell);
