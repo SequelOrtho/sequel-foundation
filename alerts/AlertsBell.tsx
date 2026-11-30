@@ -9,9 +9,14 @@ import { alertStamp, type AlertsFeed } from "./client";
 
 // The header bell (DESIGN-CONVENTIONS §3 "In-app alerts", v0.39.0): the
 // unread count, a popover listing the most recent alerts, Mark All Read, and
-// the door to the full list. Opening an alert marks it read. Until the feed
-// has loaded the bell renders nothing rather than a wrong count. The same
-// count shows in the tab title and on the tab's icon (UnreadBadge; owner
+// the door to the full list. Opening an alert marks it read. **The bell is
+// always there** (owner, 2026-11-30, Mike: "Why not just keep a bell in place
+// with no red indicator like on the other hubs? It is always present and an
+// unread count is visible - this should be a standard from the Foundation"):
+// it is drawn from the first paint, the server's HTML included, with no count
+// and no tab badge until the feed has loaded, so nothing in a header moves
+// when the count arrives and a wrong count is never shown. Opened before the
+// feed has answered, the list says it is loading. The same count shows in the tab title and on the tab's icon (UnreadBadge; owner
 // ruling 2026-10-22, Mike: "1-yes, 2-yes") — the count only, never an
 // alert's text. A disclosure: Escape closes it and focus returns to the bell.
 
@@ -26,6 +31,8 @@ export type AlertsBellProps = {
   manageHref?: string;
   /** What an empty list says. */
   emptyText?: ReactNode;
+  /** What the list says when opened before the feed has answered. */
+  loadingText?: ReactNode;
   /** Further links at the popover's foot (a "Open My Tasks"). */
   links?: { href: string; label: string }[];
   /** How many rows the popover shows; default BELL_PREVIEW. */
@@ -39,6 +46,7 @@ export function AlertsBell({
   title = "Alerts",
   manageHref = "/alerts",
   emptyText = "No alerts yet.",
+  loadingText = "Loading alerts…",
   links = [],
   preview = BELL_PREVIEW,
   stamp = alertStamp,
@@ -67,8 +75,6 @@ export function AlertsBell({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
-  if (!loaded) return null;
-
   return (
     <div
       ref={wrapRef}
@@ -84,7 +90,7 @@ export function AlertsBell({
         if (open && next && !e.currentTarget.contains(next)) setOpen(false);
       }}
     >
-      <UnreadBadge count={unread} />
+      {loaded && <UnreadBadge count={unread} />}
       <IconButton
         label={name}
         onClick={() => setOpen((o) => !o)}
@@ -104,7 +110,7 @@ export function AlertsBell({
         )}
       </IconButton>
       <span aria-live="polite" className="sr-only">
-        {title}: {unread} unread
+        {loaded ? `${title}: ${unread} unread` : ""}
       </span>
       {open && (
         <div
@@ -125,7 +131,9 @@ export function AlertsBell({
               Mark All Read
             </button>
           </div>
-          {alerts.length === 0 ? (
+          {!loaded ? (
+            <p className="mt-2 text-xs text-brand-muted">{loadingText}</p>
+          ) : alerts.length === 0 ? (
             <p className="mt-2 text-xs text-brand-muted">{emptyText}</p>
           ) : (
             <ul className="relative mt-2 flex max-h-72 flex-col gap-1 overflow-y-auto">
