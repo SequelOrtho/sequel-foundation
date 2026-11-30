@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
 import { Tabs } from "../ui/Tabs";
@@ -52,6 +52,16 @@ const DEFAULT_REMOVED_NOTE = "Only your list changed — nobody else's alerts an
 export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stamp = alertStamp, removedNote = DEFAULT_REMOVED_NOTE }: AlertsManagerProps) {
   const { alerts, unread, loaded, failed = false } = feed.useHubAlerts();
   const [retrying, setRetrying] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // Try Again that worked takes its own button away: focus goes to the list it brought,
+  // never nowhere. Only after the person's own press, so a poll that recovers
+  // by itself never moves focus.
+  const retried = useRef(false);
+  useEffect(() => {
+    if (!retried.current || failed) return;
+    retried.current = false;
+    listRef.current?.focus();
+  }, [failed]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"read" | "unread" | "remove" | "all-read" | "undo" | null>(null);
   const [undo, setUndo] = useState<AlertRow[] | null>(null);
@@ -182,6 +192,7 @@ export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stam
           </Button>
         </span>
       </div>
+      <div ref={listRef} tabIndex={-1} className="outline-none">
       {failed ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
           <p role="status" className="text-zinc-900 dark:text-zinc-100">
@@ -196,6 +207,7 @@ export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stam
             size="sm"
             busy={retrying}
             onClick={() => {
+              retried.current = true;
               setRetrying(true);
               void feed.refreshAlerts().finally(() => setRetrying(false));
             }}
@@ -247,6 +259,7 @@ export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stam
           ))}
         </ul>
       )}
+      </div>
     </div>
   );
 }

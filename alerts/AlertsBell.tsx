@@ -69,6 +69,15 @@ export function AlertsBell({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useFitInViewport<HTMLDivElement>(open);
   const panelId = useId();
+  // Try Again that worked takes its own button away: focus goes to the bell,
+  // never nowhere. Only after the person's own press, so a poll that recovers
+  // by itself never moves focus.
+  const retried = useRef(false);
+  useEffect(() => {
+    if (!retried.current || failed) return;
+    retried.current = false;
+    wrapRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [failed]);
 
   function closeToBell() {
     setOpen(false);
@@ -162,6 +171,7 @@ export function AlertsBell({
                 disabled={retrying}
                 aria-busy={retrying || undefined}
                 onClick={() => {
+                  retried.current = true;
                   setRetrying(true);
                   void feed.refreshAlerts().finally(() => setRetrying(false));
                 }}

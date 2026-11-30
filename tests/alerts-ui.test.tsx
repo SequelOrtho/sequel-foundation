@@ -157,6 +157,8 @@ describe("AlertsBell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
     expect(await screen.findByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
     expect(container.querySelector("[data-alerts-failed]")).toBeNull();
+    // Try Again took its own button away: focus is on the bell, not lost.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Alerts — 1 unread" }));
     expect(screen.queryByText("Alerts could not be loaded.")).toBeNull();
     expect(screen.getByText(/assigned you Work Item/)).toBeTruthy();
   });
@@ -323,6 +325,9 @@ describe("AlertsManager", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
     expect(await screen.findByText(/assigned you Work Item/)).toBeTruthy();
     expect(screen.queryByText("Alerts could not be loaded.")).toBeNull();
+    // Focus is on the list Try Again brought, not lost with the button.
+    expect((document.activeElement as HTMLElement).contains(screen.getByText(/assigned you Work Item/))).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
   });
   it("the unread tab's empty state carries the hub's hint", async () => {
     fetchMock.mockResolvedValue(jsonResponse(feedBody(alert({ readBy: [VIEWER] }))));
