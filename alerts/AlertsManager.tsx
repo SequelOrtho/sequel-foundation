@@ -7,6 +7,7 @@ import { Callout } from "../ui/Callout";
 import { Tabs } from "../ui/Tabs";
 import { toastError, toastUndo } from "../ui/toast/store";
 import { UNDO_WINDOW_MS } from "../undo/window";
+import { ALERTS_FAILED_TEXT } from "./AlertsBell";
 import type { AlertsFeed } from "./client";
 import type { AlertRow } from "./index";
 import { alertStamp, type AlertTab } from "./rows";
@@ -49,7 +50,8 @@ export type AlertsManagerProps = {
 const DEFAULT_REMOVED_NOTE = "Only your list changed — nobody else's alerts and nothing the alert is about were touched.";
 
 export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stamp = alertStamp, removedNote = DEFAULT_REMOVED_NOTE }: AlertsManagerProps) {
-  const { alerts, unread, loaded } = feed.useHubAlerts();
+  const { alerts, unread, loaded, failed = false } = feed.useHubAlerts();
+  const [retrying, setRetrying] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"read" | "unread" | "remove" | "all-read" | "undo" | null>(null);
   const [undo, setUndo] = useState<AlertRow[] | null>(null);
@@ -180,7 +182,28 @@ export function AlertsManager({ feed, tab, basePath = "/alerts", emptyHint, stam
           </Button>
         </span>
       </div>
-      {!loaded ? (
+      {failed ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+          <p role="status" className="text-zinc-900 dark:text-zinc-100">
+            <span aria-hidden className="mr-1">
+              ⚠
+            </span>
+            {ALERTS_FAILED_TEXT}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            busy={retrying}
+            onClick={() => {
+              setRetrying(true);
+              void feed.refreshAlerts().finally(() => setRetrying(false));
+            }}
+          >
+            Try Again
+          </Button>
+        </div>
+      ) : !loaded ? (
         <p className="mt-4 text-sm text-brand-muted">Loading alerts…</p>
       ) : rows.length === 0 ? (
         <p className="mt-4 text-sm text-brand-muted">
