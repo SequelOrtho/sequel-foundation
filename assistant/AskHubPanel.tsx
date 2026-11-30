@@ -107,12 +107,15 @@ function OfferCard({
   offer,
   copy,
   missed,
+  busy,
   onAdd,
   onNavigate,
 }: {
   offer: StoredOffer;
   copy: AskHubOfferCopy;
   missed: boolean;
+  /** A question is being answered: the conversation is being rewritten step by step, so a press waits for it. */
+  busy: boolean;
   onAdd: () => void;
   onNavigate: () => void;
 }) {
@@ -125,7 +128,7 @@ function OfferCard({
       <p className="mt-0.5 text-xs text-brand-muted">{offer.label}</p>
       <p className="mt-1 whitespace-pre-wrap break-words">{offer.text}</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={onAdd} aria-label={`${copy.action}: ${offer.label}`}>
+        <Button size="sm" variant="outline" onClick={onAdd} disabled={busy} aria-label={`${copy.action}: ${offer.label}`}>
           {copy.action}
         </Button>
         {offer.added && (
@@ -259,8 +262,16 @@ export function AskHubPanel({
       // A form that took an offer says where focus goes; otherwise back to the button.
       const after = afterClose.current;
       afterClose.current = null;
-      if (after) after();
-      else if (trigger && trigger.isConnected) trigger.focus();
+      let moved = false;
+      if (after) {
+        try {
+          after();
+          moved = true;
+        } catch {
+          // The form's own focus move failed: fall back to the button.
+        }
+      }
+      if (!moved && trigger && trigger.isConnected) trigger.focus();
     };
   }, [open]);
 
@@ -330,6 +341,9 @@ export function AskHubPanel({
   }
 
   function addOffer(offer: StoredOffer) {
+    // While a question is being answered the loop writes the conversation from its own copy each step, and a mark made
+    // now would be written over: the button is disabled then, and a press that slips through does nothing.
+    if (busy) return;
     const sent = sendAssistantOffer(offer);
     if (!sent.taken) {
       setMissed((m) => new Set(m).add(offer.id));
@@ -439,7 +453,7 @@ export function AskHubPanel({
                   {(stored.offers ?? [])
                     .filter((o) => o.q === i)
                     .map((o) => (
-                      <OfferCard key={o.id} offer={o} copy={copy} missed={missed.has(o.id)} onAdd={() => addOffer(o)} onNavigate={close} />
+                      <OfferCard key={o.id} offer={o} copy={copy} missed={missed.has(o.id)} busy={busy} onAdd={() => addOffer(o)} onNavigate={close} />
                     ))}
                 </div>
               ))}

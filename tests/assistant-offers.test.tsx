@@ -146,7 +146,7 @@ describe("sending and taking, in the browser", () => {
     const other = vi.fn(() => false as const);
     const mine = vi.fn(() => true as const);
     const late = vi.fn(() => true as const);
-    const offs = [onAssistantOffer(other), onAssistantOffer(mine), onAssistantOffer(late)];
+    const offs = [onAssistantOffer("draft", other), onAssistantOffer("draft", mine), onAssistantOffer("draft", late)];
     expect(sendAssistantOffer(offer)).toEqual({ taken: true });
     expect(other).toHaveBeenCalledWith(offer);
     expect(mine).toHaveBeenCalledTimes(1);
@@ -154,9 +154,20 @@ describe("sending and taking, in the browser", () => {
     offs.forEach((off) => off());
     expect(sendAssistantOffer(offer)).toEqual({ taken: false });
   });
+  it("a form is never handed an offer of another kind, even one it would take", () => {
+    const content = vi.fn(() => true as const);
+    const draft = vi.fn(() => true as const);
+    const offs = [onAssistantOffer("content", content), onAssistantOffer("draft", draft)];
+    expect(sendAssistantOffer({ ...offer, kind: "draft" }).taken).toBe(true);
+    expect(content).not.toHaveBeenCalled();
+    expect(draft).toHaveBeenCalledTimes(1);
+    expect(sendAssistantOffer({ ...offer, kind: "note" }).taken).toBe(false);
+    expect(content).not.toHaveBeenCalled();
+    offs.forEach((off) => off());
+  });
   it("hands back what the form wants run after the panel closes", () => {
     const after = vi.fn();
-    const off = onAssistantOffer(() => after);
+    const off = onAssistantOffer("draft", () => after);
     const sent = sendAssistantOffer(offer);
     expect(sent.taken).toBe(true);
     expect(after).not.toHaveBeenCalled();
@@ -245,8 +256,7 @@ describe("the panel's offer cards", () => {
     const field = document.createElement("textarea");
     document.body.appendChild(field);
     const took: AssistantOffer[] = [];
-    const off = onAssistantOffer((o) => {
-      if (o.kind !== "draft") return false;
+    const off = onAssistantOffer("draft", (o) => {
       took.push(o);
       field.value = o.text;
       return () => field.focus();
@@ -265,5 +275,39 @@ describe("the panel's offer cards", () => {
     expect(screen.getByText(/Added to your draft\. It is not saved until you save the draft\./)).toBeTruthy();
     off();
     field.remove();
+  });
+
+  it("while a question is being answered the button waits, so a mark is never written over by the answer that is on its way", async () => {
+    const took = vi.fn(() => true as const);
+    const off = onAssistantOffer("draft", took);
+    render(<Panel />);
+    await ask();
+    let release!: (r: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (release = resolve)));
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "And another" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    const add = screen.getByRole("button", { name: "Add to My Draft: First 15 minutes · Laboratory" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.click(add);
+    expect(took).not.toHaveBeenCalled();
+    release(step({ turns: [{ role: "assistant", content: [{ type: "text", text: "Nothing more." }] }], done: true, links: [] }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Add to My Draft: First 15 minutes · Laboratory" }) as HTMLButtonElement).disabled).toBe(false));
+    // The offer is still under its own question, and now takes a press.
+    fireEvent.click(screen.getByRole("button", { name: "Add to My Draft: First 15 minutes · Laboratory" }));
+    expect(took).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Ask the Hub" }));
+    expect(screen.getByText(/Added to your draft/)).toBeTruthy();
+    off();
+  });
+
+  it("a form whose focus move throws leaves focus on the header button, and the panel still closes", async () => {
+    const off = onAssistantOffer("draft", () => () => {
+      throw new Error("gone");
+    });
+    render(<Panel />);
+    fireEvent.click(await ask());
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ask the Hub" }));
+    off();
   });
 });

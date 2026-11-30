@@ -21,7 +21,7 @@ import { isHubPath } from "./render";
 export type AssistantOffer = {
   /** Unique in the conversation: the tool call's id, with the offer's place in that call's result. */
   id: string;
-  /** What kind of form takes it; a hub's own word ("draft"). A form takes only its own kind. */
+  /** What kind of form takes it; a hub's own word ("draft"). A form listens for one kind (`onAssistantOffer(kind, …)`) and is handed no other. */
   kind: string;
   /** Where it would go, in the person's words ("First 15 minutes · Laboratory · Internet outage"). */
   label: string;
@@ -119,14 +119,17 @@ type OfferDetail = { offer: AssistantOffer; taken: boolean; after?: () => void }
 export type OfferTaken = boolean | (() => void);
 
 /**
- * Listen for offers; returns the unsubscribe. Call it from an effect in the
- * form that takes them. Only the first form to take an offer gets it.
+ * Listen for offers of one kind; returns the unsubscribe. Call it from an
+ * effect in the form that takes them. The handler is never called for an
+ * offer of another kind, so a form cannot take one that was not meant for its
+ * kind of form; it still decides for itself whether the offer is for the
+ * record it is editing. Only the first form to take an offer gets it.
  */
-export function onAssistantOffer(handler: (offer: AssistantOffer) => OfferTaken): () => void {
+export function onAssistantOffer(kind: string, handler: (offer: AssistantOffer) => OfferTaken): () => void {
   if (typeof window === "undefined") return () => {};
   const listener = (event: Event) => {
     const detail = (event as CustomEvent<OfferDetail>).detail;
-    if (!detail || detail.taken) return;
+    if (!detail || detail.taken || detail.offer.kind !== kind) return;
     const answer = handler(detail.offer);
     if (!answer) return;
     detail.taken = true;
