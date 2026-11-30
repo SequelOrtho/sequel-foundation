@@ -24,7 +24,18 @@ export type { AlertRow } from "./index";
 export { rowsFor } from "./index";
 export { POLL_MS, POLL_IDLE_MS, pollAllowed, alertStamp } from "./rows";
 
-export type AlertsSnapshot = { alerts: AlertRow[]; unread: number; loaded: boolean };
+export type AlertsSnapshot = {
+  alerts: AlertRow[];
+  unread: number;
+  loaded: boolean;
+  /** True when the feed has been read and has not answered yet: every read
+   *  so far failed, so there is nothing to show. It is never true once the
+   *  feed has loaded: a later failed read keeps what is shown. (v0.43.1;
+   *  owner, 2026-11-30, Mike, asked "Should the foundation say the alerts
+   *  could not be loaded instead?": "2-yes".) Optional so a hub's own
+   *  stand-in snapshot still type-checks. */
+  failed?: boolean;
+};
 
 export type AlertsFeedOptions = {
   /** GET: `{ alerts: AlertRow[] }` — the viewer's own rows, each with
@@ -41,7 +52,8 @@ export type AlertsFeed = {
   /** Subscribe a component to the feed (polling starts with the first
    *  subscriber and stops with the last). */
   useHubAlerts(): AlertsSnapshot;
-  /** Re-read the feed now. Never throws; a failed read keeps what is shown. */
+  /** Re-read the feed now. Never throws; a failed read keeps what is shown,
+   *  or, when nothing has loaded yet, sets the snapshot's `failed`. */
   refreshAlerts(): Promise<void>;
   /** Mark alerts read or unread for the signed-in person (optimistic;
    *  rolled back when the server refuses). */
@@ -57,6 +69,7 @@ export type AlertsFeed = {
 };
 
 const EMPTY: AlertsSnapshot = { alerts: [], unread: 0, loaded: false };
+const FAILED: AlertsSnapshot = { alerts: [], unread: 0, loaded: false, failed: true };
 const INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 export function createAlertsFeed(options: AlertsFeedOptions = {}): AlertsFeed {
@@ -82,18 +95,28 @@ export function createAlertsFeed(options: AlertsFeedOptions = {}): AlertsFeed {
     for (const l of listeners) l();
   }
 
+  // A read that failed (the server refused, the answer was not a feed, the
+  // network dropped). After a load, the last snapshot stays: one missed poll
+  // is not worth a message. Before any load there is nothing to keep, and
+  // "loading" would be said for ever, so the snapshot says it failed.
+  function failedRead() {
+    if (snapshot.loaded || snapshot === FAILED) return;
+    snapshot = FAILED;
+    for (const l of listeners) l();
+  }
+
   async function refreshAlerts(): Promise<void> {
     const begunAfter = writes;
     if (pending > 0) return;
     try {
       const res = await fetch(feedPath, { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) return failedRead();
       const body = (await res.json()) as { alerts?: unknown };
-      if (!Array.isArray(body.alerts) || !body.alerts.every(isAlertRow)) return;
+      if (!Array.isArray(body.alerts) || !body.alerts.every(isAlertRow)) return failedRead();
       if (writes !== begunAfter || pending > 0) return;
       commit(body.alerts);
     } catch {
-      // keep the last snapshot
+      failedRead();
     }
   }
 

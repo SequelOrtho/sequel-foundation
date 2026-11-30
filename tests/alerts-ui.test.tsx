@@ -135,6 +135,74 @@ describe("AlertsBell", () => {
     expect(screen.queryByText("Nothing yet.")).toBeNull();
     expect((screen.getByRole("button", { name: "Mark All Read" }) as HTMLButtonElement).disabled).toBe(true);
   });
+  it("says the alerts could not be loaded when the feed fails before any load: a quiet mark, never a count, and Try Again", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, false));
+    document.title = "Page · Hub";
+    let { container } = render(<AlertsBell feed={feed} emptyText="Nothing yet." />);
+    const bell = await screen.findByRole("button", { name: "Alerts — could not be loaded" });
+    // The mark is not the red count, and nothing reaches the tab.
+    expect(container.querySelector("[data-alerts-failed]")?.textContent).toBe("!");
+    expect(container.querySelector("[data-alerts-failed]")?.className).not.toContain("bg-brand-danger");
+    expect(container.querySelector("[aria-live]")?.textContent).toBe("Alerts could not be loaded");
+    expect(document.title).toBe("Page · Hub");
+    fireEvent.click(bell);
+    expect(screen.getByText(/Alerts could not be loaded\./)).toBeTruthy();
+    expect(screen.queryByText("Loading alerts…")).toBeNull();
+    expect(screen.queryByText("Nothing yet.")).toBeNull();
+    // A second failure keeps the message; a read that works brings the list.
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try Again" }).getAttribute("aria-busy")).toBeNull());
+    expect(screen.getByText(/Alerts could not be loaded\./)).toBeTruthy();
+    // A retry that failed leaves nothing behind: when a poll then recovers by itself, focus stays where the person put it.
+    const elsewhere = document.createElement("input");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    fetchMock.mockResolvedValueOnce(jsonResponse(feedBody(alert())));
+    await act(async () => {
+      await feed.refreshAlerts();
+    });
+    expect(screen.getByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+    // Down again from the start: this time the person's own retry works.
+    await act(async () => {
+      feed.resetForTests();
+      fetchMock.mockResolvedValue(jsonResponse({}, false));
+      await feed.refreshAlerts();
+    });
+    cleanup();
+    ({ container } = render(<AlertsBell feed={feed} emptyText="Nothing yet." />));
+    fireEvent.click(await screen.findByRole("button", { name: "Alerts — could not be loaded" }));
+    fetchMock.mockResolvedValue(jsonResponse(feedBody(alert())));
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(await screen.findByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
+    expect(container.querySelector("[data-alerts-failed]")).toBeNull();
+    // Try Again took its own button away: focus is on the bell, not lost.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Alerts — 1 unread" })));
+    expect(screen.queryByText("Alerts could not be loaded.")).toBeNull();
+    expect(screen.getByText(/assigned you Work Item/)).toBeTruthy();
+  });
+  it("a network error and an answer that is not a feed count as failed too; a failed read after a load keeps what is shown", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    const first = render(<AlertsBell feed={feed} />);
+    expect(await screen.findByRole("button", { name: "Alerts — could not be loaded" })).toBeTruthy();
+    first.unmount();
+    feed.resetForTests();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ alerts: "x" }));
+    render(<AlertsBell feed={feed} />);
+    expect(await screen.findByRole("button", { name: "Alerts — could not be loaded" })).toBeTruthy();
+    await act(async () => {
+      await feed.refreshAlerts();
+    });
+    expect(screen.getByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, false));
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await feed.refreshAlerts();
+      await feed.refreshAlerts();
+    });
+    expect(screen.getByRole("button", { name: "Alerts — 1 unread" })).toBeTruthy();
+  });
   it("is in the server's HTML, so a header keeps its shape from the first paint", () => {
     const html = renderToString(<AlertsBell feed={feed} />);
     expect(html).toContain('aria-label="Alerts"');
@@ -266,6 +334,20 @@ describe("AlertsManager", () => {
     });
     expect(bodyOf(calls(fetchMock, "/api/alerts/read")[0])).toEqual({ ids: ["al_1"], read: true });
     expect((screen.getByRole("button", { name: "Mark All Read" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("says the alerts could not be loaded, not that there are none, and Try Again reads the feed again", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, false));
+    render(<AlertsManager feed={feed} tab="unread" emptyHint="See My Tasks." />);
+    expect((await screen.findByRole("status")).textContent).toContain("Alerts could not be loaded.");
+    expect(screen.queryByText(/Nothing unread/)).toBeNull();
+    expect(screen.queryByText("Loading alerts…")).toBeNull();
+    fetchMock.mockResolvedValue(jsonResponse(feedBody(alert())));
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(await screen.findByText(/assigned you Work Item/)).toBeTruthy();
+    expect(screen.queryByText("Alerts could not be loaded.")).toBeNull();
+    // Focus is on the list Try Again brought, not lost with the button.
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect((document.activeElement as HTMLElement).contains(screen.getByText(/assigned you Work Item/))).toBe(true);
   });
   it("the unread tab's empty state carries the hub's hint", async () => {
     fetchMock.mockResolvedValue(jsonResponse(feedBody(alert({ readBy: [VIEWER] }))));
