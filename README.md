@@ -164,3 +164,9 @@ Versioning: tag releases (`v0.x.y`); consumers pin the tag in their git dependen
 
 5. Open the PR and squash-merge it. CI's `tag` job cuts `v0.x.y` as a GitHub Release on the merge commit automatically (it fires whenever `package.json`'s version has no tag yet). Confirm: `git ls-remote --tags origin v0.x.y`.
 6. Bump the pin in each fleet app (see CLAUDE.md's fleet table) with `scripts/pin-foundation.sh <app-dir> v0.x.y` — it uses the explicit `npm install <name>@<spec>` form, the only one that re-resolves a git dependency after a spec change — then run that app's gate and open its PR.
+
+## License
+
+The code and documentation in this repository are licensed under the [Apache License 2.0](LICENSE): anyone may use, copy, change and share them under its terms.
+
+**The brands are not part of that license.** The names, logos and brand identities of Sequel Ortho, Fox Valley Orthopedics and OrthoNebraska (the files under `brand/assets/`, and those names and palettes used to identify a product or organization) stay reserved to their owners; see [NOTICE](NOTICE). A fork replaces them with its own: the entity registry (`brand/entities.ts`), the entity blocks in `brand/theme.css` and the logo folder.
