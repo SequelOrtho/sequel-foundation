@@ -112,7 +112,7 @@ export type LandingStat = {
   label: string;
   /** A count. One that could not be read is null or left out, and the number is not shown. */
   value?: number | null;
-  /** The number needs attention (a red box and a warning glyph beside the label). */
+  /** The number needs attention: a red box, a warning glyph before the label, and ", needs attention" after it for a screen reader. */
   alert?: boolean;
 };
 
