@@ -94,6 +94,14 @@ export { Dialog } from "./Dialog";
 export { useConfirmStep } from "./useConfirmStep";
 export { RygStatus, RYG_LABEL } from "./RygStatus";
 export type { RygLevel } from "./RygStatus";
+// Status tones (DESIGN-CONVENTIONS §2 "A status reads in its colour", v0.44.0):
+// success green, failure red, warning amber, on the words and on the label's
+// own box border. Pure; also at `@sequel/foundation/status-tone`.
+export { STATUS_TONES, statusToneClass, statusToneBorderClass, tonedClass, statusToneProblems, statusToneHex, isTextColourClass, isBorderColourClass } from "./status-tone";
+export type { StatusTone } from "./status-tone";
+// The first name out of a display name, for a greeting (v0.44.0); pure, also
+// at `@sequel/foundation/first-name`.
+export { firstNameOf } from "./first-name";
 export { useChartTheme } from "./chart-theme-hook";
 export { chartTheme } from "../brand/chart-theme";
 export type { ChartTheme } from "../brand/chart-theme";
