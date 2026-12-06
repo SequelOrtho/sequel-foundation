@@ -68,6 +68,12 @@ describe("LandingBand", () => {
     expect(document.querySelectorAll("[data-landing-band] p")).toHaveLength(2);
   });
 
+  it("a sentence that came out false (a condition && words) leaves no empty paragraph", () => {
+    const show = false as boolean;
+    render(<LandingBand hubName="Audit Hub" heading="Where to Next" sentence={show && "Choose where you want to work."} />);
+    expect(document.querySelectorAll("[data-landing-band] p")).toHaveLength(2);
+  });
+
   it("the page has one h1, the band's heading; card titles are h2", () => {
     render(page());
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Choose a Scheduler"]);
@@ -164,7 +170,7 @@ describe("LandingCard", () => {
       expect(within(card(FULL.title)).getByRole("heading", { level: 3, name: "This week · Nov 30 – Dec 6" })).toBeTruthy();
       expect(stats()).toEqual([
         ["Open requests", "12"],
-        ["⚠ Uncovered sessions", "3"],
+        ["⚠ Uncovered sessions, needs attention", "3"],
       ]);
     });
 
@@ -216,6 +222,10 @@ describe("LandingCard", () => {
       const [plain, alert] = [...document.querySelectorAll("[data-landing-stats] dl > div")];
       expect(alert.querySelector("dt span")?.getAttribute("aria-hidden")).toBe("true");
       expect(plain.querySelector("dt span")).toBeNull();
+      // Never colour and a hidden glyph alone: the state is in the label's words for a screen reader.
+      expect(alert.querySelector("dt .sr-only")?.textContent).toBe(", needs attention");
+      expect(alert.querySelector("dt")?.textContent).toBe("⚠ Uncovered sessions, needs attention");
+      expect(plain.querySelector("dt .sr-only")).toBeNull();
       // Replaced, never appended: one light and one dark colour per element.
       for (const box of [plain, alert]) {
         for (const el of [box.querySelector("dt")!, box.querySelector("dd")!]) {

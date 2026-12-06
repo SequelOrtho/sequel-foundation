@@ -73,7 +73,7 @@ export function LandingBand({
       </p>
       <h1 className={`mt-1 text-3xl font-bold wrap-break-word sm:text-4xl ${INK}`}>{heading}</h1>
       {dateLine && <p className={`mt-2 text-sm font-medium ${INK}`}>{dateLine}</p>}
-      {sentence != null && sentence !== "" && <p className={`mt-4 max-w-2xl ${INK}`}>{sentence}</p>}
+      {sentence != null && sentence !== "" && typeof sentence !== "boolean" && <p className={`mt-4 max-w-2xl ${INK}`}>{sentence}</p>}
     </div>
   );
 }
@@ -216,6 +216,9 @@ export function LandingCard({ icon, title, href, description, stats, statsTitle 
                 <dt className={`text-xs ${s.alert ? "text-red-900 dark:text-red-200" : "text-zinc-600 dark:text-zinc-400"}`}>
                   {s.alert && <span aria-hidden="true">⚠ </span>}
                   {s.label}
+                  {/* The colour and the glyph are not the only signal: a
+                      screen reader hears it too. */}
+                  {s.alert && <span className="sr-only">, needs attention</span>}
                 </dt>
                 <dd className={`text-2xl font-bold tabular-nums ${s.alert ? "text-red-700 dark:text-red-300" : "text-brand-navy"}`}>{number.format(s.value)}</dd>
               </div>

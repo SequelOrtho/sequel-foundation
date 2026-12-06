@@ -82,22 +82,29 @@ The band and the cards draw what they are handed. Your hub supplies the rest: a 
 import { Landing, LandingBand, LandingCardGrid, LandingCard } from "@sequel/foundation/ui";
 import { greetingFor, dateInWords, landingWeek, landingShortcuts } from "@sequel/foundation/landing";
 
-const now = new Date();
-<Landing>
-  <LandingBand hubName={APP_NAME} greeting={greetingFor(session.user.name, now)} heading="Where to Next" dateLine={dateInWords(now)} sentence="Choose where you want to work." />
-  <LandingCardGrid>
-    <LandingCard icon="calendar" title="Requests" href="/requests" description="Everything asked of your team."
-      weekLabel={landingWeek(now).label} stats={[{ label: "Open", value: counts?.open }]}
-      waiting={{ count: counts?.waiting ?? 0, href: "/requests?mine=1" }}
-      shortcuts={landingShortcuts(REQUEST_SHORTCUTS, (s) => canOpen(role, s.href))} />
-  </LandingCardGrid>
-</Landing>
+export default async function Home() {
+  const now = new Date(); // inside the page, per request: at the top of the module it would freeze at server start
+  // ... your session, role and counts
+  return (
+    <Landing>
+      <LandingBand hubName={APP_NAME} greeting={greetingFor(session.user.name, now)} heading="Where to Next" dateLine={dateInWords(now)} sentence="Choose where you want to work." />
+      <LandingCardGrid>
+        <LandingCard icon="calendar" title="Requests" href="/requests" description="Everything asked of your team."
+          weekLabel={landingWeek(now).label} stats={[{ label: "Open", value: counts?.open }, { label: "Overdue", value: counts?.overdue, alert: (counts?.overdue ?? 0) > 0 }]}
+          waiting={canOpen(role, "/requests") ? { count: counts?.waiting ?? 0, href: "/requests?mine=1" } : undefined}
+          shortcuts={landingShortcuts(REQUEST_SHORTCUTS, (s) => canOpen(role, s.href))} />
+      </LandingCardGrid>
+    </Landing>
+  );
+}
 ```
 
 - **Work out the greeting and the date on the server** and pass them in as text. Nothing in the browser reads the clock, so the page cannot differ between the server and the browser. The clock is Central unless you pass a time zone.
 - **Counts only, never names.** A card carries numbers and fixed labels. The viewer's first name in the greeting is the only name, note or identifier on the page.
 - **Scope each number to its viewer.** A count is what the destination's own list would show that person, worked out with the list's own rule and under the word the list uses for it.
 - **A count that cannot be read never fails the page.** Catch the failed read in your loader and pass `null` (or leave the number out): the card shows without it, and without the whole "This week" block when no number could be read.
+- **A number that needs the viewer takes `alert: true`.** The box turns red with a ⚠ before its label, and a screen reader hears ", needs attention" after it. Set it from the count (an overdue or uncovered count above zero), never for a number that is merely large.
+- **The waiting line only where the viewer may open its queue.** Pass `waiting` under the same page rule as the shortcuts; a count of zero draws nothing.
 - **Shortcuts only where the viewer may open the page.** Run your list through `landingShortcuts(list, allowed)` with your hub's own page rule; it keeps three at most.
 - **The mark has no words of its own.** Pass `mark={{ label }}` only with words your data can back ("Your Current Role"), never a visit nobody recorded.
 - **One h1.** The band's `heading` is the page's h1 and each card title is an h2, so the page around them adds no h1 of its own. Labels are Title Case.
