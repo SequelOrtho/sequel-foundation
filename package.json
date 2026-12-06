@@ -1,6 +1,6 @@
 {
   "name": "@sequel/foundation",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Shared Sequel family design system (Sequel Ortho, Fox Valley Orthopedics, OrthoNebraska entity brands), UX conventions, branded deck/document kit, and LLM plumbing \u2014 extracted from Project Hub (project-insights) and the Acquisition Hub (Sequel_Ortho).",
@@ -18,6 +18,7 @@
     "./ui": "./ui/index.ts",
     "./status-tone": "./ui/status-tone.ts",
     "./first-name": "./ui/first-name.ts",
+    "./landing": "./ui/landing.ts",
     "./access": "./access/index.ts",
     "./access/policy": "./access/no-role.ts",
     "./session": "./session/index.ts",
