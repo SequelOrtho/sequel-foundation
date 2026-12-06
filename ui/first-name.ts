@@ -11,19 +11,21 @@
 //   - an address is not a name;
 //   - "First Last, MD, FACS": what follows the comma is credentials, so the
 //     given name is the first word;
-//   - "Last, First": the given name follows the comma (the directory's form,
-//     a surname of several words included: "Van Der Berg, Anna");
+//   - "Last, First": the given name follows the comma, when the part before
+//     it is one word ("Smith, John") or a surname that opens with a particle
+//     ("Van Der Berg, Anna", "de la Cruz, María");
 //   - a leading title is skipped ("Dr. Dana Lee" gives Dana); a title and one
 //     word ("Dr. Lee") is a surname, so null;
 //   - doubtful, so null: one word before the comma and only credentials after
 //     ("Nguyen, Do" may be a person called Do, "Smith, MD" is not a person
-//     called MD); several words before and two capitals after ("Van Dyke, CJ"
-//     may be initials, "Dana Lee, PT" a credential the list lacks); a name all
-//     in capitals with several words before the comma and an unlisted word
-//     after; a word with a digit, a bracket or other punctuation in it.
-// One reading it cannot tell apart: "Dana Lee, Nebraska" is read as
-// "Last, First" and gives Nebraska. A directory that appends a place or a
-// department after a comma should not feed a greeting.
+//     called MD); several words before and, after, anything that is neither a
+//     credential nor led by a particle surname ("Dana Lee, Omaha" is a place,
+//     "Garcia Lopez, Maria" a person, "McDonald Smith, DJ" initials: the three
+//     cannot be told apart); a word with a digit, a bracket or other
+//     punctuation in it.
+// It reads names, not accounts: "IT Helpdesk" gives "IT". A caller greets
+// people only (a signed-in person's own display name), never a shared mailbox
+// or a service account. Casing is kept as the directory has it.
 //
 // Pure, no React: `@sequel/foundation/first-name` for server and email code.
 
@@ -36,10 +38,14 @@ const CREDENTIALS = new Set([
   "RN", "BSN", "MSN", "LPN", "LVN", "CNA", "MA", "CMA", "RMA",
   "PT", "DPT", "MPT", "PTA", "OT", "OTD", "OTR", "OTR/L", "COTA", "ATC", "LAT", "CSCS", "OCS", "SCS",
   "RT", "RTR", "RT(R)", "FACS", "FAAOS", "FAAP", "MBA", "MHA", "MPH", "MS", "MSW", "LCSW", "CPA", "CPC", "PMP", "ESQ", "JD",
+  "RD", "LD", "OD", "BS", "BA", "MT", "PE",
   "JR", "SR", "II", "III", "IV",
 ]);
 
-const TITLES = new Set(["DR", "MR", "MRS", "MS", "MISS", "MX", "PROF"]);
+const TITLES = new Set(["DR", "MR", "MRS", "MS", "MISS", "MX", "PROF", "REV", "FR", "SISTER", "HON", "CAPT"]);
+
+// Words a surname of several words opens with ("Van Dyke", "de la Cruz", "St. John").
+const PARTICLES = new Set(["VAN", "VON", "DE", "DEL", "DELLA", "DI", "DA", "DOS", "DAS", "DU", "LA", "LE", "EL", "AL", "BIN", "BEN", "TER", "TEN", "DEN", "DER", "ST", "SAN", "SANTA", "MAC", "MC", "O"]);
 
 const norm = (word: string): string => word.replace(/\./g, "").toUpperCase();
 const words = (part: string): string[] => part.trim().split(/\s+/).filter(Boolean);
@@ -48,11 +54,17 @@ const listed = (part: string): boolean => {
   return tokens.length > 0 && tokens.every((t) => CREDENTIALS.has(norm(t)));
 };
 // Shaped like a credential, not a name: a digit ("PGY-2", "MS4"), three or
-// more leading capitals ("ONC", "MSN-Ed"), or a short word with a capital
-// past its first letter ("DrPH", "AuD", "MEd"). Short only: "DeShawn" and
-// "McKenzie" are names.
+// more capitals ("ONC", "MSN-Ed", "DScPT"), capitals before a hyphen or a
+// slash ("NP-C", "MD-PhD", "OT/L"), or a short word with a capital past its
+// first letter ("DrPH", "AuD", "MEd"). "DeShawn", "McKenzie" and "Mary-Kate"
+// are names. A bracketed note after a credential ("(Hand)") is passed over.
 const credentialShaped = (token: string): boolean =>
-  CREDENTIALS.has(norm(token)) || /\d/.test(token) || /^\p{Lu}{3,}/u.test(token) || (token.length <= 4 && /^\p{L}.*\p{Lu}/u.test(token) && /\p{Ll}/u.test(token));
+  CREDENTIALS.has(norm(token)) ||
+  token.startsWith("(") ||
+  /\d/.test(token) ||
+  (token.match(/\p{Lu}/gu)?.length ?? 0) >= 3 ||
+  /^\p{Lu}+[-/]/u.test(token) ||
+  (token.length <= 4 && /^\p{L}.*\p{Lu}/u.test(token) && /\p{Ll}/u.test(token));
 const twoCapitals = (token: string): boolean => /^\p{Lu}\.?\p{Lu}\.?$/u.test(token);
 
 /** A word fit to greet with: letters, with an apostrophe or a hyphen inside, two letters or more. */
@@ -98,15 +110,16 @@ export function firstNameOf(displayName: unknown): string | null {
   }
   const [before, after] = parts;
   const mixedCase = /\p{Ll}/u.test(name);
-  if (words(before).length === 1) {
+  // A generational suffix on the surname ("Smith Jr., John") does not make it several words.
+  const surname = words(before).filter((t, i) => i === 0 || !/^(?:JR|SR|II|III|IV)$/.test(norm(t)));
+  if (surname.length === 1) {
     // "Smith, John". Only credentials after one word is doubtful.
     return listed(after) ? null : givenOf(after, false);
   }
   // Several words before the comma: a full name with credentials, or a surname of several words.
   if (listed(after)) return givenOf(before);
-  if (!mixedCase) return null;
   const tokens = words(after);
-  if (tokens.some(twoCapitals)) return null;
-  if (tokens.every(credentialShaped)) return givenOf(before);
-  return givenOf(after, false);
+  if (PARTICLES.has(norm(words(before)[0])) && !(mixedCase && tokens.every(credentialShaped)) && !tokens.some(twoCapitals)) return givenOf(after, false);
+  if (mixedCase && tokens.every(credentialShaped)) return givenOf(before);
+  return null;
 }

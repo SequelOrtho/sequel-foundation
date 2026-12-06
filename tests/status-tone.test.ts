@@ -109,6 +109,9 @@ describe("status tones", () => {
       "print:text-black",
       "!text-red-500",
       "text-red-500!",
+      "@md:text-zinc-800",
+      "motion-safe:text-zinc-800",
+      "text-mauve-500",
     ]) {
       expect(isTextColourClass(c), c).toBe(true);
     }
@@ -125,6 +128,9 @@ describe("status tones", () => {
       "text-center",
       "text-balance",
       "text-opacity-50",
+      "text-brand-sm",
+      "[&>svg]:text-red-500",
+      "data-[state=on]:text-white",
       "font-semibold",
       "sm:text-sm",
       "hover:text-zinc-900",
@@ -147,6 +153,7 @@ describe("status tones", () => {
       "border-l-red-500",
       "border-y-zinc-100/50",
       "md:border-zinc-300",
+      "border-bs-zinc-200",
     ]) {
       expect(isBorderColourClass(c), c).toBe(true);
     }
@@ -227,6 +234,8 @@ describe("statusToneProblems (a hub's test helper)", () => {
     // A box drawn another way is still a box.
     expect(statusToneProblems("border-2 text-ryg-green-text border-zinc-200", "success")).toHaveLength(1);
     expect(statusToneProblems("border-x text-ryg-green-text border-ryg-green-text", "success")).toEqual([]);
+    // A border of width 0 is no box.
+    expect(statusToneProblems("border-0 text-ryg-green-text", "success")).toEqual([]);
   });
 
   it("a neutral label carrying a status colour is a problem", () => {

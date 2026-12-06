@@ -63,14 +63,15 @@ export const statusToneBorderClass = (tone: StatusTone): string => BORDER[tone];
 // `print:`) and the important flag are looked through, because a colour under
 // one of them still beats the tone where it applies; a state variant
 // (`hover:`, `focus:`, `group-hover:`, `aria-*:`) is left alone.
-const LOOKED_THROUGH = /^(?:dark|light|sm|md|lg|xl|2xl|max-.+|min-.+|print|portrait|landscape|forced-colors|contrast-more)$/;
+const LOOKED_THROUGH = /^(?:dark|not-dark|light|sm|md|lg|xl|[2-9]xl|max-.+|min-.+|@.+|print|portrait|landscape|forced-colors|contrast-more|contrast-less|motion-safe|motion-reduce|rtl|ltr|pointer-.+)$/;
 const PALETTE =
-  "(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|brand)-\\d{2,3}";
-// A palette step, a keyword, a theme colour, a bracketed colour or a v4
+  "(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|mauve|olive|mist|taupe|brand)-\\d{2,3}";
+// A palette step, a keyword, one of the theme's own colours (named, so a hub's
+// `text-brand-sm` size token is not taken for one), a bracketed colour or a v4
 // variable (`(--x)`, `(color:--x)`). A bracketed length (`text-[10px]`) and a
 // typed length (`text-(length:--x)`) are sizes, not colours.
 const VALUE = new RegExp(
-  `^(?:${PALETTE}|white|black|inherit|current|transparent|foreground|background|brand(?:-[a-z0-9-]+)?|ryg-[a-z-]+` +
+  `^(?:${PALETTE}|white|black|inherit|current|transparent|foreground|background|brand(?:-(?:accent|accent-dark|bright|danger|muted|navy|navy-muted|success|surface|warning))?|ryg-(?:green|yellow|red|none)(?:-text)?` +
     "|\\[(?:#|color:|var\\(|rgba?\\(|hsla?\\(|oklch\\(|oklab\\(|lab\\(|lch\\(|color-mix\\(|color\\()[^\\]]*\\]" +
     "|\\((?:color:)?--[^)]+\\))" +
     "(?:/(?:\\d{1,3}|\\[[^\\]]+\\]|\\([^)]+\\)))?$",
@@ -105,12 +106,12 @@ export const isBorderColourClass = (cls: string): boolean => {
   const u = utilityOf(cls);
   if (u === null || !u.startsWith("border-")) return false;
   const rest = u.slice(7);
-  return VALUE.test(rest) || (/^[xytrblse]-/.test(rest) && VALUE.test(rest.slice(2)));
+  return VALUE.test(rest) || (/^(?:[xytrblse]|bs|be)-/.test(rest) && VALUE.test(rest.replace(/^[a-z]+-/, "")));
 };
-/** Does this class draw a border (`border`, `border-2`, `border-x`, `border-l-4`, `border-[3px]`)? */
+/** Does this class draw a border (`border`, `border-2`, `border-x`, `border-l-4`, `border-[3px]`)? A width of 0 does not. */
 const drawsBorder = (cls: string): boolean => {
   const u = utilityOf(cls);
-  return u !== null && /^border(?:-[xytrblse])?(?:-\d+|-\[[^\]]+\])?$/.test(u);
+  return u !== null && /^border(?:-[xytrblse])?(?:-[1-9]\d*|-\[[^\]]+\])?$/.test(u);
 };
 
 /**

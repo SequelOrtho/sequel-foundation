@@ -42,6 +42,14 @@ describe("firstNameOf", () => {
       "Dana Lee, MSN-Ed": "Dana",
       "Dana Lee, PGY-2": "Dana",
       "Dana Lee, MS4": "Dana",
+      "Dana Lee, NP-C": "Dana",
+      "Dana Lee, RN-BC": "Dana",
+      "Dana Lee, MD-PhD": "Dana",
+      "Dana Lee, DScPT": "Dana",
+      "Dana Lee, PA-C (Hand)": "Dana",
+      "Dana Lee, CMA (AAMA)": "Dana",
+      "Dana Lee, RD, LD": "Dana",
+      "Dana Lee, OT/L": "Dana",
     });
   });
 
@@ -77,7 +85,15 @@ describe("firstNameOf", () => {
       "McDonald Smith, DJ": null,
       // All capitals, several words, an unlisted word after.
       "DANA LEE, ONC": null,
-      "VAN DER BERG, ANNA": null,
+      "VAN DER BERG, ANNA": "ANNA",
+      // Several words, then a word that is no credential: a place, a role, or a person?
+      "Dana Lee, Omaha": null,
+      "Dana Lee, Ortho": null,
+      "Dana Lee, Director": null,
+      "Dana Lee, Fox Valley": null,
+      "Garcia Lopez, Maria": null,
+      "Garcia Lopez, Mary-Kate": null,
+      "Dana Lee, VP": null,
       // An initial, a digit, punctuation.
       "Smith, J.": null,
       "J. Smith": null,
@@ -92,6 +108,8 @@ describe("firstNameOf", () => {
   it("skips a leading title, and never greets with a surname after one", () => {
     each({
       "Dr. Dana Lee": "Dana",
+      "Rev. Dana Lee": "Dana",
+      "Sister Mary Smith": "Mary",
       "Dr Dana Lee, MD": "Dana",
       "Lee, Dr. Dana": "Dana",
       "Ms. Ma Lin": "Ma",
