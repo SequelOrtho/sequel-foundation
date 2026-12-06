@@ -102,6 +102,13 @@ export type { StatusTone } from "./status-tone";
 // The first name out of a display name, for a greeting (v0.44.0); pure, also
 // at `@sequel/foundation/first-name`.
 export { firstNameOf } from "./first-name";
+// The landing page (DESIGN-CONVENTIONS §5 "A landing page greets and shows
+// the doors", v0.45.0): a branded band and one large card per destination.
+// The rules are pure and also at `@sequel/foundation/landing` for a loader.
+export { Landing, LandingBand, LandingCardGrid, LandingCard, LANDING_BAND_GROUND_CLASS, LANDING_BAND_INK_CLASS, LANDING_STAT_MAX } from "./LandingPage";
+export type { LandingCardProps, LandingStat, LandingWaiting, LandingMark } from "./LandingPage";
+export { DEFAULT_LANDING_TIME_ZONE, LANDING_SHORTCUT_MAX, hourIn, dayPart, greetingFor, dateInWords, landingWeek, landingShortcuts, isLandingCount, waitingWords } from "./landing";
+export type { DayPart, LandingIsoDate, LandingWeek, LandingShortcut } from "./landing";
 export { useChartTheme } from "./chart-theme-hook";
 export { chartTheme } from "../brand/chart-theme";
 export type { ChartTheme } from "../brand/chart-theme";
