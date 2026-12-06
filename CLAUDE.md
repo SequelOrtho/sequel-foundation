@@ -168,3 +168,7 @@ A shared-behavior change is one PR here + tag, then one pin-bump PR per app, eac
 - **A card's inner layout follows the card's width, not the window's.** A card is narrow on a phone, wide alone on a tablet and narrow again when three share a row, so "three numbers in one row" is a container query (`@container` on the card, `@md:grid-cols-3` on the row), not a breakpoint.
 - **A screenshot taken at load can catch a colour transition halfway.** The first dark-mode pictures showed the Open button dim with blue words: `transition-colors` was still running from the browser's default link colours when the stylesheet landed. Computed styles were right. Wait about half a second before the picture, and read computed styles before believing one.
 - **Never point vitest at `/`.** A throwaway test run with `--root /` to reach a file outside the repository walked the whole disk and held 11 GB before it was killed. Put the throwaway file under `tests/`, run it by path, delete it.
+
+## Lessons learned (Dec 2026, the Approved chip — v0.45.1)
+
+- **A convention ships with the foundation's own components brought to it.** The pill-outline rule went into DESIGN-CONVENTIONS (#109) while `ApprovedBadge`, the one tinted status pill the foundation itself renders, stayed unbordered. The Scheduler Hub's sweep then outlined Denied / Pending / Cancelled beside an Approved chip it could not change, and its independent review blocked on it. When a rule about a look lands here, grep `ui/` for that look in the same pull request.
