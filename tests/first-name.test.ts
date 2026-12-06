@@ -1,47 +1,108 @@
 import { describe, expect, it } from "vitest";
 import { firstNameOf } from "../ui/first-name";
 
+const each = (cases: Record<string, string | null>) => {
+  for (const [input, want] of Object.entries(cases)) expect(firstNameOf(input), input).toBe(want);
+};
+
 describe("firstNameOf", () => {
   it("takes the first word of a plain name", () => {
-    expect(firstNameOf("Dana Lee")).toBe("Dana");
-    expect(firstNameOf("  Dana   Lee ")).toBe("Dana");
-    expect(firstNameOf("Dana")).toBe("Dana");
-    expect(firstNameOf("José Álvarez")).toBe("José");
-    expect(firstNameOf("Mary-Kate O'Neil")).toBe("Mary-Kate");
+    each({
+      "Dana Lee": "Dana",
+      "  Dana   Lee ": "Dana",
+      Dana: "Dana",
+      "José Álvarez": "José",
+      "Mary-Kate O'Neil": "Mary-Kate",
+      "Mary Ann Smith": "Mary",
+      // A given name that is also a credential, written first.
+      "Do Nguyen": "Do",
+      "Ma Lin": "Ma",
+      "John Smith MD": "John",
+    });
   });
 
   it("never takes a credential for a first name", () => {
-    expect(firstNameOf("John Smith, MD")).toBe("John");
-    expect(firstNameOf("John Smith, M.D.")).toBe("John");
-    expect(firstNameOf("John Smith, MD, FACS")).toBe("John");
-    expect(firstNameOf("Dana Lee, PA-C")).toBe("Dana");
-    expect(firstNameOf("Dana Lee, PT, DPT")).toBe("Dana");
-    expect(firstNameOf("Dana Lee, PA-C ATC")).toBe("Dana");
-    expect(firstNameOf("John Smith, Jr.")).toBe("John");
-    expect(firstNameOf("John Smith, III")).toBe("John");
-    // A credential the list does not hold, after a mixed-case full name.
-    expect(firstNameOf("Dana Lee, ONC")).toBe("Dana");
+    each({
+      "John Smith, MD": "John",
+      "John Smith, M.D.": "John",
+      "John Smith, DO": "John",
+      "John Smith, MD, FACS": "John",
+      "Dana Lee, PA-C": "Dana",
+      "Dana Lee, PT, DPT": "Dana",
+      "Dana Lee, PA-C ATC": "Dana",
+      "John Smith, Jr.": "John",
+      "John Smith, III": "John",
+      "JOHN SMITH, MD": "JOHN",
+      // Credentials the list does not hold, by their shape.
+      "Dana Lee, ONC": "Dana",
+      "Dana Lee, CCRN": "Dana",
+      "Dana Lee, DrPH": "Dana",
+      "Dana Lee, AuD": "Dana",
+      "Dana Lee, MEd": "Dana",
+      "Dana Lee, MSN-Ed": "Dana",
+      "Dana Lee, PGY-2": "Dana",
+      "Dana Lee, MS4": "Dana",
+    });
   });
 
   it("reads a directory name written Last, First", () => {
-    expect(firstNameOf("Smith, John")).toBe("John");
-    expect(firstNameOf("Smith, John A.")).toBe("John");
-    expect(firstNameOf("SMITH, JOHN")).toBe("JOHN");
-    expect(firstNameOf("Smith, John, MD")).toBe("John");
-    expect(firstNameOf("Van Der Berg, Anna")).toBe("Anna");
-    // A short given name in capitals is still a name when the surname is alone.
-    expect(firstNameOf("Lee, AL")).toBe("AL");
+    each({
+      "Smith, John": "John",
+      "Smith, John A.": "John",
+      "SMITH, JOHN": "JOHN",
+      "Smith, John, MD": "John",
+      "Smith Jr., John": "John",
+      "O'Brien, Pat": "Pat",
+      "Van Der Berg, Anna": "Anna",
+      "de la Cruz, María": "María",
+      "Lee, Al": "Al",
+      "Lee, DJ": "DJ",
+      "Kim, Do Hyun": "Do",
+      "Van Dyke, DeShawn": "DeShawn",
+      "Van Dyke, McKenzie": "McKenzie",
+    });
   });
 
-  it("skips a leading title", () => {
-    expect(firstNameOf("Dr. Dana Lee")).toBe("Dana");
-    expect(firstNameOf("Dr Dana Lee, MD")).toBe("Dana");
-    expect(firstNameOf("Lee, Dr. Dana")).toBe("Dana");
-    expect(firstNameOf("Dr.")).toBeNull();
+  it("is null, never a surname or a credential, when the name is doubtful", () => {
+    each({
+      // One word, then only credentials: a person called Do, or a credential?
+      "Nguyen, Do": null,
+      "Smith, MD": null,
+      "Lee, RN": null,
+      "Smith, JD": null,
+      "Wong, Ms": null,
+      // Several words, then two capitals: initials, or an unlisted credential?
+      "Van Dyke, CJ": null,
+      "De La Cruz, TJ": null,
+      "McDonald Smith, DJ": null,
+      // All capitals, several words, an unlisted word after.
+      "DANA LEE, ONC": null,
+      "VAN DER BERG, ANNA": null,
+      // An initial, a digit, punctuation.
+      "Smith, J.": null,
+      "J. Smith": null,
+      '"Dana Lee"': null,
+      "(Dana) Lee": null,
+      "Lee, Dana;MD": null,
+      "dana.lee": null,
+      "Smith, John, Nebraska Clinic": null,
+    });
+  });
+
+  it("skips a leading title, and never greets with a surname after one", () => {
+    each({
+      "Dr. Dana Lee": "Dana",
+      "Dr Dana Lee, MD": "Dana",
+      "Lee, Dr. Dana": "Dana",
+      "Ms. Ma Lin": "Ma",
+      "Dr. Lee": null,
+      "Ms Lee": null,
+      "Dr.": null,
+    });
   });
 
   it("is null when there is no usable name, so the caller greets without one", () => {
-    for (const v of ["", "   ", "dana.lee@example.org", "Dana <dana@example.org>", "12345", ",", ", MD", "MD", null, undefined, 7, {}]) {
+    for (const v of ["", "   ", "dana.lee@example.org", "Dana <dana@example.org>", "12345", ",", ", MD", "MD", "Lee,", null, undefined, 7, {}]) {
       expect(firstNameOf(v), String(v)).toBeNull();
     }
     expect(firstNameOf("A".repeat(41))).toBeNull();

@@ -60,7 +60,11 @@ describe("status tones", () => {
     expect(statusToneHex("neutral")).toBeNull();
   });
 
-  it("words reach 4.5:1 and a border 3:1 on every ground a label sits on, a tinted chip included", () => {
+  it("the tokens are not for a coloured tint: green on emerald-100 is under 4.5:1 (why a tinted pill keeps its own text)", () => {
+    expect(contrast(statusToneHex("success", "light")!, "#d1fae5")).toBeLessThan(4.5);
+  });
+
+  it("words reach 4.5:1 and a border 3:1 on white, zinc-50 / 100, the surface and the dark grounds", () => {
     const grounds = {
       light: ["#ffffff", "#fafafa", "#f4f4f5", brandColors("light").surface],
       dark: ["#09090b", "#18181b", "#27272a", brandColors("dark").surface],
@@ -85,24 +89,76 @@ describe("status tones", () => {
       "text-brand-600",
       "text-foreground",
       "text-white",
+      "text-inherit",
       "text-red-700",
       "text-ryg-green-text",
       "text-zinc-800/80",
+      "text-zinc-800/[.8]",
+      "text-white/(--o)",
       "text-[#b91c1c]",
       "text-[color:var(--x)]",
       "text-[var(--brand-navy)]",
+      "text-[rgb(0,0,0)]",
+      "text-[oklch(0.5_0.1_20)]",
+      "text-(--ryg-green-text)",
+      "text-(color:--x)",
+      // A colour under a breakpoint, print or `!` still beats the tone where it applies.
+      "md:text-zinc-800",
+      "sm:dark:text-zinc-100",
+      "dark:md:text-white",
+      "print:text-black",
+      "!text-red-500",
+      "text-red-500!",
     ]) {
       expect(isTextColourClass(c), c).toBe(true);
     }
-    for (const c of ["text-xs", "text-sm", "text-base", "text-2xl", "text-[10px]", "text-[0.85em]", "text-left", "text-balance", "font-semibold", "sm:text-sm", "hover:text-zinc-900"]) {
+    for (const c of [
+      "text-xs",
+      "text-sm",
+      "text-base",
+      "text-2xl",
+      "text-lg/7",
+      "text-[10px]",
+      "text-[0.85em]",
+      "text-(length:--x)",
+      "text-left",
+      "text-center",
+      "text-balance",
+      "text-opacity-50",
+      "font-semibold",
+      "sm:text-sm",
+      "hover:text-zinc-900",
+      "group-hover:text-brand",
+      "dark:hover:text-white",
+    ]) {
       expect(isTextColourClass(c), c).toBe(false);
     }
-    for (const c of ["border-zinc-400", "dark:border-zinc-500", "border-brand-navy", "border-ryg-red-text", "border-transparent", "border-[#e4e4e7]"]) {
+    for (const c of [
+      "border-zinc-400",
+      "dark:border-zinc-500",
+      "border-brand-navy",
+      "border-ryg-red-text",
+      "border-transparent",
+      "border-current",
+      "border-[#e4e4e7]",
+      "border-(--x)",
+      "border-x-zinc-200",
+      "border-t-zinc-200",
+      "border-l-red-500",
+      "border-y-zinc-100/50",
+      "md:border-zinc-300",
+    ]) {
       expect(isBorderColourClass(c), c).toBe(true);
     }
-    for (const c of ["border", "border-t", "border-2", "border-dashed", "border-collapse", "border-l-4", "rounded"]) {
+    for (const c of ["border", "border-t", "border-x", "border-2", "border-x-2", "border-[3px]", "border-dashed", "border-collapse", "border-spacing-10", "border-l-4", "rounded", "hover:border-zinc-400"]) {
       expect(isBorderColourClass(c), c).toBe(false);
     }
+  });
+
+  it("takes out every competing colour: variable, bracketed, per side, under a breakpoint", () => {
+    const out = tonedClass("border border-l-4 border-l-zinc-300 text-(--foreground) md:text-zinc-800 text-[rgb(0,0,0)] hover:text-zinc-900", "danger", { border: true });
+    expect(out).toBe("border border-l-4 hover:text-zinc-900 text-ryg-red-text border-ryg-red-text");
+    expect(statusToneProblems(out, "danger")).toEqual([]);
   });
 
   it("neutral leaves a label's classes exactly as they were", () => {
@@ -168,6 +224,9 @@ describe("statusToneProblems (a hub's test helper)", () => {
       "a boxed label's border should be exactly border-ryg-yellow-text, found: border-zinc-400 dark:border-zinc-500",
     ]);
     expect(statusToneProblems("text-ryg-yellow-text", "warning")).toEqual([]);
+    // A box drawn another way is still a box.
+    expect(statusToneProblems("border-2 text-ryg-green-text border-zinc-200", "success")).toHaveLength(1);
+    expect(statusToneProblems("border-x text-ryg-green-text border-ryg-green-text", "success")).toEqual([]);
   });
 
   it("a neutral label carrying a status colour is a problem", () => {
