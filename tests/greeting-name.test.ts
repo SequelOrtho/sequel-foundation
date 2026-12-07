@@ -187,6 +187,9 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "Smith, CCC-SLP Jane": null,
         "SMITH, CCC-SLP JANE": null,
         "SMITH, MD-PHD JOHN": null,
+        "SMITH, ACNP JANE": null,
+        "SMITH, CNOR JANE": null,
+        "Smith, AuD": null,
         // Capitals cannot tell DO, MA or PA from Do, Ma or Pa (as "DO NGUYEN").
         "KIM, DO HYUN": null,
         "KIM, MA LIN": null,
@@ -217,6 +220,18 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "CHO, EUN-JI": "Eun-Ji",
         "SMITH, JO-ANN": "Jo-Ann",
         "SMITH, J-P": "J-P",
+        // In a record with lower case, a capitals or inner-capital given name
+        // and more words stays a name (third independent read).
+        "Smith, JOHN Lee": "JOHN",
+        "Smith, JOHN M.": "JOHN",
+        "Smith, ANNA Marie": "ANNA",
+        "Smith, DeAn Marie": "DeAn",
+        "Smith, JoEl Lee": "JoEl",
+        "Kim, Su-A Lee": "Su-A",
+        "Kim, Ji-A Lee": "Ji-A",
+        "Kim, J-P Lee": "J-P",
+        // A name that is also on the list, written as a name.
+        "Smith, Cen Lee": "Cen",
         "Smith, JOHN": "JOHN",
         "SMITH, JRT": "JRT",
         "Smith, TJ": "TJ",
