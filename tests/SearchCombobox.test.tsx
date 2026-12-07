@@ -52,6 +52,40 @@ describe("SearchCombobox", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(onChange).toHaveBeenCalledWith(null);
   });
+  // Missed Punch Hub, 2026-12-07: the help line under the box was on the page
+  // but not tied to the input, so a screen reader never read it.
+  describe("help and error are read with the control", () => {
+    const textOf = (el: Element) =>
+      (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent);
+
+    it("ties the help line to the input", () => {
+      render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" help="Type a name, or scroll." />);
+      expect(textOf(screen.getByRole("combobox", { name: "Resource" }))).toEqual(["Type a name, or scroll."]);
+    });
+    it("reads help first, then the error", () => {
+      render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" help="Type a name, or scroll." error="Choose a resource." />);
+      expect(textOf(screen.getByRole("combobox", { name: "Resource" }))).toEqual(["Type a name, or scroll.", "Choose a resource."]);
+    });
+    it("keeps the error alone when there is no help, and nothing when there is neither", () => {
+      const { rerender } = render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" error="Choose a resource." />);
+      expect(textOf(screen.getByRole("combobox", { name: "Resource" }))).toEqual(["Choose a resource."]);
+      rerender(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
+      expect(screen.getByRole("combobox", { name: "Resource" }).hasAttribute("aria-describedby")).toBe(false);
+    });
+    it("ties them to Change once a value is chosen, and leaves the button's name alone", () => {
+      render(<SearchCombobox options={options} value={2} onChange={() => {}} label="Resource" help="Type a name, or scroll." />);
+      expect(textOf(screen.getByRole("button", { name: "Change" }))).toEqual(["Type a name, or scroll."]);
+    });
+    it("gives two boxes on one page their own help", () => {
+      render(<>
+        <SearchCombobox options={options} value={null} onChange={() => {}} label="First" help="Help one." />
+        <SearchCombobox options={options} value={null} onChange={() => {}} label="Second" help="Help two." />
+      </>);
+      expect(textOf(screen.getByRole("combobox", { name: "First" }))).toEqual(["Help one."]);
+      expect(textOf(screen.getByRole("combobox", { name: "Second" }))).toEqual(["Help two."]);
+    });
+  });
   // UX audit 2026-10-21, FND-3 / FND-4.
   it("tells screen readers which option the arrow keys are on", () => {
     render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
