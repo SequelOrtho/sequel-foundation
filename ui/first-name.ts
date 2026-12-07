@@ -172,9 +172,11 @@ const doubtfulPair = (tokens: string[]): boolean =>
 // After the comma ("Smith, MD John", "SMITH, PA-C JANE", "Smith, NP-C"): is the
 // first word a credential, not a given name? A listed credential counts when
 // more words follow (alone, `listed` has already caught it, and "Smith, Do"
-// is a name). One shaped like a credential counts too: a digit ("MS4"), a
-// short tail after a hyphen or a slash ("NP-C", "RN-BC", "MD-PhD", "OTR/L";
-// "MARY-ANN" is a name), a dot inside ("Au.D."), or three or more capitals
+// is a name). One shaped like a credential counts too: a digit ("MS4"), two
+// or more capitals and a short tail with no vowel after a hyphen or a slash
+// ("NP-C", "RN-BC", "MD-PhD", "OTR/L"; "MARY-ANN", "MARY-JO", "MIN-JI" and
+// "J-P" are names), a dot inside ("Au.D."), anything `credentialShaped` when
+// the record has lower case and more words follow, or three or more capitals
 // with no vowel ("CRNP", "CNM", "MSPT") when more words follow or the record
 // has lower case ("SMITH, JRT" alone stays initials; "Smith, JOHN" a name).
 // Capitals cannot tell DO or MA from Do or Ma, so "KIM, DO HYUN" greets
@@ -183,7 +185,10 @@ const credentialAfterComma = (tokens: string[], mixedCase: boolean): boolean => 
   const first = tokens[0];
   if (!first) return false;
   if (tokens.length > 1 && writtenAsCredential(first)) return true;
-  if (/\d/.test(first) || /^\p{Lu}{1,5}[-/](?:\p{Lu}{1,2}|\p{Lu}\p{Ll}\p{Lu})$/u.test(first)) return true;
+  if (/\d/.test(first) || /^\p{Lu}{2,5}[-/](?:[^\P{Lu}AEIOUY]{1,3}|\p{Lu}\p{Ll}\p{Lu})$/u.test(first)) return true;
+  // In a record with lower case, any word shaped like a credential, then more
+  // words ("Smith, AuD John", "Smith, CNOR Jane").
+  if (mixedCase && tokens.length > 1 && !CREDENTIALS.has(norm(first)) && credentialShaped(first)) return true;
   if (/\p{L}\.\p{L}/u.test(first) && !twoCapitals(first)) return true;
   const consonants = /^\p{Lu}{3,}$/u.test(first) && !/[AEIOUY]/.test(first.normalize("NFD"));
   return consonants && (tokens.length > 1 || mixedCase);
@@ -236,8 +241,9 @@ function givenOf(part: string, whole = true, mixedCase = false): string | null {
     // "DR. DE LA CRUZ"), never a first name.
     if (skipped > 0 && (tokens.length === 1 || PARTICLES.has(norm(tokens[0])))) return null;
     if (writtenAsCredential(tokens[0])) return null;
-    // A surname that opens with a lower-case particle ("de la Cruz, RN") is no first name.
-    if (lowerParticle(tokens[0])) return null;
+    // A surname that opens with a lower-case particle ("de la Cruz, RN") is no
+    // first name. A record with no capital at all ("ben smith") is read as before.
+    if (lowerParticle(tokens[0]) && /\p{Lu}/u.test(part)) return null;
   } else if (credentialAfterComma(tokens, mixedCase)) {
     return null;
   }

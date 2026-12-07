@@ -180,6 +180,13 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "Smith, MD-PhD John": null,
         "Smith, MS4 Jane": null,
         "Smith, CRNP": null,
+        "Smith, AuD John": null,
+        "Smith, CPhT Jane": null,
+        "Smith, MSc Jane": null,
+        "Smith, CNOR Jane": null,
+        "Smith, CCC-SLP Jane": null,
+        "SMITH, CCC-SLP JANE": null,
+        "SMITH, MD-PHD JOHN": null,
         // Capitals cannot tell DO, MA or PA from Do, Ma or Pa (as "DO NGUYEN").
         "KIM, DO HYUN": null,
         "KIM, MA LIN": null,
@@ -198,6 +205,18 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "Smith, Mary-Ann": "Mary-Ann",
         "SMITH, MARY-ANN": "Mary-Ann",
         "Smith, Jean-Luc": "Jean-Luc",
+        // A hyphenated given name in capitals, whatever its tail (second independent read).
+        "SMITH, MARY-JO": "Mary-Jo",
+        "SMITH, MARY-JO, MD": "Mary-Jo",
+        "Smith, MARY-JO": "MARY-JO",
+        "SMITH, PEGGY-SU": "Peggy-Su",
+        "KIM, MIN-JI": "Min-Ji",
+        "KIM, MIN-JI, RN": "Min-Ji",
+        "PARK, JI-HO": "Ji-Ho",
+        "LEE, SU-A": "Su-A",
+        "CHO, EUN-JI": "Eun-Ji",
+        "SMITH, JO-ANN": "Jo-Ann",
+        "SMITH, J-P": "J-P",
         "Smith, JOHN": "JOHN",
         "SMITH, JRT": "JRT",
         "Smith, TJ": "TJ",
@@ -207,6 +226,8 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
 
   it("a surname that opens with a lower-case particle is no first name", () => {
     check(same({ "de la Cruz, RN": null, "de la Cruz": null, "van der Berg, MD, FACS": null }));
+    // A record with no capital at all is read as before.
+    check(same({ "ben smith": "ben", "al smith": "al" }));
   });
 
   it("the title is Dr as written, never the initials D.R.", () => {
