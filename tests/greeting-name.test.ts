@@ -153,6 +153,23 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
     check([["Dr. de la Cruz", null, "Dr. de la Cruz"]]);
   });
 
+  // v0.46.1: found by the Scheduler Hub's property test on the v0.46.0 pin.
+  it("after a comma, a credential and then more words greets nobody", () => {
+    check(
+      same({
+        "Smith, MD John": null,
+        "Smith, RN Jane": null,
+        "SMITH, PA-C JANE": null,
+        "SMITH, APRN B": null,
+        "SMITH, MD JOHN": null,
+        "Smith, MA Lin": null,
+        "Van Dyke, RN Jane": null,
+      }),
+    );
+    // A name written as a name, a title, or a credential after the name is unchanged.
+    check(same({ "Smith, John MD": "John", "Smith, Dr. John": "John", "Smith, Do Hyun": "Do", "KIM, DO HYUN": "Do", "KIM, MA LIN": "Ma", "Kim, Ma Lin": "Ma" }));
+  });
+
   it("the title is Dr as written, never the initials D.R.", () => {
     check(same({ "D.R. Smith": null, "D-R Smith": null, "Dr/ Smith": null }));
   });

@@ -80,6 +80,10 @@
 //        - A title or MD / DO, one word, then an undotted credential that is
 //          also a surname with no comma ("DR. JORDAN MA", "Dr. Lee DO") is a
 //          first name and surname or a surname and a degree: nobody.
+//        - After a comma, a credential and then more words ("Smith, MD
+//          John", "SMITH, PA-C JANE") greets nobody (v0.46.1; the Scheduler
+//          Hub's property test found it greeting "MD"). A two-letter given
+//          name in a capitals record stays a name ("KIM, DO HYUN" → Do).
 //        - Capitals-only "MD RAHMAN" is read as the credential (Dr. Rahman),
 //          as "MD ANDERSON" is; the given name is known only as "Md".
 //        - Credentials may trail ("MD Anderson, FACS", "Dr. Lee Jr."). A
@@ -209,6 +213,11 @@ function givenOf(part: string, whole = true): string | null {
     // "DR. DE LA CRUZ"), never a first name.
     if (skipped > 0 && (tokens.length === 1 || PARTICLES.has(norm(tokens[0])))) return null;
     if (writtenAsCredential(tokens[0])) return null;
+  } else if (tokens.length > 1 && writtenAsCredential(tokens[0]) && !(SHORT_GIVEN.has(tokens[0]) && !/\p{Ll}/u.test(part))) {
+    // After the comma, a credential and then more words ("Smith, MD John",
+    // "SMITH, PA-C JANE") is not a name. In a record all in capitals a
+    // two-letter given name stays one ("KIM, DO HYUN" greets Do).
+    return null;
   }
   return usable(tokens[0]);
 }
