@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { Button } from "./Button";
 import { SaveStateIndicator } from "./SaveState";
 import { useUnsavedGuard } from "./unsaved-guard";
-import { formSnapshot, serverSnapshot, snapshotEqual, type FormSnapshot } from "./form-dirty";
+import { formSnapshot, isListEvent, serverSnapshot, snapshotEqual, type FormSnapshot } from "./form-dirty";
 
 // Save-surface kit (DESIGN-CONVENTIONS §3, the save conventions):
 //   1. Saving keeps you in place — confirm with a toast + the SaveState chip;
@@ -83,12 +83,27 @@ const subscribeToNothing = () => () => {};
  * Read the control's value when the form attaches and adopt it into state, or
  * the pick is lost on screen (it is never saved wrongly). The hook rechecks
  * just after mount, so a pick React has put back does not leave Save on.
+ *
+ * Wire it exactly as above, `onChange` included: `recheck` skips a list's
+ * `input` event and compares on its `change` event instead (v0.46.3). A browser
+ * sends the two in turn, and state set in between makes React put a controlled
+ * list back before its own `onChange` runs, so the pick was lost and Save
+ * stayed off. A form with its own recheck uses `isListEvent` the same way.
  */
+function isInputEventFromList(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const ev = e as { type?: unknown; target?: EventTarget | null };
+  return ev.type === "input" && isListEvent({ target: ev.target ?? null });
+}
+
 export function useFormDirty() {
   const formRef = useRef<HTMLFormElement | null>(null);
   const baseline = useRef<FormSnapshot | null>(null);
   const [dirty, setDirty] = useState(false);
-  const recheck = useCallback(() => {
+  const recheck = useCallback((e?: unknown) => {
+    // A list's `input` event is left to its `change` event (see `isListEvent`):
+    // setting state between the two puts a controlled list back and loses the pick.
+    if (isInputEventFromList(e)) return;
     const el = formRef.current;
     if (!el || baseline.current === null) return;
     setDirty(!snapshotEqual(baseline.current, formSnapshot(el)));
