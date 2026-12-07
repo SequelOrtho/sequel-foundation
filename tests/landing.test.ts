@@ -79,9 +79,16 @@ describe("the greeting follows the clock of a zone", () => {
     expect(greetingFor("Whitfield, Dana M", at("2026-12-06T20:00:00Z"))).toBe("Good Afternoon, Dana");
     expect(greetingFor("  Dana  ", at("2026-12-07T01:00:00Z"))).toBe("Good Evening, Dana");
     expect(greetingFor("John Smith, MD", morning)).toBe("Good Morning, John");
-    for (const none of [null, undefined, "", "   ", 7, {}, "dana@example.test", ",", "123", "Smith, MD", "Dr. Lee", "Nguyen, Do"]) {
+    for (const none of [null, undefined, "", "   ", 7, {}, "dana@example.test", ",", "123", "Smith, MD", "Ms. Lee", "Nguyen, Do", "RN Smith", "MD Van Dyke"]) {
       expect(greetingFor(none, morning), String(none)).toBe("Welcome");
     }
+    // Owner ruling (Mike, 2026-12-07): "MD Anderson should be treated as
+    // "Good Morning, Dr. Anderson"". "Dr. Lee" greeted "Welcome" before v0.46.0.
+    expect(greetingFor("MD Anderson", morning)).toBe("Good Morning, Dr. Anderson");
+    expect(greetingFor("Dr. Lee", morning)).toBe("Good Morning, Dr. Lee");
+    expect(greetingFor("AVERY, JORDAN", at("2026-12-06T20:00:00Z"))).toBe("Good Afternoon, Jordan");
+    expect(greetingFor("Smith, TJ", at("2026-12-07T01:00:00Z"))).toBe("Good Evening, TJ");
+    expect(greetingFor("Jordan Avery, M.Ed.", morning)).toBe("Good Morning, Jordan");
   });
 
   it("the time of day in the greeting is the zone's", () => {

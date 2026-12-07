@@ -173,6 +173,12 @@ A shared-behavior change is one PR here + tag, then one pin-bump PR per app, eac
 
 - **A convention ships with the foundation's own components brought to it.** The pill-outline rule went into DESIGN-CONVENTIONS (#109) while `ApprovedBadge`, the one tinted status pill the foundation itself renders, stayed unbordered. The Scheduler Hub's sweep then outlined Denied / Pending / Cancelled beside an Approved chip it could not change, and its independent review blocked on it. When a rule about a look lands here, grep `ui/` for that look in the same pull request.
 
+## Lessons learned (Dec 2026, greeting names — v0.46.0)
+
+- **A helper named for one thing is not asked to answer another.** The owner ruled "MD Anderson" is greeted "Dr. Anderson". `firstNameOf` is also an email salutation in the hubs, and "Dr. Anderson" is not a first name, so it gives null there and a second export, `greetingNameOf`, answers "what follows Good Morning". `greetingFor` calls the new one, so every landing band takes the ruling from a pin bump.
+- **A ruling by example is built with its neighbours named.** "MD Anderson → Dr. Anderson" left open DO against the given name Do, "Dr. Lee", "RN Smith", "MD Van Dyke" and "MD MCALLISTER". Each got a choice, a test and a line in the pull request marked as a choice, and where the record cannot say (capitals only, a capitalised particle) the answer is nobody.
+- **Keep the source hub's table as a test, with both answers in each row.** The Scheduler's 63 name cases live in `tests/greeting-name.test.ts` with that hub's answer beside this one's and the reason on each row that differs (nine), so the next change to the rule shows which hub answers move.
+
 ## Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page)
 
 - **Cite a convention by where it is, not where it will be.** Five hubs' `CLAUDE.md` notes pointed at DESIGN-CONVENTIONS §2 "A status pill is outlined…" while they pinned v0.44.0, which did not have it; each independent review flagged it. Until a rule is in the release a hub pins, the hub's note says "on the foundation's `main` since its pull request #N and in the release after the vX.Y.Z pinned here".

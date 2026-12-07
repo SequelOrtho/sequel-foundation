@@ -32,7 +32,8 @@ describe("firstNameOf", () => {
       "Dana Lee, PA-C ATC": "Dana",
       "John Smith, Jr.": "John",
       "John Smith, III": "John",
-      "JOHN SMITH, MD": "JOHN",
+      // Shown in normal case since v0.46.0 (owner ruling 4, 2026-12-07); was "JOHN".
+      "JOHN SMITH, MD": "John",
       // Credentials the list does not hold, by their shape.
       "Dana Lee, ONC": "Dana",
       "Dana Lee, CCRN": "Dana",
@@ -57,7 +58,8 @@ describe("firstNameOf", () => {
     each({
       "Smith, John": "John",
       "Smith, John A.": "John",
-      "SMITH, JOHN": "JOHN",
+      // Normal case since v0.46.0 (owner ruling 4); was "JOHN".
+      "SMITH, JOHN": "John",
       "Smith, John, MD": "John",
       "Smith Jr., John": "John",
       "O'Brien, Pat": "Pat",
@@ -85,7 +87,8 @@ describe("firstNameOf", () => {
       "McDonald Smith, DJ": null,
       // All capitals, several words, an unlisted word after.
       "DANA LEE, ONC": null,
-      "VAN DER BERG, ANNA": "ANNA",
+      // Normal case since v0.46.0 (owner ruling 4); was "ANNA".
+      "VAN DER BERG, ANNA": "Anna",
       // Several words, then a word that is no credential: a place, a role, or a person?
       "Dana Lee, Omaha": null,
       "Dana Lee, Ortho": null,

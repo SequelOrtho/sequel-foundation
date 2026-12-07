@@ -12,8 +12,10 @@
 //     ("America/Chicago"): the family's hubs keep Central time.
 //   - Before noon is morning, noon to before 5 PM afternoon, from 5 PM
 //     evening: the Scheduler's boundaries, unchanged.
-//   - The first name comes from `firstNameOf` (ui/first-name.ts): no name
-//     beats a wrong one, so a doubtful name greets "Welcome".
+//   - The name comes from `greetingNameOf` (ui/first-name.ts): the first
+//     name, or "Dr. <Surname>" for a physician credential written first (the
+//     owner's ruling of 2026-12-07, quoted there). No name beats a wrong
+//     one, so a doubtful name greets "Welcome".
 //   - The week is Monday to Sunday in the zone, as the Scheduler's.
 //   - A card shows three shortcuts at most.
 // A zone name Intl does not know throws a RangeError: it is a mistake in the
@@ -23,7 +25,7 @@
 // loader works these out on the server, so nothing in the browser reads the
 // clock and the page cannot differ between the server and the browser).
 
-import { firstNameOf } from "./first-name";
+import { greetingNameOf } from "./first-name";
 
 /** The family's clock: Central time. */
 export const DEFAULT_LANDING_TIME_ZONE = "America/Chicago";
@@ -51,13 +53,14 @@ export function dayPart(now: Date = new Date(), timeZone: string = DEFAULT_LANDI
 }
 
 /**
- * "Good Morning, Dana", or "Welcome" when no first name can be read with
- * confidence from the display name (an address, an empty or a doubtful name,
- * a value that is not text).
+ * "Good Morning, Dana", "Good Morning, Dr. Anderson" for a display name that
+ * opens with a physician credential ("MD Anderson"), or "Welcome" when no
+ * name can be read with confidence from the display name (an address, an
+ * empty or a doubtful name, a value that is not text).
  */
 export function greetingFor(displayName: unknown, now: Date = new Date(), timeZone: string = DEFAULT_LANDING_TIME_ZONE): string {
-  const first = firstNameOf(displayName);
-  return first ? `Good ${dayPart(now, timeZone)}, ${first}` : "Welcome";
+  const name = greetingNameOf(displayName);
+  return name ? `Good ${dayPart(now, timeZone)}, ${name}` : "Welcome";
 }
 
 /** Today's date in words, the zone's day: "Sunday, December 6, 2026". */

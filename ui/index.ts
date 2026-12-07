@@ -99,9 +99,11 @@ export type { RygLevel } from "./RygStatus";
 // own box border. Pure; also at `@sequel/foundation/status-tone`.
 export { STATUS_TONES, statusToneClass, statusToneBorderClass, tonedClass, statusToneProblems, statusToneHex, isTextColourClass, isBorderColourClass } from "./status-tone";
 export type { StatusTone } from "./status-tone";
-// The first name out of a display name, for a greeting (v0.44.0); pure, also
-// at `@sequel/foundation/first-name`.
-export { firstNameOf } from "./first-name";
+// The first name out of a display name, for a greeting (v0.44.0), and the
+// words after "Good Morning, " (`greetingNameOf`, v0.46.0: the first name, or
+// "Dr. <Surname>" for a physician credential written first); pure, also at
+// `@sequel/foundation/first-name`.
+export { firstNameOf, greetingNameOf } from "./first-name";
 // The landing page (DESIGN-CONVENTIONS §5 "A landing page greets and shows
 // the doors", v0.45.0): a branded band and one large card per destination.
 // The rules are pure and also at `@sequel/foundation/landing` for a loader.
