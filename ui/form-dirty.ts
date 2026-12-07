@@ -6,6 +6,24 @@
 
 export type FormSnapshot = Record<string, string | string[]>;
 
+/**
+ * True when an event's target is a list (`<select>`), whatever the event: it
+ * is for use inside a form-level `onInput`. A browser sends a list's
+ * `input` event and then its `change` event. A form-level `onInput` handler
+ * that sets state in between makes React re-render before `change` and put
+ * every CONTROLLED list (`value={state}`) back to its state value, so the
+ * list's own `onChange` reads the old value and the pick is lost. A form-level
+ * `onInput` therefore leaves lists to `change`:
+ *
+ *   <form onInput={(e) => { if (!isListEvent(e)) recheck(); }} onChange={recheck}>
+ *
+ * `useFormDirty().recheck` does this itself when it is handed the event.
+ */
+export function isListEvent(e: { target: EventTarget | null } | null | undefined): boolean {
+  const t = e?.target as { tagName?: unknown } | null | undefined;
+  return typeof t?.tagName === "string" && t.tagName.toUpperCase() === "SELECT";
+}
+
 /** FormData → plain comparable snapshot (multi-valued keys become arrays). */
 export function formSnapshot(form: HTMLFormElement): FormSnapshot {
   const out: FormSnapshot = {};
