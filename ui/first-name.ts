@@ -80,10 +80,14 @@
 //        - A title or MD / DO, one word, then an undotted credential that is
 //          also a surname with no comma ("DR. JORDAN MA", "Dr. Lee DO") is a
 //          first name and surname or a surname and a degree: nobody.
-//        - After a comma, a credential and then more words ("Smith, MD
-//          John", "SMITH, PA-C JANE") greets nobody (v0.46.1; the Scheduler
-//          Hub's property test found it greeting "MD"). A two-letter given
-//          name in a capitals record stays a name ("KIM, DO HYUN" → Do).
+//        - After a comma, a credential first ("Smith, MD John", "SMITH, PA-C
+//          JANE", "Smith, NP-C Jane", "Smith, CRNP Jane") greets nobody
+//          (v0.46.1; the Scheduler Hub's property test found it greeting
+//          "MD"): see `credentialAfterComma`. Capitals cannot tell DO, MA or
+//          PA from Do, Ma or Pa, so "KIM, DO HYUN" greets nobody; "Kim, Do
+//          Hyun" greets Do. A surname that opens with a lower-case particle
+//          ("de la Cruz, RN") is no first name. "Van Dyke, MD" still greets
+//          Van, as "Van Morrison, MD" must: a known limit.
 //        - Capitals-only "MD RAHMAN" is read as the credential (Dr. Rahman),
 //          as "MD ANDERSON" is; the given name is known only as "Md".
 //        - Credentials may trail ("MD Anderson, FACS", "Dr. Lee Jr."). A
@@ -165,6 +169,25 @@ const SURNAME_LIKE = new Set(["MA", "DO", "PA", "BA", "LAT", "PE", "OD", "OT"]);
 // comma before it: "JORDAN MA" may be a name or a surname and a degree.
 const doubtfulPair = (tokens: string[]): boolean =>
   tokens.length === 2 && writtenAsCredential(tokens[1]) && SURNAME_LIKE.has(tokens[1].toUpperCase());
+// After the comma ("Smith, MD John", "SMITH, PA-C JANE", "Smith, NP-C"): is the
+// first word a credential, not a given name? A listed credential counts when
+// more words follow (alone, `listed` has already caught it, and "Smith, Do"
+// is a name). One shaped like a credential counts too: a digit ("MS4"), a
+// short tail after a hyphen or a slash ("NP-C", "RN-BC", "MD-PhD", "OTR/L";
+// "MARY-ANN" is a name), a dot inside ("Au.D."), or three or more capitals
+// with no vowel ("CRNP", "CNM", "MSPT") when more words follow or the record
+// has lower case ("SMITH, JRT" alone stays initials; "Smith, JOHN" a name).
+// Capitals cannot tell DO or MA from Do or Ma, so "KIM, DO HYUN" greets
+// nobody, as "DO NGUYEN" does.
+const credentialAfterComma = (tokens: string[], mixedCase: boolean): boolean => {
+  const first = tokens[0];
+  if (!first) return false;
+  if (tokens.length > 1 && writtenAsCredential(first)) return true;
+  if (/\d/.test(first) || /^\p{Lu}{1,5}[-/](?:\p{Lu}{1,2}|\p{Lu}\p{Ll}\p{Lu})$/u.test(first)) return true;
+  if (/\p{L}\.\p{L}/u.test(first) && !twoCapitals(first)) return true;
+  const consonants = /^\p{Lu}{3,}$/u.test(first) && !/[AEIOUY]/.test(first.normalize("NFD"));
+  return consonants && (tokens.length > 1 || mixedCase);
+};
 const lowerParticle = (token: string): boolean => !/\p{Lu}/u.test(token) && PARTICLES.has(norm(token));
 
 /** Is the name all in capitals, its listed credentials and titles set aside? */
@@ -197,7 +220,7 @@ function usable(word: string | undefined): string | null {
  * and a particle surname ("Dr. de la Cruz") is a surname, and a credential
  * written first ("MD Anderson", "RN Smith") is not a name: null.
  */
-function givenOf(part: string, whole = true): string | null {
+function givenOf(part: string, whole = true, mixedCase = false): string | null {
   const tokens = words(part);
   let skipped = 0;
   while (tokens.length > 1 && TITLES.has(norm(tokens[0]))) {
@@ -213,10 +236,9 @@ function givenOf(part: string, whole = true): string | null {
     // "DR. DE LA CRUZ"), never a first name.
     if (skipped > 0 && (tokens.length === 1 || PARTICLES.has(norm(tokens[0])))) return null;
     if (writtenAsCredential(tokens[0])) return null;
-  } else if (tokens.length > 1 && writtenAsCredential(tokens[0]) && !(SHORT_GIVEN.has(tokens[0]) && !/\p{Ll}/u.test(part))) {
-    // After the comma, a credential and then more words ("Smith, MD John",
-    // "SMITH, PA-C JANE") is not a name. In a record all in capitals a
-    // two-letter given name stays one ("KIM, DO HYUN" greets Do).
+    // A surname that opens with a lower-case particle ("de la Cruz, RN") is no first name.
+    if (lowerParticle(tokens[0])) return null;
+  } else if (credentialAfterComma(tokens, mixedCase)) {
     return null;
   }
   return usable(tokens[0]);
@@ -294,12 +316,12 @@ function storedFirstNameOf(displayName: unknown): string | null {
   const surname = words(before).filter((t, i) => i === 0 || !/^(?:JR|SR|II|III|IV)$/.test(norm(t)));
   if (surname.length === 1) {
     // "Smith, John". Only credentials after one word is doubtful.
-    return listed(after) ? null : givenOf(after, false);
+    return listed(after) ? null : givenOf(after, false, mixedCase);
   }
   // Several words before the comma: a full name with credentials, or a surname of several words.
   if (listed(after)) return givenOf(before);
   const tokens = words(after);
-  if (PARTICLES.has(norm(words(before)[0])) && !(mixedCase && tokens.every(credentialShaped)) && !tokens.some(twoCapitals)) return givenOf(after, false);
+  if (PARTICLES.has(norm(words(before)[0])) && !(mixedCase && tokens.every(credentialShaped)) && !tokens.some(twoCapitals)) return givenOf(after, false, mixedCase);
   if (mixedCase && tokens.every(credentialShaped)) return givenOf(before);
   return null;
 }

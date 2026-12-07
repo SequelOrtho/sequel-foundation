@@ -153,8 +153,9 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
     check([["Dr. de la Cruz", null, "Dr. de la Cruz"]]);
   });
 
-  // v0.46.1: found by the Scheduler Hub's property test on the v0.46.0 pin.
-  it("after a comma, a credential and then more words greets nobody", () => {
+  // v0.46.1: found by the Scheduler Hub's property test on the v0.46.0 pin,
+  // widened by the independent read of the fix.
+  it("after a comma, a credential first greets nobody", () => {
     check(
       same({
         "Smith, MD John": null,
@@ -163,11 +164,49 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "SMITH, APRN B": null,
         "SMITH, MD JOHN": null,
         "Smith, MA Lin": null,
+        "Smith, MA JANE": null,
+        "Smith, DO JOHN": null,
         "Van Dyke, RN Jane": null,
+        "Smith, Jr John": null,
+        "SMITH, III JOHN": null,
+        // Shaped like a credential, on no list.
+        "Smith, NP-C Jane": null,
+        "SMITH, NP-C JANE": null,
+        "Smith, NP-C": null,
+        "Smith, CRNP Jane": null,
+        "Smith, CNM Jane": null,
+        "Smith, MSPT John": null,
+        "SMITH, CST JANE": null,
+        "Smith, MD-PhD John": null,
+        "Smith, MS4 Jane": null,
+        "Smith, CRNP": null,
+        // Capitals cannot tell DO, MA or PA from Do, Ma or Pa (as "DO NGUYEN").
+        "KIM, DO HYUN": null,
+        "KIM, MA LIN": null,
+        "SMITH, MA JANE": null,
+        "XIONG, PA NHIA": null,
       }),
     );
-    // A name written as a name, a title, or a credential after the name is unchanged.
-    check(same({ "Smith, John MD": "John", "Smith, Dr. John": "John", "Smith, Do Hyun": "Do", "KIM, DO HYUN": "Do", "KIM, MA LIN": "Ma", "Kim, Ma Lin": "Ma" }));
+    // A name written as a name, a title, initials, or a credential after the name is unchanged.
+    check(
+      same({
+        "Smith, John MD": "John",
+        "Smith, Dr. John": "John",
+        "Smith, Do Hyun": "Do",
+        "Kim, Ma Lin": "Ma",
+        "Xiong, Pa Nhia": "Pa",
+        "Smith, Mary-Ann": "Mary-Ann",
+        "SMITH, MARY-ANN": "Mary-Ann",
+        "Smith, Jean-Luc": "Jean-Luc",
+        "Smith, JOHN": "JOHN",
+        "SMITH, JRT": "JRT",
+        "Smith, TJ": "TJ",
+      }),
+    );
+  });
+
+  it("a surname that opens with a lower-case particle is no first name", () => {
+    check(same({ "de la Cruz, RN": null, "de la Cruz": null, "van der Berg, MD, FACS": null }));
   });
 
   it("the title is Dr as written, never the initials D.R.", () => {
@@ -200,7 +239,7 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
   });
 
   it("a word written as a name is a name: Do, Ma, Md", () => {
-    check(same({ "Do Nguyen": "Do", "Ma Lin": "Ma", "Md Rahman": "Md", "Kim, Do Hyun": "Do", "KIM, DO HYUN": "Do" }));
+    check(same({ "Do Nguyen": "Do", "Ma Lin": "Ma", "Md Rahman": "Md", "Kim, Do Hyun": "Do" }));
   });
 
   it("any other credential first is not Dr. and greets nobody", () => {
