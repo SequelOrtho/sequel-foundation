@@ -46,7 +46,13 @@
 // "Good with all four above except number 3.  MD Anderson should be treated
 // as "Good Morning, Dr. Anderson""
 //
-// How each is built. Everything from here on is an engineering choice:
+// Four questions the build left open, as put to the owner (Mike, 2026-12-07):
+// "Dr. Jordan Avery" greets Jordan; only MD and DO written first earn "Dr.";
+// "Md Rahman" is a given name; capitals-only "DO NGUYEN" and "MA LIN" greet
+// nobody. Answer: "All 4 are good".
+//
+// How each is built. Everything from here on is an engineering choice, the
+// four points above excepted:
 //   1. Initials. Two capitals after a one-word surname are greeted as stored
 //      ("Smith, TJ", "Avery Jr., TJ"), and rule 4 leaves them in capitals.
 //   2. Credentials are compared with dots, hyphens, slashes and letter case
@@ -68,7 +74,14 @@
 //          when every word but the last is a lower-case particle ("MD de la
 //          Cruz"); "MD Van Dyke" and "MD Jordan Avery" cannot be told apart,
 //          so nobody. After "Dr." several words are still read first name
-//          first ("Dr. Jordan Avery" greets Jordan, as before).
+//          first ("Dr. Jordan Avery" greets Jordan, as before), unless the
+//          first is a particle in any case ("Dr. Van Dyke", "DR. DE LA
+//          CRUZ"): a surname, nobody.
+//        - A title or MD / DO, one word, then an undotted credential that is
+//          also a surname with no comma ("DR. JORDAN MA", "Dr. Lee DO") is a
+//          first name and surname or a surname and a degree: nobody.
+//        - Capitals-only "MD RAHMAN" is read as the credential (Dr. Rahman),
+//          as "MD ANDERSON" is; the given name is known only as "Md".
 //        - Credentials may trail ("MD Anderson, FACS", "Dr. Lee Jr."). A
 //          trailing credential alone still means the first name ("Jordan
 //          Avery, MD" greets Jordan, never "Dr. Avery").
@@ -142,6 +155,12 @@ const writtenAsCredential = (token: string): boolean => {
   const n = norm(token);
   return CREDENTIALS.has(n) && (SUFFIXES.has(n) || !/^\p{Lu}\p{Ll}+$/u.test(token));
 };
+// Credentials that are also surnames, when written without dots.
+const SURNAME_LIKE = new Set(["MA", "DO", "PA", "BA", "LAT", "PE", "OD", "OT"]);
+// Two words, the second written as a credential that is also a surname, no
+// comma before it: "JORDAN MA" may be a name or a surname and a degree.
+const doubtfulPair = (tokens: string[]): boolean =>
+  tokens.length === 2 && writtenAsCredential(tokens[1]) && SURNAME_LIKE.has(tokens[1].toUpperCase());
 const lowerParticle = (token: string): boolean => !/\p{Lu}/u.test(token) && PARTICLES.has(norm(token));
 
 /** Is the name all in capitals, its listed credentials and titles set aside? */
@@ -151,12 +170,12 @@ function allCapitals(name: string): boolean {
 }
 
 /** A word as the greeting shows it: as stored, or in normal case out of a record all in capitals. Null when the capitals cannot be placed. */
-function shown(word: string, capitals: boolean): string | null {
+function shown(word: string, capitals: boolean, surname = false): string | null {
   if (!capitals) return word;
   const bare = word.replace(/['’-]/g, "");
   if (/\p{Ll}/u.test(bare) || !/\p{Lu}/u.test(bare)) return word;
-  // Initials stay as stored.
-  if (bare.length === 2 ? !SHORT_GIVEN.has(bare) : !/[AEIOUY]/.test(bare.normalize("NFD"))) return word;
+  // Initials stay as stored. A surname is never initials ("DR. NG" → Ng).
+  if (surname ? false : bare.length === 2 ? !SHORT_GIVEN.has(bare) : !/[AEIOUY]/.test(bare.normalize("NFD"))) return word;
   if (/^MC\p{Lu}{2}/u.test(bare)) return null;
   return word.toLowerCase().replace(/(^|['’-])(\p{Ll})/gu, (_, mark: string, letter: string) => mark + letter.toUpperCase());
 }
@@ -182,8 +201,13 @@ function givenOf(part: string, whole = true): string | null {
     skipped++;
   }
   if (whole) {
+    // A title, one word, then a credential that is also a surname ("DR. JORDAN
+    // MA", "Dr. Lee DO"): first name and surname, or surname and credential.
+    if (skipped > 0 && doubtfulPair(tokens)) return null;
     while (tokens.length > 1 && writtenAsCredential(tokens[tokens.length - 1])) tokens.pop();
-    if (skipped > 0 && (tokens.length === 1 || lowerParticle(tokens[0]))) return null;
+    // After a title, a particle in any case opens a surname ("Dr. Van Dyke",
+    // "DR. DE LA CRUZ"), never a first name.
+    if (skipped > 0 && (tokens.length === 1 || PARTICLES.has(norm(tokens[0])))) return null;
     if (writtenAsCredential(tokens[0])) return null;
   }
   return usable(tokens[0]);
@@ -215,11 +239,13 @@ function doctorSurnameOf(displayName: unknown): string | null {
   const credential = norm(lead);
   const physician =
     PHYSICIAN.has(credential) && !/\p{Ll}/u.test(lead) && !(credential === "DO" && capitals && !lead.includes("."));
-  if (credential !== "DR" && !physician) return null;
+  // The title as written ("Dr", "Dr."), never initials ("D.R. Smith").
+  if (!/^dr\.?$/i.test(lead) && !physician) return null;
+  if (doubtfulPair(rest)) return null;
   while (rest.length > 1 && writtenAsCredential(rest[rest.length - 1])) rest.pop();
   const last = rest[rest.length - 1];
   if (!usable(last) || writtenAsCredential(last)) return null;
-  if (capitals) return rest.length === 1 ? shown(last, true) : null;
+  if (capitals) return rest.length === 1 ? shown(last, true, true) : null;
   if (!/^\p{Lu}/u.test(last) || !rest.slice(0, -1).every(lowerParticle)) return null;
   return rest.join(" ");
 }

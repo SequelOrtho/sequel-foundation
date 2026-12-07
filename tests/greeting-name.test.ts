@@ -116,6 +116,64 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
     ]);
   });
 
+  // Independent read of the pull request, before merge.
+  it("a title, one word, then a credential that is also a surname greets nobody", () => {
+    check(
+      same({
+        "DR. JORDAN MA": null,
+        "DR JORDAN MA": null,
+        "DR. JORDAN DO": null,
+        "DR. LI MA": null,
+        "DR. ANNA LAT": null,
+        "Dr. Jordan MA": null,
+        "Dr. Lee DO": null,
+        "MD JORDAN MA": null,
+        "MD Anderson MA": null,
+      }),
+    );
+    // Written as a name, or with no title, it is a name.
+    check(same({ "Dr. Jordan Ma": "Jordan", "JORDAN MA": "Jordan", "MA, JORDAN": "Jordan" }));
+    // A credential that is no surname still trails.
+    check([["Dr. Lee MD", null, "Dr. Lee"]]);
+  });
+
+  it("after a title, a particle in any case opens a surname, never a first name", () => {
+    check(
+      same({
+        "Dr. Van Dyke": null,
+        "DR. VAN DYKE": null,
+        "Dr. De La Cruz": null,
+        "DR. DE LA CRUZ": null,
+        "Dr. St John": null,
+        "DR. DEL TORO": null,
+        "Mr. Van Dyke": null,
+        "Dr. Al Smith": null,
+      }),
+    );
+    check([["Dr. de la Cruz", null, "Dr. de la Cruz"]]);
+  });
+
+  it("the title is Dr as written, never the initials D.R.", () => {
+    check(same({ "D.R. Smith": null, "D-R Smith": null, "Dr/ Smith": null }));
+  });
+
+  it("a surname out of capitals is never left as initials", () => {
+    check([
+      ["DR. WU", null, "Dr. Wu"],
+      ["MD WU", null, "Dr. Wu"],
+      ["DR. NG", null, "Dr. Ng"],
+      ["DR. LI", null, "Dr. Li"],
+    ]);
+  });
+
+  // The four questions the build left open, as put to the owner (Mike,
+  // 2026-12-07): "Dr. Jordan Avery" greets Jordan; only MD and DO first earn
+  // "Dr."; "Md Rahman" is a given name; capitals-only "DO NGUYEN" and "MA
+  // LIN" greet nobody. Answer: "All 4 are good".
+  it("the owner's four answers", () => {
+    check(same({ "Dr. Jordan Avery": "Jordan", "PhD Avery": null, "DPM Avery": null, "Md Rahman": "Md", "DO NGUYEN": null, "MA LIN": null }));
+  });
+
   it("a title and a full name is still greeted by first name", () => {
     check(same({ "Dr. Jordan Avery": "Jordan", "Dr Jordan Avery": "Jordan", "Dr. Jordan Avery, MD": "Jordan", "Dr. JORDAN AVERY": "Jordan" }));
   });
