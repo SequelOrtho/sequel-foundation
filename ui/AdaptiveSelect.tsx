@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { isSearchableSize, type ComboOption } from "./combo-match";
 import { SearchCombobox } from "./SearchCombobox";
-import { FieldError, RequiredMark, fieldErrorId } from "./Field";
+import { FieldError, RequiredMark, fieldErrorId, fieldHintId } from "./Field";
 import { INPUT_CLASS } from "./input-class";
 
 // The one dropdown control (DESIGN-CONVENTIONS §3, "Dropdowns over 12 items
@@ -164,7 +164,7 @@ export function AdaptiveSelect({
         disabled={disabled}
         required={required}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? fieldErrorId(selectId) : undefined}
+        aria-describedby={[help ? fieldHintId(selectId) : null, error ? fieldErrorId(selectId) : null].filter(Boolean).join(" ") || undefined}
         className={`${hideLabel ? "" : "mt-0.5 "}${NATIVE_SELECT_CLASS} ${selectClassName}`.trim()}
       >
         {showPlaceholder && (
@@ -174,7 +174,7 @@ export function AdaptiveSelect({
         )}
         {body}
       </select>
-      {help && <span className="mt-1 block text-xs text-brand-muted">{help}</span>}
+      {help && <span id={fieldHintId(selectId)} className="mt-1 block text-xs text-brand-muted">{help}</span>}
       {error && (
         <FieldError id={fieldErrorId(selectId)} className="mt-1 block">
           {error}

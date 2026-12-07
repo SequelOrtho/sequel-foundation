@@ -18,6 +18,22 @@ describe("AdaptiveSelect", () => {
     fireEvent.change(select, { target: { value: "3" } });
     expect(onChange).toHaveBeenCalledWith(3); // id type preserved (number, not "3")
   });
+  it("ties help and error to the native select, help first", () => {
+    const textOf = (el: Element) =>
+      (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent);
+    const { rerender } = render(<AdaptiveSelect options={few} value={null} onChange={() => {}} label="Status" help="Pick one." />);
+    expect(textOf(screen.getByRole("combobox", { name: "Status" }))).toEqual(["Pick one."]);
+    rerender(<AdaptiveSelect options={few} value={null} onChange={() => {}} label="Status" help="Pick one." error="Choose a status." />);
+    expect(textOf(screen.getByRole("combobox", { name: "Status" }))).toEqual(["Pick one.", "Choose a status."]);
+    rerender(<AdaptiveSelect options={few} value={null} onChange={() => {}} label="Status" />);
+    expect(screen.getByRole("combobox", { name: "Status" }).hasAttribute("aria-describedby")).toBe(false);
+  });
+  it("passes help through to the searchable box, tied to its input", () => {
+    render(<AdaptiveSelect options={many} value={null} onChange={() => {}} label="Owner" help="Type a name." />);
+    const input = screen.getByRole("combobox", { name: "Owner" });
+    expect(document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Type a name.");
+  });
   it("renders the fuzzy SearchCombobox past 12 options, with a hidden form input", () => {
     const onChange = vi.fn();
     const { container } = render(

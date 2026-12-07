@@ -61,6 +61,11 @@ export function SearchCombobox({
 }) {
   const listboxId = useId();
   const errorId = `${listboxId}-error`;
+  const helpId = `${listboxId}-help`;
+  // The help line and the error are read with the control (help first, as on
+  // the page), in both states: the input, and the Change button of a chosen
+  // value, which is the control a screen reader lands on then.
+  const describedBy = [help ? helpId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   // The list is min 24rem wide (or the window, less its gutters), so a narrow
@@ -128,6 +133,7 @@ export function SearchCombobox({
           {!disabled && (
             <div className="flex shrink-0 items-center gap-2 text-xs">
               <button type="button" className="font-medium text-brand hover:underline"
+                aria-describedby={describedBy}
                 onClick={() => { setOpen(true); setQuery(""); setActiveIndex(0); setTimeout(() => inputRef.current?.focus(), 0); }}>
                 Change
               </button>
@@ -146,7 +152,7 @@ export function SearchCombobox({
           aria-activedescendant={activeId}
           aria-required={required || undefined}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={describedBy}
           disabled={disabled} value={query} placeholder={placeholder}
           onChange={(e) => { setQuery(e.target.value); setOpen(true); setActiveIndex(0); }}
           onFocus={() => setOpen(true)}
@@ -155,7 +161,7 @@ export function SearchCombobox({
           className={`${hideLabel ? "" : "mt-0.5 "}${INPUT_CLASS}`}
         />
       )}
-      {help && <span className="mt-1 block text-xs text-brand-muted">{help}</span>}
+      {help && <span id={helpId} className="mt-1 block text-xs text-brand-muted">{help}</span>}
       {error && <FieldError id={errorId} className="mt-1 block">{error}</FieldError>}
       {open && !disabled && (
         <span aria-live="polite" className="sr-only">
