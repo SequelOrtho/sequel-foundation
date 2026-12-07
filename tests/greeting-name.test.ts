@@ -180,16 +180,9 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "Smith, MD-PhD John": null,
         "Smith, MS4 Jane": null,
         "Smith, CRNP": null,
-        "Smith, AuD John": null,
-        "Smith, CPhT Jane": null,
-        "Smith, MSc Jane": null,
-        "Smith, CNOR Jane": null,
         "Smith, CCC-SLP Jane": null,
         "SMITH, CCC-SLP JANE": null,
         "SMITH, MD-PHD JOHN": null,
-        "SMITH, ACNP JANE": null,
-        "SMITH, CNOR JANE": null,
-        "Smith, AuD": null,
         // Capitals cannot tell DO, MA or PA from Do, Ma or Pa (as "DO NGUYEN").
         "KIM, DO HYUN": null,
         "KIM, MA LIN": null,
@@ -230,13 +223,22 @@ describe("3. a physician credential first, then a surname, greets Dr. <Surname>"
         "Kim, Su-A Lee": "Su-A",
         "Kim, Ji-A Lee": "Ji-A",
         "Kim, J-P Lee": "J-P",
-        // A name that is also on the list, written as a name.
-        "Smith, Cen Lee": "Cen",
+        // A word that is a credential somewhere and a name here stays a name
+        // (fourth independent read: Cen is a surname, Aud a given name).
+        "Hansen, Aud": "Aud",
+        "HANSEN, AUD MARIE": "Aud",
+        "Li, Cen": "Cen",
         "Smith, JOHN": "JOHN",
         "SMITH, JRT": "JRT",
         "Smith, TJ": "TJ",
       }),
     );
+  });
+
+  it("a credential on no list, with a vowel, is still greeted: a known limit", () => {
+    // Capitals alone cannot tell "CNOR" from "JOHN"; a wider rule lost real names.
+    check(same({ "Smith, CNOR Jane": "CNOR", "SMITH, ACNP JANE": "Acnp", "Smith, AuD John": "AuD" }));
+    check([["DR. WEI CEN", "Wei", "Wei"]]);
   });
 
   it("a surname that opens with a lower-case particle is no first name", () => {

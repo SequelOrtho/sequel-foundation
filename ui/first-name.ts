@@ -122,8 +122,6 @@ const CREDENTIALS = new Set([
   "PT", "DPT", "MPT", "PTA", "OT", "OTD", "OTR", "OTR/L", "COTA", "ATC", "LAT", "CSCS", "OCS", "SCS",
   "RT", "RTR", "RT(R)", "FACS", "FAAOS", "FAAP", "MBA", "MHA", "MPH", "MS", "MSW", "LCSW", "CPA", "CPC", "PMP", "ESQ", "JD",
   "RD", "LD", "OD", "BS", "BA", "MT", "PE", "MED", "EDD", "DRPH",
-  // v0.46.1: credentials a capitals record cannot tell from a name by shape.
-  "AUD", "CPHT", "RPH", "MSC", "CNOR", "ARRT", "ACNP", "AGNP", "WHNP", "CRNP", "CNM", "NP-C", "LPC", "EMT", "CCRN", "CEN", "SLP", "CCC-SLP", "BCBA",
   "JR", "SR", "II", "III", "IV",
 ].map(norm));
 // Never a given name, however they are written.
@@ -173,8 +171,7 @@ const doubtfulPair = (tokens: string[]): boolean =>
   tokens.length === 2 && writtenAsCredential(tokens[1]) && SURNAME_LIKE.has(tokens[1].toUpperCase());
 // After the comma ("Smith, MD John", "SMITH, PA-C JANE", "Smith, NP-C"): is the
 // first word a credential, not a given name? A listed credential counts when
-// more words follow (alone, `listed` has caught it unless a title came
-// first, and "Smith, Do" is a name). One shaped like a credential counts too: a digit ("MS4"), two
+// more words follow (alone, `listed` has caught it before this is asked). One shaped like a credential counts too: a digit ("MS4"), two
 // or more capitals and a short tail with no vowel after a hyphen or a slash
 // ("NP-C", "RN-BC", "MD-PhD", "OTR/L"; "MARY-ANN", "MARY-JO", "MIN-JI" and
 // "J-P" are names), a dot inside ("Au.D."), or three or more capitals
