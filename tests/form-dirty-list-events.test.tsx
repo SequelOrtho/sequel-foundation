@@ -75,9 +75,17 @@ describe("useFormDirty with a controlled list (input, then change)", () => {
     await unmount();
   });
 
+  // The next two cases reach their starting state WITHOUT relying on an earlier
+  // list pick surviving: with the title changed, `dirty` does not flip on a
+  // list's `input` event, so the first pick is kept even without the guard.
   it("keeps a pick that returns a dirty form to what the server sent, and turns Save off", async () => {
-    const { q, unmount } = await mount(<Probe />);
+    const { host, q, unmount } = await mount(<Probe />);
+    const title = host.querySelector<HTMLInputElement>('[name="title"]')!;
+    await type(title, "Plan B");
     await pick(q<HTMLSelectElement>("type"), "JDI");
+    expect(q("state").textContent).toBe("JDI");
+    await type(title, "Plan");
+    expect(q("dirty").textContent).toBe("true"); // dirty from the list alone
     await pick(q<HTMLSelectElement>("type"), "Sprint");
     expect(q<HTMLSelectElement>("type").value).toBe("Sprint");
     expect(q("state").textContent).toBe("Sprint");
@@ -85,12 +93,52 @@ describe("useFormDirty with a controlled list (input, then change)", () => {
     await unmount();
   });
 
-  it("keeps a pick on a second list while the first is already changed", async () => {
-    const { q, unmount } = await mount(<Probe />);
-    await pick(q<HTMLSelectElement>("type"), "JDI");
+  it("keeps a pick on a second list that returns the form to clean while the first is unchanged", async () => {
+    const { host, q, unmount } = await mount(<Probe />);
+    const title = host.querySelector<HTMLInputElement>('[name="title"]')!;
+    await type(title, "Plan B");
     await pick(q<HTMLSelectElement>("owner"), "b");
-    expect(q<HTMLSelectElement>("owner").value).toBe("b");
-    expect(q<HTMLSelectElement>("type").value).toBe("JDI");
+    await type(title, "Plan");
+    await pick(q<HTMLSelectElement>("owner"), "a");
+    expect(q<HTMLSelectElement>("owner").value).toBe("a");
+    expect(q<HTMLSelectElement>("type").value).toBe("Sprint");
+    expect(q("dirty").textContent).toBe("false");
+    await unmount();
+  });
+
+  it("keeps the first pick on a controlled multi-select", async () => {
+    function Multi() {
+      const d = useFormDirty();
+      const [tags, setTags] = useState<string[]>(["x"]);
+      return (
+        <form ref={d.attach} onInput={d.recheck} onChange={d.recheck}>
+          <select
+            multiple
+            name="tags"
+            data-testid="tags"
+            value={tags}
+            onChange={(e) => setTags(Array.from(e.target.selectedOptions, (o) => o.value))}
+          >
+            <option value="x">X</option>
+            <option value="y">Y</option>
+          </select>
+          <output data-testid="dirty">{String(d.dirty)}</output>
+          <output data-testid="state">{tags.join(",")}</output>
+        </form>
+      );
+    }
+    const { q, unmount } = await mount(<Multi />);
+    expect(q("dirty").textContent).toBe("false");
+    const select = q<HTMLSelectElement>("tags");
+    select.options[1].selected = true;
+    await act(async () => {
+      select.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(q("state").textContent).toBe("x,y");
+    expect(select.options[1].selected).toBe(true);
     expect(q("dirty").textContent).toBe("true");
     await unmount();
   });
