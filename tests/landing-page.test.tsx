@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
-import { LANDING_BAND_GROUND_CLASS, LANDING_BAND_INK_CLASS, LANDING_STAT_MAX, Landing, LandingBand, LandingCard, LandingCardGrid, type LandingCardProps } from "../ui/LandingPage";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LANDING_BAND_GROUND_CLASS, LANDING_BAND_INK_CLASS, LANDING_MARK_MAX, LANDING_STAT_MAX, Landing, LandingBand, LandingCard, LandingCardGrid, type LandingCardProps } from "../ui/LandingPage";
 import { isTextColourClass } from "../ui/status-tone";
 
 afterEach(cleanup);
@@ -258,6 +259,140 @@ describe("LandingCard", () => {
     });
   });
 
+  // v0.47.0: one line or a list, and a line of words for a count that cannot be shown.
+  describe("the waiting line, one or a list", () => {
+    const BADGE = "inline-flex min-w-6 shrink-0 items-center justify-center rounded-full bg-brand-danger px-1.5 text-xs font-bold tabular-nums text-white dark:text-zinc-900";
+    const LINK = "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand inline-flex min-h-6 items-center gap-2 text-sm font-medium text-brand-navy hover:underline";
+
+    it("a single line is the markup of v0.46.4: a bare paragraph, one link, no list and no aria-label", () => {
+      render(page([FULL]));
+      const link = document.querySelector("[data-landing-waiting]")!;
+      expect(link.parentElement!.outerHTML).toBe(`<p><a data-landing-waiting="true" class="${LINK}" href="/approvals"><span aria-hidden="true" class="${BADGE}">4</span>4 items waiting for you</a></p>`);
+      expect(card(FULL.title).querySelector("[data-landing-waiting-lines], ul:not(nav ul)")).toBeNull();
+    });
+
+    it("a list of two draws two links, each to its own queue with its own number", () => {
+      render(
+        page([
+          {
+            ...FULL,
+            waiting: [
+              { count: 3, href: "/team/requests?mine=1", label: "decisions waiting for you" },
+              { count: 12, href: "/team/swaps" },
+            ],
+          },
+        ]),
+      );
+      const list = card(FULL.title).querySelector("[data-landing-waiting-lines]")!;
+      expect(list.tagName).toBe("UL");
+      const links = [...list.querySelectorAll<HTMLAnchorElement>("li > a[data-landing-waiting]")];
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["/team/requests?mine=1", "/team/swaps"]);
+      // The badge is hidden from readers; with the hub's own words the name is "count + label".
+      expect(links.map((a) => a.querySelector("span")!.textContent)).toEqual(["3", "12"]);
+      for (const a of links) expect(a.querySelector("span")!.getAttribute("aria-hidden")).toBe("true");
+      expect(screen.getByRole("link", { name: "3 decisions waiting for you" }).getAttribute("href")).toBe("/team/requests?mine=1");
+      // Without its own words the line is waitingWords, which already carries the number: said once.
+      expect(screen.getByRole("link", { name: "12 items waiting for you" }).getAttribute("href")).toBe("/team/swaps");
+      expect(links[1].hasAttribute("aria-label")).toBe(false);
+      // The single-line paragraph is not drawn as well.
+      expect(card(FULL.title).querySelectorAll("[data-landing-waiting]")).toHaveLength(2);
+      // The lines come after the numbers and before the shortcuts.
+      const order = [...card(FULL.title).children].map((el) => (el.hasAttribute("data-landing-stats") ? "stats" : el.hasAttribute("data-landing-waiting-lines") ? "lines" : el.tagName === "NAV" ? "nav" : ""));
+      expect(order.filter(Boolean)).toEqual(["stats", "lines", "nav"]);
+    });
+
+    it("a count that cannot be shown (null) with the hub's words: a ? badge hidden from readers, the words, and no number", () => {
+      render(
+        page([
+          {
+            ...FULL,
+            waiting: [
+              { count: 2, href: "/team/requests", label: "decisions waiting for you" },
+              { count: null, href: "/team/swaps", label: "Swaps may be waiting for you" },
+            ],
+          },
+        ]),
+      );
+      const link = screen.getByRole("link", { name: "Swaps may be waiting for you" });
+      expect(link.getAttribute("href")).toBe("/team/swaps");
+      const badge = link.querySelector("span")!;
+      expect(badge.textContent).toBe("?");
+      expect(badge.getAttribute("aria-hidden")).toBe("true");
+      expect(badge.hasAttribute("data-landing-waiting-unknown")).toBe(true);
+      // Outlined, not the red fill: one border colour and its dark twin, no danger ground.
+      expect(tokens(badge)).toEqual(expect.arrayContaining(["border", "border-zinc-500", "text-zinc-700", "dark:text-zinc-200"]));
+      // One border colour, the same in both themes (zinc-400 on white was 2.6:1).
+      expect(tokens(badge).filter((t) => /border-zinc-/.test(t))).toEqual(["border-zinc-500"]);
+      expect(tokens(badge)).not.toContain("bg-brand-danger");
+      expect(link.textContent).toBe("?Swaps may be waiting for you");
+      expect(link.textContent).not.toMatch(/\d/);
+      expect(link.hasAttribute("aria-label")).toBe(false);
+    });
+
+    it("the single form takes the words-only line too, in its bare paragraph", () => {
+      render(page([{ ...FULL, waiting: { count: null, href: "/approvals", label: "Requests may be waiting for you" } }]));
+      const link = screen.getByRole("link", { name: "Requests may be waiting for you" });
+      expect(link.parentElement!.tagName).toBe("P");
+      expect(link.querySelector("span")!.textContent).toBe("?");
+      expect(card(FULL.title).querySelector("[data-landing-waiting-lines]")).toBeNull();
+    });
+
+    it("nothing to say draws nothing: a null count without words, zero, an unreadable number, an empty list", () => {
+      const none: LandingCardProps["waiting"][] = [
+        { count: null, href: "/q" },
+        { count: null, href: "/q", label: "  " },
+        [],
+        [
+          { count: 0, href: "/a", label: "decisions waiting for you" },
+          { count: null, href: "/b" },
+          { count: Number.NaN, href: "/c" },
+          { count: -2, href: "/d", label: "swaps" },
+        ],
+      ];
+      for (const waiting of none) {
+        render(page([{ ...FULL, waiting }]));
+        expect(document.querySelector("[data-landing-waiting], [data-landing-waiting-lines], [data-landing-waiting-unknown]")).toBeNull();
+        expect(screen.queryByText("?")).toBeNull();
+        cleanup();
+      }
+    });
+
+    it.each(["", "   ", "\n\t"])("a list line whose label is blank (%j) reads waitingWords: its link is never without a name", (label) => {
+      render(page([{ ...FULL, waiting: [{ count: 3, href: "/a", label }, { count: null, href: "/b", label }] }]));
+      const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-landing-waiting-lines] a")];
+      // The numbered line falls back to the default words; the null-count line has nothing to say and is not drawn.
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["/a"]);
+      expect(screen.getByRole("link", { name: "3 items waiting for you" })).toBe(links[0]);
+      expect(links[0].textContent).toBe("33 items waiting for you"); // the hidden badge's "3", then the words
+      expect(links[0].hasAttribute("aria-label")).toBe(false);
+      for (const a of within(card(FULL.title)).getAllByRole("link")) expect((a.getAttribute("aria-label") ?? a.textContent ?? "").trim()).not.toMatch(/^\d*$/);
+    });
+
+    it("the single form with a blank label is left as v0.46.4 drew it", () => {
+      // Engineering choice: this path's markup stays byte-for-byte main's for every input a caller can pass today.
+      render(page([{ ...FULL, waiting: { count: 3, href: "/a", label: "" } }]));
+      const link = document.querySelector("[data-landing-waiting]")!;
+      expect(link.parentElement!.outerHTML).toBe(`<p><a data-landing-waiting="true" class="${LINK}" href="/a"><span aria-hidden="true" class="${BADGE}">3</span></a></p>`);
+    });
+
+    it("a list keeps its readable lines and drops the rest; a list of one is still a list", () => {
+      render(
+        page([
+          {
+            ...FULL,
+            waiting: [
+              { count: 0, href: "/a", label: "decisions waiting for you" },
+              { count: 1200, href: "/b", label: "swaps waiting for you" },
+            ],
+          },
+        ]),
+      );
+      const links = document.querySelectorAll("[data-landing-waiting-lines] a");
+      expect(links).toHaveLength(1);
+      expect(screen.getByRole("link", { name: "1,200 swaps waiting for you" }).getAttribute("href")).toBe("/b"); // grouped, as the badge is
+    });
+  });
+
   describe("shortcuts", () => {
     it("are capped at three, in the order given", () => {
       render(page([{ ...FULL, shortcuts: [...FULL.shortcuts!, { href: "/reports", label: "Reports" }, { href: "/admin", label: "Administration" }] }]));
@@ -312,6 +447,109 @@ describe("LandingCard", () => {
       expect(mark.hasAttribute("title")).toBe(false);
       expect(mark.querySelector(".sr-only")).toBeNull();
       expect(readFileSync("ui/LandingPage.tsx", "utf8").replace(/^\s*\/\/.*$/gm, "")).not.toMatch(/were here|last visit/i);
+    });
+  });
+
+  // v0.47.0. Owner (Mike, 2026-12-08), asked whether the shared card should
+  // take a second mark so the Scheduler's chooser can move onto it: "D2-Yes".
+  describe("two marks", () => {
+    const CURRENT = { label: "Your Current Role", explained: "The role you have in focus belongs to this scheduler" };
+    const LAST = { label: "Opened Last", explained: "The scheduler you opened last from this page", glyph: "return" as const };
+    const marksOf = (title = FULL.title) => [...card(title).querySelectorAll("[data-landing-mark]")];
+
+    it("two marks show in the order given, the second with a return arrow, each with its words, title and spoken sentence", () => {
+      render(page([{ ...FULL, mark: undefined, marks: [CURRENT, LAST] }]));
+      const marks = marksOf();
+      expect(marks.map((m) => m.textContent)).toEqual([`✓ ${CURRENT.label}. ${CURRENT.explained}.`, `↩ ${LAST.label}. ${LAST.explained}.`]);
+      for (const [i, m] of marks.entries()) {
+        const glyph = m.querySelector("span")!;
+        expect(glyph.textContent).toBe(["✓", "↩"][i]);
+        expect(glyph.getAttribute("aria-hidden")).toBe("true");
+        expect(m.getAttribute("title")).toBe([CURRENT, LAST][i].explained);
+        expect(m.querySelector(".sr-only")!.textContent).toBe(`. ${[CURRENT, LAST][i].explained}.`);
+        expect(tokens(m)).toContain("whitespace-nowrap");
+      }
+      // The same neutral pill twice: no colour says which is which.
+      expect(marks[1].className).toBe(marks[0].className);
+      // One wrapper that lets them wrap, before the title, inside the region the title names.
+      const wrap = card(FULL.title).querySelector("[data-landing-marks]")!;
+      expect(tokens(wrap)).toEqual(["flex", "flex-wrap", "gap-x-2"]);
+      expect([...wrap.children]).toEqual(marks);
+      expect(wrap.nextElementSibling?.tagName).toBe("H2");
+      expect(card(FULL.title).querySelectorAll("[data-landing-marks]")).toHaveLength(1);
+    });
+
+    it("one mark through marks, with the return arrow", () => {
+      render(page([{ ...FULL, mark: null, marks: [LAST] }]));
+      expect(marksOf().map((m) => m.querySelector("span")!.textContent)).toEqual(["↩"]);
+      expect(marksOf()[0].textContent).toContain("Opened Last");
+    });
+
+    it("mark comes first, then marks, and two is the most a card shows", () => {
+      expect(LANDING_MARK_MAX).toBe(2);
+      render(page([{ ...FULL, mark: CURRENT, marks: [LAST, { label: "Third" }] }]));
+      expect(marksOf().map((m) => m.textContent)).toEqual([`✓ ${CURRENT.label}. ${CURRENT.explained}.`, `↩ ${LAST.label}. ${LAST.explained}.`]);
+      expect(screen.queryByText(/Third/)).toBeNull();
+      cleanup();
+      render(page([{ ...FULL, mark: undefined, marks: [{ label: "One" }, { label: "Two" }, { label: "Three" }] }]));
+      expect(marksOf().map((m) => m.textContent)).toEqual(["✓ One", "✓ Two"]);
+    });
+
+    it("a mark with no words is never an empty pill, and does not use up a place", () => {
+      render(page([{ ...FULL, mark: { label: "" } }]));
+      expect(document.querySelector("[data-landing-mark], [data-landing-marks]")).toBeNull();
+      cleanup();
+      render(page([{ ...FULL, mark: { label: "   " }, marks: [{ label: "" }, CURRENT, LAST] }]));
+      expect(marksOf().map((m) => m.getAttribute("title"))).toEqual([CURRENT.explained, LAST.explained]);
+    });
+
+    it.each([null, undefined, []] as const)("marks given as %s with no mark: no wrapper and no pill", (none) => {
+      render(page([{ ...BARE, marks: none }]));
+      expect(card(BARE.title).querySelector("[data-landing-mark], [data-landing-marks]")).toBeNull();
+      expect(card(BARE.title).firstElementChild!.children[1].firstElementChild!.tagName).toBe("H2");
+    });
+
+    it("one mark through mark is the pill of v0.46.4: a check, the words, the sentence", () => {
+      render(page([FULL]));
+      const [mark] = marksOf();
+      expect(mark.outerHTML).toBe(
+        `<p data-landing-mark="true" title="${FULL.mark!.explained}" class="relative mb-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-brand-surface px-2 py-0.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"><span aria-hidden="true">✓</span> Your Current Role<span class="sr-only">. ${FULL.mark!.explained}.</span></p>`,
+      );
+    });
+
+    it.each(["__proto__", "toString", "constructor", "hasOwnProperty", "★", "", 7, {}, null])("a glyph from untyped data (%j) is the check, and never fails the render", (glyph) => {
+      render(page([{ ...FULL, mark: { label: "Starred", glyph: glyph as never } }]));
+      const span = card(FULL.title).querySelector("[data-landing-mark] span")!;
+      expect(span.textContent).toBe("✓");
+      expect(card(FULL.title).querySelector("[data-landing-mark]")!.textContent).toBe("✓ Starred");
+    });
+
+    it("the glyph is one of the named set, and the card ships no mark words of its own", () => {
+      // @ts-expect-error a glyph outside the set is not accepted: a hub cannot put any character in the pill
+      render(page([{ ...FULL, mark: { label: "Starred", glyph: "★" } }]));
+      const source = readFileSync("ui/LandingPage.tsx", "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+      expect(source).not.toMatch(/Opened Last|Your Current Role|were here|last visit/i);
+    });
+
+    it("two marks, an alert number and two waiting lines all show on one card, in reading order", () => {
+      render(
+        page([
+          {
+            ...FULL,
+            mark: undefined,
+            marks: [CURRENT, LAST],
+            waiting: [
+              { count: 3, href: "/team/requests", label: "decisions waiting for you" },
+              { count: null, href: "/team/swaps", label: "Swaps may be waiting for you" },
+            ],
+          },
+        ]),
+      );
+      const region = card(FULL.title);
+      expect(marksOf()).toHaveLength(2);
+      expect(region.querySelector("dt .sr-only")?.textContent).toBe(", needs attention");
+      expect(within(region).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/provider-home", "/team/requests", "/team/swaps", "/master", "/me", "/approvals", "/provider-home"]);
+      expect(document.querySelector("a a, a button, button a")).toBeNull();
     });
   });
 
@@ -379,5 +617,65 @@ describe("no state, so it renders on the server", () => {
     const source = readFileSync("ui/LandingPage.tsx", "utf8");
     expect(source).not.toMatch(/^"use client"/m);
     expect(source).not.toMatch(/useState|useEffect|new Date\(|Date\.now|fetch\(/);
+  });
+
+  it("hydrates over the server's markup with two marks and a mixed list: no error, and not a character changed", async () => {
+    const ui = page([
+      {
+        ...FULL,
+        marks: [{ label: "Opened Last", explained: "The scheduler you opened last from this page", glyph: "return" }],
+        waiting: [
+          { count: 3, href: "/a", label: "decisions waiting for you" },
+          { count: 12, href: "/b" },
+          { count: null, href: "/c", label: "Swaps may be waiting for you" },
+          { count: 0, href: "/d", label: "never shown" },
+        ],
+      },
+      BARE,
+    ]);
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    root.innerHTML = renderToString(ui);
+    const fromServer = root.innerHTML;
+    expect(root.querySelectorAll("[data-landing-mark]")).toHaveLength(2);
+    expect(root.querySelectorAll("[data-landing-waiting-lines] a")).toHaveLength(3);
+    const recoverable: unknown[] = [];
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    let unmount = () => {};
+    try {
+      await act(async () => {
+        const r = hydrateRoot(root, ui, { onRecoverableError: (e) => recoverable.push(e) });
+        unmount = () => r.unmount();
+      });
+      expect(recoverable).toEqual([]);
+      expect(consoleError.mock.calls).toEqual([]);
+      expect(root.innerHTML).toBe(fromServer);
+    } finally {
+      consoleError.mockRestore();
+      act(() => unmount());
+      root.remove();
+    }
+  });
+
+  it("two marks and a list of waiting lines: a browser render and a static server render give the same markup, ids aside", () => {
+    // Two marks and a list of waiting lines: the server's markup is the browser's.
+    const full = page([
+      {
+        ...FULL,
+        marks: [{ label: "Opened Last", glyph: "return" }],
+        waiting: [
+          { count: 3, href: "/a", label: "decisions waiting for you" },
+          { count: null, href: "/b", label: "Swaps may be waiting for you" },
+        ],
+      },
+    ]);
+    const { container } = render(full);
+    // Read back through the parser, so entities are spelled one way; the ids React makes differ by render and are set aside.
+    const server = document.createElement("div");
+    server.innerHTML = renderToStaticMarkup(full);
+    const sameIds = (markup: string) => markup.replace(/(id|aria-labelledby)="[^"]*"/g, '$1=""');
+    expect(sameIds(container.innerHTML)).toBe(sameIds(server.innerHTML));
+    expect(server.querySelectorAll("[data-landing-mark]")).toHaveLength(2);
+    expect(server.querySelectorAll("[data-landing-waiting-lines] a")).toHaveLength(2);
   });
 });
