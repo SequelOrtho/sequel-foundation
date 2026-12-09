@@ -1,7 +1,9 @@
 # Working with the owner
 
-Two standing rules for every session that builds in a Sequel hub. Each hub's `CLAUDE.md` carries a
-short "Working with the owner" section that points here; this file is the one full copy.
+Two standing rules for every session that builds in a Sequel hub. This file is the one full copy.
+Each hub's `CLAUDE.md`, and the template's, is to carry a short "Working with the owner" section
+that points here: those sections are added hub by hub after this file ships (v0.46.4), so a hub
+whose `CLAUDE.md` has none yet is still held to these rules.
 
 **The ruling.** Owner (Mike, 2026-12-08), after several rounds in which each deploy came back with a
 new list of questions, asked: "is there a way to run them through a pre-cycle so that we don't
