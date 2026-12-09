@@ -128,6 +128,135 @@ describe("SearchCombobox", () => {
     expect(screen.getByRole("option", { name: /Zed/ }).textContent).not.toContain("✓");
   });
 
+  // Owner, 2026-12-09: "Fix the searchable dropdown's accessibility failure
+  // when opened empty". Project Hub's browser check, on the idea form's sponsor
+  // box: axe `aria-required-children` (a listbox with a child that is not an
+  // option) and `listitem` (an <li> whose parent is not a list). jsdom has no
+  // axe here, so these pin the markup the browser run was checked against.
+  describe("a listbox holds options and nothing else", () => {
+    // What axe's two rules look at: a bare <li> under a listbox, and a listbox
+    // that owns no option.
+    const strays = () => [...document.querySelectorAll('[role="listbox"] li:not([role])')];
+    const emptyListboxes = () => [...document.querySelectorAll('[role="listbox"]')].filter((l) => !l.querySelector('[role="option"]'));
+    const note = () => document.querySelector("[data-combobox-empty]");
+
+    it("opened with no options: no listbox, not expanded, a plain note in its place", () => {
+      render(<SearchCombobox options={[]} value={null} onChange={() => {}} label="Sponsor" />);
+      const input = screen.getByRole("combobox", { name: "Sponsor" });
+      fireEvent.focus(input);
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+      expect(input.getAttribute("aria-expanded")).toBe("false");
+      expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+      // Nothing was typed, so the note does not quote an empty search.
+      expect(note()!.textContent).toBe("No options to choose from.");
+      // The note is not a second announcement: the count line is the one live region.
+      expect(note()!.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+      expect(note()!.querySelector("[aria-live], [role]")).toBeNull();
+      const live = [...document.querySelectorAll('[aria-live="polite"]')];
+      expect(live.map((el) => el.textContent)).toEqual(["No results"]);
+    });
+
+    it("typed text that matches nothing: the list goes, the note quotes the text, and the list comes back", () => {
+      render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
+      const input = screen.getByRole("combobox", { name: "Resource" });
+      fireEvent.focus(input);
+      expect(input.getAttribute("aria-expanded")).toBe("true");
+      expect(note()).toBeNull();
+      fireEvent.change(input, { target: { value: "qqqq" } });
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(input.getAttribute("aria-expanded")).toBe("false");
+      expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+      expect(note()!.textContent).toBe("No matches for “qqqq”.");
+      fireEvent.change(input, { target: { value: "amy" } });
+      expect(note()).toBeNull();
+      expect(input.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+      expect(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent).toContain("Nguyen, Amy");
+    });
+
+    it("the note has the list's box, so it sits and fits where the list would", () => {
+      render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
+      const input = screen.getByRole("combobox", { name: "Resource" });
+      fireEvent.focus(input);
+      const listClasses = screen.getByRole("listbox").className.split(" ");
+      fireEvent.change(input, { target: { value: "qqqq" } });
+      const noteClasses = note()!.className.split(" ");
+      // Everything but the list's own scrolling.
+      expect(noteClasses).toEqual(listClasses.filter((c) => c !== "max-h-72" && c !== "overflow-y-auto"));
+    });
+
+    it("the keys do in the empty state what they did before", () => {
+      const onChange = vi.fn();
+      render(<SearchCombobox options={options} value={null} onChange={onChange} label="Resource" />);
+      const input = screen.getByRole("combobox", { name: "Resource" }) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "qqqq" } });
+      // Enter picks nothing and does not submit the form around the box.
+      expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(note()).toBeTruthy();
+      // The arrows move nothing and leave the note up.
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "ArrowUp" });
+      expect(note()).toBeTruthy();
+      expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+      // Escape closes it, text kept; ArrowDown opens it again.
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(note()).toBeNull();
+      expect(input.value).toBe("qqqq");
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(note()).toBeTruthy();
+      // Typing a match brings the list back, first option active, and Enter picks it.
+      fireEvent.change(input, { target: { value: "smith" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(onChange).toHaveBeenCalledWith(2);
+    });
+
+    it("a disabled box with no options shows no note", () => {
+      render(<SearchCombobox options={[]} value={null} onChange={() => {}} label="Sponsor" disabled />);
+      fireEvent.focus(screen.getByRole("combobox", { name: "Sponsor" }));
+      expect(note()).toBeNull();
+      expect(screen.queryByRole("listbox")).toBeNull();
+    });
+
+    // Scheduler Hub's browser check scans two forms with the list closed
+    // because of this line ("the foundation's to fix").
+    it("the 'N more' line under a capped list is a presentational row, not a list item", () => {
+      const many = Array.from({ length: 60 }, (_, i) => ({ id: i, label: `Person ${i}` }));
+      render(<SearchCombobox options={many} value={null} onChange={() => {}} label="Resource" maxVisible={50} />);
+      fireEvent.focus(screen.getByRole("combobox", { name: "Resource" }));
+      const more = screen.getByText(/10 more — keep typing/);
+      expect(more.getAttribute("role")).toBe("presentation");
+      // A presentational role is dropped by a browser when a global ARIA attribute sits beside it.
+      expect([...more.attributes].filter((a) => a.name.startsWith("aria-"))).toEqual([]);
+      expect(screen.getByRole("listbox").contains(more)).toBe(true);
+      expect(strays()).toEqual([]);
+    });
+
+    it("in every state, no listbox is empty and none holds a bare list item", () => {
+      const many = Array.from({ length: 60 }, (_, i) => ({ id: i, label: `Person ${i}`, group: i % 3 ? "East" : undefined }));
+      for (const opts of [[], options, many]) {
+        for (const typed of [null, "", "  ", "a", "person 1", "qqqq"]) {
+          const { unmount } = render(<SearchCombobox options={opts} value={null} onChange={() => {}} label="Resource" />);
+          const input = screen.getByRole("combobox", { name: "Resource" });
+          fireEvent.focus(input);
+          if (typed !== null) fireEvent.change(input, { target: { value: typed } });
+          const where = `${opts.length} options, typed ${JSON.stringify(typed)}`;
+          expect(strays(), where).toEqual([]);
+          expect(emptyListboxes(), where).toEqual([]);
+          const listed = screen.queryAllByRole("option").length;
+          // Expanded says whether a list is there, and the box points at an option only when one is.
+          expect(input.getAttribute("aria-expanded"), where).toBe(String(listed > 0));
+          expect(!!screen.queryByRole("listbox"), where).toBe(listed > 0);
+          expect(!!note(), where).toBe(listed === 0);
+          const active = input.getAttribute("aria-activedescendant");
+          expect(active === null ? null : document.getElementById(active)?.getAttribute("role"), where).toBe(listed > 0 ? "option" : null);
+          unmount();
+        }
+      }
+    });
+  });
+
   it("draws the listbox with its border classes", () => {
     render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
     fireEvent.focus(screen.getByRole("combobox", { name: "Resource" }));

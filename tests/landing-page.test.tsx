@@ -218,6 +218,26 @@ describe("LandingCard", () => {
       expect(tokens(badge)).toContain("tabular-nums");
     });
 
+    // Owner, 2026-12-09: "Group thousands in the shared card's default waiting
+    // words for every hub". The badge already grouped; the words beside it did not.
+    it("the default waiting words group thousands as the badge does, in the single line and in a list", () => {
+      const { unmount } = render(page([{ ...FULL, waiting: { count: 1500, href: "/q" } }]));
+      const single = document.querySelector<HTMLAnchorElement>("[data-landing-waiting]")!;
+      expect(single.querySelector("span")!.textContent).toBe("1,500");
+      expect(single.textContent).toBe("1,5001,500 items waiting for you");
+      expect(screen.getByRole("link", { name: "1,500 items waiting for you" }).getAttribute("href")).toBe("/q");
+      unmount();
+      render(page([{ ...FULL, waiting: [{ count: 1500, href: "/a" }, { count: 2400, href: "/b", label: "decisions waiting for you" }] }]));
+      expect(screen.getByRole("link", { name: "1,500 items waiting for you" }).getAttribute("href")).toBe("/a");
+      // A hub's own words are the hub's: only the number put in front of them is grouped, as before.
+      expect(screen.getByRole("link", { name: "2,400 decisions waiting for you" }).getAttribute("href")).toBe("/b");
+    });
+
+    it("a hub's own label on the single line is left exactly as given, whatever the count", () => {
+      render(page([{ ...FULL, waiting: { count: 1500, href: "/q", label: "1500 requests to decide" } }]));
+      expect(screen.getByRole("link", { name: "1500 requests to decide" }).getAttribute("href")).toBe("/q");
+    });
+
     it("an alert number has a glyph hidden from readers beside its label, and one colour of each kind", () => {
       render(page([FULL]));
       const [plain, alert] = [...document.querySelectorAll("[data-landing-stats] dl > div")];

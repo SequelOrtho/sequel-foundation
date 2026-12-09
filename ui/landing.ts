@@ -122,7 +122,17 @@ export function isLandingCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
-/** "1 item waiting for you" / "4 items waiting for you": the waiting line's default words. */
+// The card's badge groups thousands with this same format (ui/LandingPage.tsx).
+const GROUPED = new Intl.NumberFormat("en-US");
+
+/**
+ * "1 item waiting for you" / "4 items waiting for you" / "1,500 items waiting
+ * for you": the waiting line's default words. From 1,000 up the number is
+ * grouped as the badge beside it is (v0.47.1), so the two never read "1,500"
+ * and "1500" side by side. Under 1,000 the words are what they always were,
+ * and anything that is not a whole number is written as given.
+ */
 export function waitingWords(count: number): string {
-  return `${count} ${count === 1 ? "item" : "items"} waiting for you`;
+  const shown = Number.isSafeInteger(count) && count >= 1000 ? GROUPED.format(count) : `${count}`;
+  return `${shown} ${count === 1 ? "item" : "items"} waiting for you`;
 }

@@ -24,6 +24,13 @@ import { useFitInViewport } from "./useFitInViewport";
 // display window wider"): the list opens at least 24rem wide (never wider
 // than the window), and every label and sublabel wraps instead of being cut
 // off with "…" — in the list and on the chosen card alike.
+//
+// A listbox holds options and nothing else (v0.47.1; Project Hub's browser
+// accessibility check, on the idea form's sponsor box: axe
+// `aria-required-children` and `listitem`). With nothing to list there is no
+// listbox: the input says it is not expanded and a plain note takes the
+// list's place, with the polite count line still saying "No results". The
+// "N more" note under a capped list is a presentational row, not a list item.
 
 const BORDER = "border border-zinc-300 dark:border-zinc-700";
 const optionId = (listboxId: string, index: number) => `${listboxId}-opt-${index}`;
@@ -68,9 +75,6 @@ export function SearchCombobox({
   const describedBy = [help ? helpId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  // The list is min 24rem wide (or the window, less its gutters), so a narrow
-  // field near the window edge would otherwise open past it.
-  const listRef = useFitInViewport<HTMLUListElement>(open && !disabled);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -78,6 +82,15 @@ export function SearchCombobox({
   const filtered = useMemo(() => rankComboOptions(options, query), [options, query]);
   const visible = filtered.slice(0, maxVisible);
   const overflow = filtered.length - visible.length;
+  // Open is the box's own state (focus, typing, the arrow keys); the list is
+  // on the page only while it has an option to show.
+  const showing = open && !disabled;
+  const hasOptions = visible.length > 0;
+  // The list is min 24rem wide (or the window, less its gutters), so a narrow
+  // field near the window edge would otherwise open past it. The note that
+  // stands in for an empty list has the same box, so it is fitted the same way.
+  const listRef = useFitInViewport<HTMLUListElement>(showing && hasOptions);
+  const emptyRef = useFitInViewport<HTMLDivElement>(showing && !hasOptions);
 
   // Group only when any option declares a group; render order follows options.
   const groups = useMemo(() => {
@@ -148,7 +161,7 @@ export function SearchCombobox({
       ) : (
         <input
           ref={inputRef} type="text" role="combobox"
-          aria-expanded={open} aria-controls={listboxId} aria-autocomplete="list" aria-label={label}
+          aria-expanded={open && hasOptions} aria-controls={listboxId} aria-autocomplete="list" aria-label={label}
           aria-activedescendant={activeId}
           aria-required={required || undefined}
           aria-invalid={error ? true : undefined}
@@ -168,12 +181,19 @@ export function SearchCombobox({
           {filtered.length === 0 ? "No results" : `${filtered.length} results`}
         </span>
       )}
-      {open && !disabled && (
+      {showing && !hasOptions && (
+        // Not a listbox and not a live region: the count line above has
+        // already said "No results", and saying it twice helps nobody.
+        <div ref={emptyRef} data-combobox-empty=""
+          className={`absolute z-20 mt-1 w-full min-w-[min(24rem,calc(100vw-1rem))] rounded-md ${BORDER} bg-white p-1 shadow-lg dark:bg-zinc-900`}>
+          <p className="px-2 py-2 text-sm text-brand-muted">
+            {query.trim() ? `No matches for “${query}”.` : "No options to choose from."}
+          </p>
+        </div>
+      )}
+      {showing && hasOptions && (
         <ul ref={listRef} id={listboxId} role="listbox" aria-label={`${label} options`}
           className={`absolute z-20 mt-1 max-h-72 w-full min-w-[min(24rem,calc(100vw-1rem))] overflow-y-auto rounded-md ${BORDER} bg-white p-1 shadow-lg dark:bg-zinc-900`}>
-          {visible.length === 0 && (
-            <li className="px-2 py-2 text-sm text-brand-muted">No matches for “{query}”.</li>
-          )}
           {groups.map(([groupName, opts], gi) => (
             <li key={groupName || "_"} role={groupName ? "group" : "presentation"}
               aria-labelledby={groupName ? `${listboxId}-group-${gi}` : undefined}>
@@ -210,7 +230,7 @@ export function SearchCombobox({
             </li>
           ))}
           {overflow > 0 && (
-            <li aria-disabled="true" className="px-2 py-1.5 text-xs text-brand-muted">
+            <li role="presentation" className="px-2 py-1.5 text-xs text-brand-muted">
               {overflow} more — keep typing to narrow.
             </li>
           )}

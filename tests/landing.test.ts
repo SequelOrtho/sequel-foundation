@@ -208,6 +208,24 @@ describe("counts", () => {
     expect(waitingWords(1)).toBe("1 item waiting for you");
     expect(waitingWords(4)).toBe("4 items waiting for you");
   });
+
+  // Owner, 2026-12-09: "Group thousands in the shared card's default waiting
+  // words for every hub ("1,500 items waiting for you")."
+  it("groups thousands, as the badge beside the words does", () => {
+    expect(waitingWords(1000)).toBe("1,000 items waiting for you");
+    expect(waitingWords(1500)).toBe("1,500 items waiting for you");
+    expect(waitingWords(1234567)).toBe("1,234,567 items waiting for you");
+    const badge = new Intl.NumberFormat("en-US");
+    for (const n of [1000, 1001, 9999, 10000, 123456, 2 ** 31]) expect(waitingWords(n)).toBe(`${badge.format(n)} items waiting for you`);
+  });
+
+  it("under 1,000 the words are what they were before grouping, to the letter", () => {
+    for (let n = 0; n < 1000; n++) expect(waitingWords(n)).toBe(`${n} ${n === 1 ? "item" : "items"} waiting for you`);
+  });
+
+  it("writes anything that is not a whole number as given", () => {
+    for (const n of [1.5, 1234.5678, -1500, Number.NaN, Number.POSITIVE_INFINITY, 1e21]) expect(waitingWords(n)).toBe(`${n} items waiting for you`);
+  });
 });
 
 describe("the rules are pure and have a path of their own", () => {

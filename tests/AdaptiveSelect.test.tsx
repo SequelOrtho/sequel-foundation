@@ -47,6 +47,18 @@ describe("AdaptiveSelect", () => {
     const hidden = container.querySelector('input[type="hidden"][name="owner"]') as HTMLInputElement;
     expect(hidden).toBeTruthy();
   });
+  // v0.47.1: the searchable rendering has no listbox when nothing matches.
+  it("searchable mode with nothing to list shows a note, not an empty listbox", () => {
+    render(<AdaptiveSelect options={many} value={null} onChange={() => {}} label="Owner" />);
+    const input = screen.getByRole("combobox", { name: "Owner" });
+    fireEvent.focus(input);
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "qqqq" } });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-combobox-empty]")!.textContent).toBe("No matches for “qqqq”.");
+    expect(document.querySelectorAll('[role="listbox"] li:not([role])')).toHaveLength(0);
+  });
   it("hidden form input carries the selected id in searchable mode", () => {
     const { container } = render(<AdaptiveSelect options={many} value={7} label="Owner" name="owner" />);
     const hidden = container.querySelector('input[type="hidden"][name="owner"]') as HTMLInputElement;
