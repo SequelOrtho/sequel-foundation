@@ -140,7 +140,9 @@ export type LandingWaiting = {
   /**
    * The words; `waitingWords(count)` when left out. In a list of lines the
    * link is named "count + label", so the label leaves the number out
-   * ("decisions waiting for you"). A single line is named by its label alone.
+   * ("decisions waiting for you"). A single line is named by its label alone:
+   * a hub that moves from one `waiting` object to a list drops the number
+   * from its label, or it is said twice ("3 3 decisions waiting for you").
    */
   label?: string;
 };
@@ -192,6 +194,11 @@ export type LandingCardProps = {
 const STAT_GRID: Record<number, string> = { 1: "grid-cols-2", 2: "grid-cols-2", 3: "grid-cols-2 @md:grid-cols-3" };
 const number = new Intl.NumberFormat("en-US");
 const MARK_GLYPH: Record<LandingMarkGlyph, string> = { check: "✓", return: "↩" };
+// An own-key lookup: a glyph that came from untyped data ("__proto__",
+// "toString") must not reach the object's prototype. Anything unknown is the check.
+const markGlyph = (glyph: unknown): string => (typeof glyph === "string" && Object.hasOwn(MARK_GLYPH, glyph) ? MARK_GLYPH[glyph as LandingMarkGlyph] : MARK_GLYPH.check);
+/** The "?" badge of a waiting line whose count cannot be shown. Its outline is zinc-500 in both themes: 3:1 against the card (tests/landing-contrast.test.ts). */
+export const LANDING_WAITING_UNKNOWN_BADGE_CLASS = "border border-zinc-500 text-zinc-700 dark:text-zinc-200";
 const WAITING_LINK = `${LINK_FOCUS} inline-flex min-h-6 items-center gap-2 text-sm font-medium text-brand-navy hover:underline`;
 
 // A line is drawn for a count above zero, or for a count that cannot be shown
@@ -206,7 +213,7 @@ const shownWaiting = (w: LandingWaiting | null | undefined): ShownWaiting | null
 function WaitingBadge({ count }: { count: number | null }) {
   return count === null ? (
     // Outlined, not filled: "there is something here, the number is not known".
-    <span aria-hidden="true" data-landing-waiting-unknown className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-full border border-zinc-400 px-1.5 text-xs font-bold text-zinc-700 dark:border-zinc-500 dark:text-zinc-200">
+    <span aria-hidden="true" data-landing-waiting-unknown className={`inline-flex min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-bold ${LANDING_WAITING_UNKNOWN_BADGE_CLASS}`}>
       ?
     </span>
   ) : (
@@ -222,7 +229,15 @@ export function LandingCard({ icon, title, href, description, stats, statsTitle 
   const links = (shortcuts ?? []).slice(0, LANDING_SHORTCUT_MAX);
   const isWaitingList = (w: LandingCardProps["waiting"]): w is readonly LandingWaiting[] => Array.isArray(w);
   const waits = isWaitingList(waiting) ? null : shownWaiting(waiting);
-  const waitLines = isWaitingList(waiting) ? waiting.map(shownWaiting).filter((w): w is ShownWaiting => w !== null) : [];
+  // In a list, a label of nothing but spaces is no label: the line reads
+  // `waitingWords`, so its link is never left without a name. (The single
+  // form keeps v0.46.4's handling of a blank label, markup unchanged.)
+  const waitLines = isWaitingList(waiting)
+    ? waiting
+        .map(shownWaiting)
+        .filter((w): w is ShownWaiting => w !== null)
+        .map((w) => ({ ...w, label: w.label?.trim() ? w.label : undefined }))
+    : [];
   // `mark` first, then `marks`; a mark with no words is never an empty pill.
   const shownMarks = [mark, ...(marks ?? [])].filter((m): m is LandingMark => !!m && typeof m.label === "string" && m.label.trim() !== "").slice(0, LANDING_MARK_MAX);
   const button = open ?? { label: `Open ${title}`, href };
@@ -249,7 +264,7 @@ export function LandingCard({ icon, title, href, description, stats, statsTitle 
                   title={m.explained}
                   className="relative mb-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-brand-surface px-2 py-0.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
                 >
-                  <span aria-hidden="true">{MARK_GLYPH[m.glyph ?? "check"] ?? MARK_GLYPH.check}</span> {m.label}
+                  <span aria-hidden="true">{markGlyph(m.glyph)}</span> {m.label}
                   {m.explained && <span className="sr-only">. {m.explained}.</span>}
                 </p>
               ))}

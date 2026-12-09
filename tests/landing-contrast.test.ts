@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ENTITY_KEYS } from "../brand/entities";
 import { brandColors, type ThemeName } from "../brand/palette";
-import { LANDING_BAND_GROUND_CLASS, LANDING_BAND_INK_CLASS } from "../ui/LandingPage";
+import { LANDING_BAND_GROUND_CLASS, LANDING_BAND_INK_CLASS, LANDING_WAITING_UNKNOWN_BADGE_CLASS } from "../ui/LandingPage";
 import { ZINC, contrast } from "./_contrast";
 import { compileClasses } from "./_tailwind";
 
@@ -130,5 +130,28 @@ describe("a card's coloured words meet 4.5:1 on the card", () => {
       expect(contrast(ZINC[700], brandColors("light", entity).surface)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(ZINC[300], brandColors("dark", entity).surface)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  // The "?" badge of a waiting line whose count cannot be shown (v0.47.0):
+  // its text at 4.5:1 and its outline, the badge's only boundary, at 3:1,
+  // against the card and against the lightest page ground a card could sit on.
+  it("the ? badge: its text meets 4.5:1 and its outline 3:1, in both themes", async () => {
+    expect(LANDING_WAITING_UNKNOWN_BADGE_CLASS.split(" ")).toEqual(["border", "border-zinc-500", "text-zinc-700", "dark:text-zinc-200"]);
+    const TEXT: Record<ThemeName, string> = { light: ZINC[700], dark: ZINC[200] };
+    const OUTLINE: Record<ThemeName, string> = { light: ZINC[500], dark: ZINC[500] };
+    for (const theme of THEMES) {
+      const grounds = theme === "light" ? [WHITE, ZINC[50]] : [ZINC[900]];
+      for (const ground of grounds) {
+        expect(contrast(TEXT[theme], ground), `${theme} text on ${ground}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(OUTLINE[theme], ground), `${theme} outline on ${ground}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    // zinc-400, the Scheduler's local card's light outline, is why this one is a step darker.
+    expect(contrast("#9f9fa9", WHITE)).toBeLessThan(3);
+    // These are rules the stylesheet has, and the dark text is one under the dark theme.
+    const rules = await compileClasses(LANDING_WAITING_UNKNOWN_BADGE_CLASS.split(" "));
+    const compiled = new Set(rules.map((r) => r.token));
+    for (const t of LANDING_WAITING_UNKNOWN_BADGE_CLASS.split(" ")) expect(compiled, t).toContain(t);
+    expect(rules.find((r) => r.token === "dark:text-zinc-200")!.selector).toContain('[data-theme="dark"]');
   });
 });

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANDING_BAND_GROUND_CLASS, LANDING_BAND_INK_CLASS, LANDING_MARK_MAX, LANDING_STAT_MAX, Landing, LandingBand, LandingCard, LandingCardGrid, type LandingCardProps } from "../ui/LandingPage";
 import { isTextColourClass } from "../ui/status-tone";
 
@@ -319,7 +320,9 @@ describe("LandingCard", () => {
       expect(badge.getAttribute("aria-hidden")).toBe("true");
       expect(badge.hasAttribute("data-landing-waiting-unknown")).toBe(true);
       // Outlined, not the red fill: one border colour and its dark twin, no danger ground.
-      expect(tokens(badge)).toEqual(expect.arrayContaining(["border", "border-zinc-400", "dark:border-zinc-500", "text-zinc-700", "dark:text-zinc-200"]));
+      expect(tokens(badge)).toEqual(expect.arrayContaining(["border", "border-zinc-500", "text-zinc-700", "dark:text-zinc-200"]));
+      // One border colour, the same in both themes (zinc-400 on white was 2.6:1).
+      expect(tokens(badge).filter((t) => /border-zinc-/.test(t))).toEqual(["border-zinc-500"]);
       expect(tokens(badge)).not.toContain("bg-brand-danger");
       expect(link.textContent).toBe("?Swaps may be waiting for you");
       expect(link.textContent).not.toMatch(/\d/);
@@ -352,6 +355,24 @@ describe("LandingCard", () => {
         expect(screen.queryByText("?")).toBeNull();
         cleanup();
       }
+    });
+
+    it.each(["", "   ", "\n\t"])("a list line whose label is blank (%j) reads waitingWords: its link is never without a name", (label) => {
+      render(page([{ ...FULL, waiting: [{ count: 3, href: "/a", label }, { count: null, href: "/b", label }] }]));
+      const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-landing-waiting-lines] a")];
+      // The numbered line falls back to the default words; the null-count line has nothing to say and is not drawn.
+      expect(links.map((a) => a.getAttribute("href"))).toEqual(["/a"]);
+      expect(screen.getByRole("link", { name: "3 items waiting for you" })).toBe(links[0]);
+      expect(links[0].textContent).toBe("33 items waiting for you"); // the hidden badge's "3", then the words
+      expect(links[0].hasAttribute("aria-label")).toBe(false);
+      for (const a of within(card(FULL.title)).getAllByRole("link")) expect((a.getAttribute("aria-label") ?? a.textContent ?? "").trim()).not.toMatch(/^\d*$/);
+    });
+
+    it("the single form with a blank label is left as v0.46.4 drew it", () => {
+      // Engineering choice: this path's markup stays byte-for-byte main's for every input a caller can pass today.
+      render(page([{ ...FULL, waiting: { count: 3, href: "/a", label: "" } }]));
+      const link = document.querySelector("[data-landing-waiting]")!;
+      expect(link.parentElement!.outerHTML).toBe(`<p><a data-landing-waiting="true" class="${LINK}" href="/a"><span aria-hidden="true" class="${BADGE}">3</span></a></p>`);
     });
 
     it("a list keeps its readable lines and drops the rest; a list of one is still a list", () => {
@@ -496,6 +517,13 @@ describe("LandingCard", () => {
       );
     });
 
+    it.each(["__proto__", "toString", "constructor", "hasOwnProperty", "★", "", 7, {}, null])("a glyph from untyped data (%j) is the check, and never fails the render", (glyph) => {
+      render(page([{ ...FULL, mark: { label: "Starred", glyph: glyph as never } }]));
+      const span = card(FULL.title).querySelector("[data-landing-mark] span")!;
+      expect(span.textContent).toBe("✓");
+      expect(card(FULL.title).querySelector("[data-landing-mark]")!.textContent).toBe("✓ Starred");
+    });
+
     it("the glyph is one of the named set, and the card ships no mark words of its own", () => {
       // @ts-expect-error a glyph outside the set is not accepted: a hub cannot put any character in the pill
       render(page([{ ...FULL, mark: { label: "Starred", glyph: "★" } }]));
@@ -591,7 +619,45 @@ describe("no state, so it renders on the server", () => {
     expect(source).not.toMatch(/useState|useEffect|new Date\(|Date\.now|fetch\(/);
   });
 
-  it("two marks and a list of waiting lines: the server's markup is the browser's", () => {
+  it("hydrates over the server's markup with two marks and a mixed list: no error, and not a character changed", async () => {
+    const ui = page([
+      {
+        ...FULL,
+        marks: [{ label: "Opened Last", explained: "The scheduler you opened last from this page", glyph: "return" }],
+        waiting: [
+          { count: 3, href: "/a", label: "decisions waiting for you" },
+          { count: 12, href: "/b" },
+          { count: null, href: "/c", label: "Swaps may be waiting for you" },
+          { count: 0, href: "/d", label: "never shown" },
+        ],
+      },
+      BARE,
+    ]);
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    root.innerHTML = renderToString(ui);
+    const fromServer = root.innerHTML;
+    expect(root.querySelectorAll("[data-landing-mark]")).toHaveLength(2);
+    expect(root.querySelectorAll("[data-landing-waiting-lines] a")).toHaveLength(3);
+    const recoverable: unknown[] = [];
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    let unmount = () => {};
+    try {
+      await act(async () => {
+        const r = hydrateRoot(root, ui, { onRecoverableError: (e) => recoverable.push(e) });
+        unmount = () => r.unmount();
+      });
+      expect(recoverable).toEqual([]);
+      expect(consoleError.mock.calls).toEqual([]);
+      expect(root.innerHTML).toBe(fromServer);
+    } finally {
+      consoleError.mockRestore();
+      act(() => unmount());
+      root.remove();
+    }
+  });
+
+  it("two marks and a list of waiting lines: a browser render and a static server render give the same markup, ids aside", () => {
     // Two marks and a list of waiting lines: the server's markup is the browser's.
     const full = page([
       {
