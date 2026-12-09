@@ -523,3 +523,174 @@ describe("the shape of an answer", () => {
     expect(greetingNameOf(`MD ${"A".repeat(41)}`)).toBeNull();
   });
 });
+
+// v0.46.4. After a comma the rule passed over a leading title and took the
+// one word left for a first name without asking whether it was a credential:
+// "Avery, Dr. MD" greeted "MD", "Avery, Dr. RN" "RN", "Avery, Mr. Jr" "Jr"
+// (found by the Scheduler Hub's property test on v0.46.1; that hub answered
+// for the shape itself in `lib/landing/rules.ts`). Owner (Mike, 2026-12-08),
+// asked "The hub now handles one odd name shape itself (a title, then one
+// credential, after the comma). The lasting fix belongs in the shared package
+// every hub uses. Make it there too?": "Yes, fix it in the shared package".
+// What the shape is greeted with is his ruling for that hub the same day
+// ("Good morning Dr. Surname preferred", then "1-yes,2-no,3-yes,4-yes":
+// everything before the comma is the surname; the first of several titles is
+// used; the record's own title whatever the credential; a generational suffix
+// is dropped). Every row is the Scheduler Hub's own, with its answer; the
+// third column is what v0.46.3 answered. The word rules are engineering choices.
+describe("a title, then one credential, after the comma (v0.46.4)", () => {
+  it("is greeted by the record's first title and its surname, never by the credential", () => {
+    const rows: readonly (readonly [name: string, greeting: string, before: string | null])[] = [
+      ["Avery, Dr. MD", "Dr. Avery", "MD"],
+      ["AVERY, DR. MD", "Dr. Avery", "MD"],
+      ["Avery, Dr. md", "Dr. Avery", "md"],
+      ["Avery, Dr. RN", "Dr. Avery", "RN"],
+      ["Avery, Dr. PA-C", "Dr. Avery", null],
+      ["Avery, Mr. Jr", "Mr. Avery", "Jr"],
+      ["Avery, Dr. III", "Dr. Avery", "III"],
+      ["AVERY, DR. DO", "Dr. Avery", "Do"],
+      ["Van Dyke, Dr. MD", "Dr. Van Dyke", null],
+      ["de la Cruz, Dr. MD", "Dr. de la Cruz", null],
+      ["Jordan Avery, Dr. MD", "Dr. Jordan Avery", null],
+      ["VAN DYKE, DR. MD", "Dr. Van Dyke", null],
+      ["O'Neil-Smith, Dr. MD", "Dr. O'Neil-Smith", "MD"],
+      ["St. James, Dr. MD", "Dr. St. James", null],
+      ["Avery, Prof. Dr. PhD", "Prof. Avery", "PhD"],
+      ["Avery, Dr. MD, FACS", "Dr. Avery", "MD"],
+    ];
+    for (const [name, greeting] of rows) {
+      expect(greetingNameOf(name), name).toBe(greeting);
+      expect(firstNameOf(name), name).toBeNull(); // "Dr. Avery" is not a first name
+    }
+  });
+
+  it("shows each title in one spelling and the surname as a name", () => {
+    const rows: Record<string, string> = {
+      "Avery, dr MD": "Dr. Avery",
+      "Avery, DR MD": "Dr. Avery",
+      "Avery, Mr MD": "Mr. Avery",
+      "Avery, MRS. RN": "Mrs. Avery",
+      "Avery, ms RN": "Ms. Avery",
+      "Avery, Ms. RN": "Ms. Avery",
+      "Avery, MS. RN": "Ms. Avery",
+      "Avery, miss RN": "Miss Avery",
+      "Avery, SISTER RN": "Sister Avery",
+      "Avery, prof PhD": "Prof. Avery",
+      "Avery Jr., Dr. MD": "Dr. Avery",
+      "O'NEIL, DR. MD": "Dr. O'Neil",
+      "MARY-ANN, DR. MD": "Dr. Mary-Ann",
+      "Álvarez, Dr. MD": "Dr. Álvarez",
+      "McKenzie, Dr. MD": "Dr. McKenzie",
+      "Do, Dr. MD": "Dr. Do",
+      "DE LA CRUZ, DR. MD": "Dr. De La Cruz",
+      "O'NEIL-SMITH, DR. MD": "Dr. O'Neil-Smith",
+      "ST. JAMES, DR. MD": "Dr. St. James",
+      "St James, Dr. MD": "Dr. St James",
+      "van der Berg, Dr. MD": "Dr. van der Berg",
+      "Van Dyke Jr., Dr. MD": "Dr. Van Dyke",
+      "van der Berg III, Mr. Jr": "Mr. van der Berg",
+      "Ana de la Cruz, Dr. MD": "Dr. Ana de la Cruz",
+      "Van, Dr. MD": "Dr. Van",
+      "Do Nguyen, Dr. MD": "Dr. Do Nguyen",
+    };
+    for (const [name, greeting] of Object.entries(rows)) {
+      expect(greetingNameOf(name), name).toBe(greeting);
+      expect(firstNameOf(name), name).toBeNull();
+    }
+  });
+
+  it("greets nobody when the surname cannot be read with confidence", () => {
+    const names = [
+      ", Dr. MD",
+      " , Dr. MD",
+      "MD , Dr. MD",
+      "MD, Dr. MD",
+      "md, Dr. MD",
+      "DO, DR. MD",
+      "Jr, Dr. MD",
+      "Dr., Dr. MD",
+      "Dr. Avery, Dr. MD",
+      "Ana Maria de la Cruz, Dr. MD",
+      "Jordan MD, Dr. MD",
+      "MD Avery, Dr. MD",
+      "Avery md, Dr. MD",
+      "Dr Avery, Dr. MD",
+      "Jordan Miss Avery, Dr. MD",
+      "Jr Avery, Dr. MD",
+      "Avery Jr Smith, Dr. MD",
+      "de la, Dr. MD",
+      "Cruz de la, Dr. MD",
+      "St., Dr. MD",
+      "James St., Dr. MD",
+      "J Avery, Dr. MD",
+      "J. Avery, Dr. MD",
+      "Van DYKE, Dr. MD",
+      "de la CRUZ, Dr. MD",
+      "VAN MCKENZIE, DR. MD",
+      "Van Dyke x1, Dr. MD",
+      `${"Abcdefghij ".repeat(3)}Abcdefgh, Dr. MD`,
+      "A, Dr. MD",
+      "x1, Dr. MD",
+      "Avery-, Dr. MD",
+      "dana@example.test, Dr. MD",
+      `${"x".repeat(41)}, Dr. MD`,
+      "MCKENZIE, DR. MD",
+      "Avery, Dr. MD, Omaha",
+      "Avery, Dr. MD,",
+    ];
+    for (const name of names) {
+      expect(greetingNameOf(name), name).toBeNull();
+      expect(firstNameOf(name), name).toBeNull();
+    }
+  });
+
+  it("takes nothing else: every near miss is answered as before", () => {
+    check([
+      ...same({
+        // A given name after the title, also one spelt like a credential.
+        "Hale, Dr. Robin": "Robin",
+        "Smith, Dr. TJ": "TJ",
+        "Kim, Dr. Do": "Do",
+        "Rahman, Dr. Md": "Md",
+        "Hale, Dr. Robin MD": "Robin",
+        // No title after the comma.
+        "Jordan Avery, MD": "Jordan",
+        "Dr. Jordan Avery, MD": "Jordan",
+        "Avery, MD": null,
+        "Smith, MD John": null,
+        // Several words after the title.
+        "Avery, Dr. MD PhD": null,
+        "Avery, Dr. Robin Lee": "Robin",
+        // A title alone after the comma.
+        "Avery, Dr.": null,
+      }),
+      ["MD Anderson", null, "Dr. Anderson"],
+      ["Dr. Avery, MD", null, "Dr. Avery"],
+      ["Dr. Lee", null, "Dr. Lee"],
+    ]);
+  });
+
+  it("MS in capitals with no dot is the degree, not the title: the record is read as before", () => {
+    // "Jordan Avery, MS RN" is a nurse with a master's degree, never "Ms. Jordan Avery".
+    check(
+      same({
+        "Jordan Avery, MS RN": "Jordan",
+        "Jordan Avery, MS PA-C": "Jordan",
+        "JORDAN AVERY, MS RN": "Jordan",
+        "Avery, MS RN": null,
+        "AVERY, MS RN": null,
+      }),
+    );
+    check([["MD Anderson, MS RN", null, "Dr. Anderson"]]);
+    // Beside another title the degree is passed over, and is never the greeting (v0.46.3 greeted "MD" for both).
+    check([
+      ["Avery, Dr. MS MD", null, "Dr. Avery"],
+      ["Avery, MS Dr. MD", null, "Dr. Avery"],
+      ["Avery, Dr. MS", null, "Dr. Avery"],
+    ]);
+  });
+
+  it("firstNameOf never answers with a title", () => {
+    for (const name of ["Avery, Dr. MD", "Avery, Mr. Jr", "Avery, Prof. Dr. PhD", "Van Dyke, Dr. MD"]) expect(firstNameOf(name), name).toBeNull();
+  });
+});
