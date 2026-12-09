@@ -257,6 +257,31 @@ describe("SearchCombobox", () => {
     });
   });
 
+  // v0.47.1: axe `color-contrast` with an arrow key on a row with a sublabel
+  // (the muted gray on the active tint, 4.32:1 in the light theme).
+  it("the active row's sublabel swaps the muted ink for a darker one; other rows keep theirs", () => {
+    const withSub = [
+      { id: 1, label: "Nguyen, Amy", sublabel: "Clinic" },
+      { id: 2, label: "Smith, Bob", sublabel: "Finance" },
+    ];
+    render(<SearchCombobox options={withSub} value={null} onChange={() => {}} label="Resource" />);
+    const input = screen.getByRole("combobox", { name: "Resource" });
+    fireEvent.focus(input);
+    const classes = (text: string) => screen.getByText(text).className.split(" ");
+    const base = ["block", "break-words", "text-xs"];
+    expect(classes("Clinic")).toEqual([...base, "text-zinc-600", "dark:text-brand-muted"]);
+    expect(classes("Finance")).toEqual([...base, "text-brand-muted"]);
+    // Replaced, not appended: Tailwind v4 has no class-order precedence.
+    expect(classes("Clinic")).not.toContain("text-brand-muted");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(classes("Clinic")).toEqual([...base, "text-brand-muted"]);
+    expect(classes("Finance")).toEqual([...base, "text-zinc-600", "dark:text-brand-muted"]);
+    // The pointer makes a row active the same way.
+    fireEvent.mouseEnter(screen.getAllByRole("option")[0]);
+    expect(classes("Clinic")).toContain("text-zinc-600");
+    expect(classes("Finance")).toEqual([...base, "text-brand-muted"]);
+  });
+
   it("draws the listbox with its border classes", () => {
     render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
     fireEvent.focus(screen.getByRole("combobox", { name: "Resource" }));

@@ -33,6 +33,14 @@ import { useFitInViewport } from "./useFitInViewport";
 // "N more" note under a capped list is a presentational row, not a list item.
 
 const BORDER = "border border-zinc-300 dark:border-zinc-700";
+// An option's second line. On the active row it sits on the row's tint
+// (bg-blue-50, the entity's lightest brand step), where the muted gray is
+// 4.32:1 for Sequel: under 4.5:1. The token is replaced there, never appended
+// (Tailwind v4 has no class-order precedence), and its `dark:` twin keeps the
+// dark theme on the muted gray it always had (and keeps the dark-mode contrast
+// rescue off a raw zinc). tests/combobox-contrast.test.ts measures the pairs.
+export const COMBOBOX_SUBLABEL_INK_CLASS = "text-brand-muted";
+export const COMBOBOX_ACTIVE_SUBLABEL_INK_CLASS = "text-zinc-600 dark:text-brand-muted";
 const optionId = (listboxId: string, index: number) => `${listboxId}-opt-${index}`;
 
 export function SearchCombobox({
@@ -221,7 +229,7 @@ export function SearchCombobox({
                       <span aria-hidden className="w-4 shrink-0 text-sm text-brand">{chosen ? "✓" : ""}</span>
                       <span className="min-w-0">
                         <span className={`block break-words text-sm text-zinc-900 dark:text-zinc-100 ${chosen ? "font-semibold" : ""}`}>{o.label}</span>
-                        {o.sublabel && <span className="block break-words text-xs text-brand-muted">{o.sublabel}</span>}
+                        {o.sublabel && <span className={`block break-words text-xs ${active ? COMBOBOX_ACTIVE_SUBLABEL_INK_CLASS : COMBOBOX_SUBLABEL_INK_CLASS}`}>{o.sublabel}</span>}
                       </span>
                     </li>
                   );
