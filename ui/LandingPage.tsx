@@ -27,8 +27,19 @@ import { LANDING_SHORTCUT_MAX, isLandingCount, waitingWords, type LandingShortcu
 // No `className` on the band or a card: Tailwind v4 lets the stylesheet, not
 // the order of the class string, pick between two utilities, so a caller's
 // colour or spacing could lose without a word. The grid takes `columns`.
+//
+// Two marks and a list of waiting lines (v0.47.0). Asked "should the shared
+// landing card take a second mark?" (the Scheduler's chooser showed "Your
+// Current Role" and "Opened Last", and the card held one), the owner (Mike,
+// 2026-12-08) answered: "D2-Yes". The rest is an engineering choice: `marks`
+// beside `mark`, the glyph as a named set, the cap of two, and `waiting` as
+// one line or a list with a words-only line. The last is not in his answer:
+// the chooser had gained labelled waiting lines after the question was
+// written, and it cannot move onto this card without them.
 
 export const LANDING_STAT_MAX = 3;
+/** The most marks one card shows; extras are left off, as extra numbers and shortcuts are. */
+export const LANDING_MARK_MAX = 2;
 
 const LINK_FOCUS = "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
 
@@ -117,19 +128,33 @@ export type LandingStat = {
 };
 
 export type LandingWaiting = {
-  /** How many items wait for the viewer. The line shows only above zero. */
-  count: number;
+  /**
+   * How many items wait for the viewer. The line shows only above zero.
+   * `null` is for a count that exists but cannot be shown (too many to count,
+   * or the read failed): with a `label` the line shows a "?" badge and the
+   * words; without one it is not shown. Never pass zero for "unknown".
+   */
+  count: number | null;
   /** The queue the line opens. */
   href: string;
-  /** The words; `waitingWords(count)` when left out. */
+  /**
+   * The words; `waitingWords(count)` when left out. In a list of lines the
+   * link is named "count + label", so the label leaves the number out
+   * ("decisions waiting for you"). A single line is named by its label alone.
+   */
   label?: string;
 };
 
+/** The glyph before a mark's words: a check, or a return arrow for "opened last". */
+export type LandingMarkGlyph = "check" | "return";
+
 export type LandingMark = {
-  /** A few words that the hub's data can back ("Your Current Role"). */
+  /** A few words that the hub's data can back ("Your Current Role"). It stays on one line, so keep it to a few words. */
   label: string;
   /** One sentence more, for a tooltip and a screen reader. */
   explained?: string;
+  /** The glyph before the words, hidden from readers. Left out: a check. */
+  glyph?: LandingMarkGlyph;
 };
 
 export type LandingCardProps = {
@@ -147,26 +172,59 @@ export type LandingCardProps = {
   statsTitle?: string;
   /** `landingWeek(now).label`, printed beside the heading. */
   weekLabel?: string;
-  /** "N items waiting for you", shown only when the count is above zero. */
-  waiting?: LandingWaiting | null;
+  /**
+   * "N items waiting for you", shown only when the count is above zero. A list
+   * draws one line per queue, each its own link ("3 decisions", "2 swaps").
+   */
+  waiting?: LandingWaiting | readonly LandingWaiting[] | null;
   /** Pages the viewer may open, three at most (`landingShortcuts`). */
   shortcuts?: readonly LandingShortcut[] | null;
   /** The button. Left out: "Open <title>", to `href`. */
   open?: { label: string; href: string };
   /** A mark on one card, in words the data can back. */
   mark?: LandingMark | null;
+  /** More marks, in the order given, after `mark`. Two marks at most in all (`LANDING_MARK_MAX`). */
+  marks?: readonly LandingMark[] | null;
 } & Omit<HTMLAttributes<HTMLElement>, "className" | "children" | "title" | "aria-labelledby">;
 
 // Three numbers sit in one row only where the CARD is wide enough (a container
 // query, since a card is narrow on a phone and again when three share a row).
 const STAT_GRID: Record<number, string> = { 1: "grid-cols-2", 2: "grid-cols-2", 3: "grid-cols-2 @md:grid-cols-3" };
 const number = new Intl.NumberFormat("en-US");
+const MARK_GLYPH: Record<LandingMarkGlyph, string> = { check: "✓", return: "↩" };
+const WAITING_LINK = `${LINK_FOCUS} inline-flex min-h-6 items-center gap-2 text-sm font-medium text-brand-navy hover:underline`;
 
-export function LandingCard({ icon, title, href, description, stats, statsTitle = "This week", weekLabel, waiting, shortcuts, open, mark, ...rest }: LandingCardProps) {
+// A line is drawn for a count above zero, or for a count that cannot be shown
+// (null) when the hub gave words for it. Zero, or nothing to say: no line.
+type ShownWaiting = { count: number | null; href: string; label?: string };
+const shownWaiting = (w: LandingWaiting | null | undefined): ShownWaiting | null => {
+  if (!w) return null;
+  if (w.count === null) return w.label?.trim() ? { count: null, href: w.href, label: w.label } : null;
+  return isLandingCount(w.count) && w.count > 0 ? w : null;
+};
+
+function WaitingBadge({ count }: { count: number | null }) {
+  return count === null ? (
+    // Outlined, not filled: "there is something here, the number is not known".
+    <span aria-hidden="true" data-landing-waiting-unknown className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-full border border-zinc-400 px-1.5 text-xs font-bold text-zinc-700 dark:border-zinc-500 dark:text-zinc-200">
+      ?
+    </span>
+  ) : (
+    <span aria-hidden="true" className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-full bg-brand-danger px-1.5 text-xs font-bold tabular-nums text-white dark:text-zinc-900">
+      {number.format(count)}
+    </span>
+  );
+}
+
+export function LandingCard({ icon, title, href, description, stats, statsTitle = "This week", weekLabel, waiting, shortcuts, open, mark, marks, ...rest }: LandingCardProps) {
   const titleId = useId();
   const shown = (stats ?? []).filter((s): s is LandingStat & { value: number } => isLandingCount(s.value)).slice(0, LANDING_STAT_MAX);
   const links = (shortcuts ?? []).slice(0, LANDING_SHORTCUT_MAX);
-  const waits = waiting && isLandingCount(waiting.count) && waiting.count > 0 ? waiting : null;
+  const isWaitingList = (w: LandingCardProps["waiting"]): w is readonly LandingWaiting[] => Array.isArray(w);
+  const waits = isWaitingList(waiting) ? null : shownWaiting(waiting);
+  const waitLines = isWaitingList(waiting) ? waiting.map(shownWaiting).filter((w): w is ShownWaiting => w !== null) : [];
+  // `mark` first, then `marks`; a mark with no words is never an empty pill.
+  const shownMarks = [mark, ...(marks ?? [])].filter((m): m is LandingMark => !!m && typeof m.label === "string" && m.label.trim() !== "").slice(0, LANDING_MARK_MAX);
   const button = open ?? { label: `Open ${title}`, href };
   return (
     <section
@@ -180,15 +238,22 @@ export function LandingCard({ icon, title, href, description, stats, statsTitle 
           <TileIcon name={icon} size={30} />
         </span>
         <div className="min-w-0">
-          {mark && (
-            <p
-              data-landing-mark
-              title={mark.explained}
-              className="relative mb-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-brand-surface px-2 py-0.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
-            >
-              <span aria-hidden="true">✓</span> {mark.label}
-              {mark.explained && <span className="sr-only">. {mark.explained}.</span>}
-            </p>
+          {shownMarks.length > 0 && (
+            // Side by side, and one under the other where the column is
+            // narrow (a phone): each mark's own bottom margin is the row gap.
+            <div data-landing-marks className="flex flex-wrap gap-x-2">
+              {shownMarks.map((m, i) => (
+                <p
+                  key={i}
+                  data-landing-mark
+                  title={m.explained}
+                  className="relative mb-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-zinc-300 bg-brand-surface px-2 py-0.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                >
+                  <span aria-hidden="true">{MARK_GLYPH[m.glyph ?? "check"] ?? MARK_GLYPH.check}</span> {m.label}
+                  {m.explained && <span className="sr-only">. {m.explained}.</span>}
+                </p>
+              ))}
+            </div>
           )}
           <h2 id={titleId} className="text-xl font-bold wrap-break-word text-brand-navy sm:text-2xl">
             <Link href={href} className={`${LINK_FOCUS} hover:underline`}>
@@ -229,13 +294,26 @@ export function LandingCard({ icon, title, href, description, stats, statsTitle 
 
       {waits && (
         <p>
-          <Link href={waits.href} data-landing-waiting className={`${LINK_FOCUS} inline-flex min-h-6 items-center gap-2 text-sm font-medium text-brand-navy hover:underline`}>
-            <span aria-hidden="true" className="inline-flex min-w-6 shrink-0 items-center justify-center rounded-full bg-brand-danger px-1.5 text-xs font-bold tabular-nums text-white dark:text-zinc-900">
-              {number.format(waits.count)}
-            </span>
-            {waits.label ?? waitingWords(waits.count)}
+          <Link href={waits.href} data-landing-waiting className={WAITING_LINK}>
+            <WaitingBadge count={waits.count} />
+            {waits.label ?? waitingWords(waits.count ?? 0)}
           </Link>
         </p>
+      )}
+
+      {waitLines.length > 0 && (
+        <ul data-landing-waiting-lines className="flex flex-col gap-1.5">
+          {waitLines.map((w, i) => (
+            <li key={i}>
+              {/* The badge is hidden from readers, so with the hub's own
+                  words the link's name puts the number back in front of them. */}
+              <Link href={w.href} data-landing-waiting aria-label={w.count !== null && w.label ? `${number.format(w.count)} ${w.label}` : undefined} className={WAITING_LINK}>
+                <WaitingBadge count={w.count} />
+                <span>{w.label ?? waitingWords(w.count ?? 0)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
 
       {links.length > 0 && (
