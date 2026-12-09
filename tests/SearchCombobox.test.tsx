@@ -212,6 +212,70 @@ describe("SearchCombobox", () => {
       expect(onChange).toHaveBeenCalledWith(2);
     });
 
+    // Independent read of the release pull request: tabbing into an empty box
+    // said "collapsed" and nothing else, since a live region drawn with its
+    // words already in it is often not announced.
+    it("the input is described by the note while the note is shown, after the help line and the error", () => {
+      const ids = (el: Element) => (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+      const words = (el: Element) => ids(el).map((id) => document.getElementById(id)?.textContent);
+      const { rerender } = render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
+      const input = screen.getByRole("combobox", { name: "Resource" });
+      expect(input.hasAttribute("aria-describedby")).toBe(false);
+      fireEvent.focus(input);
+      // A list with options: nothing added.
+      expect(input.hasAttribute("aria-describedby")).toBe(false);
+      fireEvent.change(input, { target: { value: "qqqq" } });
+      expect(words(input)).toEqual(["No matches for “qqqq”."]);
+      expect(ids(input)).toEqual([note()!.id]);
+      // Help first, then the error, then the note.
+      rerender(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" help="Pick one." error="Choose a resource." />);
+      expect(words(input)).toEqual(["Pick one.", "Choose a resource.", "No matches for “qqqq”."]);
+      // Gone with the note: a match, and Escape.
+      fireEvent.change(input, { target: { value: "amy" } });
+      expect(words(input)).toEqual(["Pick one.", "Choose a resource."]);
+      fireEvent.change(input, { target: { value: "qqqq" } });
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(words(input)).toEqual(["Pick one.", "Choose a resource."]);
+      rerender(<SearchCombobox options={options} value={null} onChange={() => {}} label="Resource" />);
+      expect(input.hasAttribute("aria-describedby")).toBe(false);
+    });
+
+    it("opened with no options, the note describes the input; two boxes on a page keep their own notes", () => {
+      render(
+        <>
+          <SearchCombobox options={[]} value={null} onChange={() => {}} label="First" />
+          <SearchCombobox options={options} value={null} onChange={() => {}} label="Second" />
+        </>,
+      );
+      const first = screen.getByRole("combobox", { name: "First" });
+      const second = screen.getByRole("combobox", { name: "Second" });
+      fireEvent.focus(first);
+      fireEvent.change(second, { target: { value: "zzzz" } });
+      expect(document.getElementById(first.getAttribute("aria-describedby")!)?.textContent).toBe("No options to choose from.");
+      expect(document.getElementById(second.getAttribute("aria-describedby")!)?.textContent).toBe("No matches for “zzzz”.");
+      expect(new Set([...document.querySelectorAll("[id]")].map((el) => el.id)).size).toBe(document.querySelectorAll("[id]").length);
+    });
+
+    // Independent read: a form that disables its pickers while saving left an
+    // open box saying aria-expanded="true" with no list on the page.
+    it("a box disabled while open says it is not expanded, with options or without", () => {
+      for (const opts of [options, []]) {
+        const { rerender, unmount } = render(<SearchCombobox options={opts} value={null} onChange={() => {}} label="Resource" help="Pick one." />);
+        const input = screen.getByRole("combobox", { name: "Resource" });
+        fireEvent.focus(input);
+        expect(input.getAttribute("aria-expanded")).toBe(String(opts.length > 0));
+        rerender(<SearchCombobox options={opts} value={null} onChange={() => {}} label="Resource" help="Pick one." disabled />);
+        expect(screen.queryByRole("listbox")).toBeNull();
+        expect(note()).toBeNull();
+        expect(input.getAttribute("aria-expanded")).toBe("false");
+        expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+        // Described by its help alone: no id of a note that is not on the page.
+        const described = (input.getAttribute("aria-describedby") ?? "").split(" ");
+        expect(described.map((id) => document.getElementById(id)?.textContent)).toEqual(["Pick one."]);
+        unmount();
+      }
+    });
+
     it("a disabled box with no options shows no note", () => {
       render(<SearchCombobox options={[]} value={null} onChange={() => {}} label="Sponsor" disabled />);
       fireEvent.focus(screen.getByRole("combobox", { name: "Sponsor" }));
@@ -249,6 +313,8 @@ describe("SearchCombobox", () => {
           expect(input.getAttribute("aria-expanded"), where).toBe(String(listed > 0));
           expect(!!screen.queryByRole("listbox"), where).toBe(listed > 0);
           expect(!!note(), where).toBe(listed === 0);
+          const described = (input.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+          expect(described, where).toEqual(listed === 0 ? [note()!.id] : []);
           const active = input.getAttribute("aria-activedescendant");
           expect(active === null ? null : document.getElementById(active)?.getAttribute("role"), where).toBe(listed > 0 ? "option" : null);
           unmount();
