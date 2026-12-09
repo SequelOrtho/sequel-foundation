@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.46.3"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.46.4"
 ```
 
 ```ts
@@ -100,7 +100,7 @@ export default async function Home() {
 ```
 
 - **Work out the greeting and the date on the server** and pass them in as text. Nothing in the browser reads the clock, so the page cannot differ between the server and the browser. The clock is Central unless you pass a time zone.
-- **Counts only, never names.** A card carries numbers and fixed labels. The viewer's name in the greeting is the only name, note or identifier on the page: `greetingFor` reads it with `greetingNameOf` (v0.46.0), so it is the first name, or "Dr. Anderson" where the display name opens with a physician credential ("MD Anderson"), and a hub that greets with `greetingFor` gets this from the pin bump with no change of its own. A hub that builds its own greeting line calls `greetingNameOf`, not `firstNameOf`.
+- **Counts only, never names.** A card carries numbers and fixed labels. The viewer's name in the greeting is the only name, note or identifier on the page: `greetingFor` reads it with `greetingNameOf` (v0.46.0), so it is the first name, or "Dr. Anderson" where the display name opens with a physician credential ("MD Anderson"), or the record's title and surname where a title and one credential follow the comma ("Avery, Dr. MD" → "Dr. Avery", v0.46.4), and a hub that greets with `greetingFor` gets this from the pin bump with no change of its own. A hub that builds its own greeting line calls `greetingNameOf`, not `firstNameOf`.
 - **Scope each number to its viewer.** A count is what the destination's own list would show that person, worked out with the list's own rule and under the word the list uses for it.
 - **A count that cannot be read never fails the page.** Catch the failed read in your loader and pass `null` (or leave the number out): the card shows without it, and without the whole "This week" block when no number could be read.
 - **A number that needs the viewer takes `alert: true`.** The box turns red with a ⚠ before its label, and a screen reader hears ", needs attention" after it. Set it from the count (an overdue or uncovered count above zero), never for a number that is merely large.
@@ -154,7 +154,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.46.3`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.46.4`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links

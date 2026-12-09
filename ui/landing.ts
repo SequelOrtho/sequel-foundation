@@ -14,7 +14,9 @@
 //     evening: the Scheduler's boundaries, unchanged.
 //   - The name comes from `greetingNameOf` (ui/first-name.ts): the first
 //     name, or "Dr. <Surname>" for a physician credential written first (the
-//     owner's ruling of 2026-12-07, quoted there). No name beats a wrong
+//     owner's ruling of 2026-12-07, quoted there), or the record's title and
+//     surname for a title and one credential after the comma ("Avery, Dr.
+//     MD" is Dr. Avery; v0.46.4). No name beats a wrong
 //     one, so a doubtful name greets "Welcome".
 //   - The week is Monday to Sunday in the zone, as the Scheduler's.
 //   - A card shows three shortcuts at most.

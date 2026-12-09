@@ -101,7 +101,8 @@ export { STATUS_TONES, statusToneClass, statusToneBorderClass, tonedClass, statu
 export type { StatusTone } from "./status-tone";
 // The first name out of a display name, for a greeting (v0.44.0), and the
 // words after "Good Morning, " (`greetingNameOf`, v0.46.0: the first name, or
-// "Dr. <Surname>" for a physician credential written first); pure, also at
+// "Dr. <Surname>" for a physician credential written first; v0.46.4: the
+// record's title and surname for "Avery, Dr. MD"); pure, also at
 // `@sequel/foundation/first-name`.
 export { firstNameOf, greetingNameOf } from "./first-name";
 // The landing page (DESIGN-CONVENTIONS §5 "A landing page greets and shows

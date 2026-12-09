@@ -108,6 +108,47 @@
 //          ("MCKENZIE", "MD MCALLISTER"): nobody. Other inner capitals are
 //          lost ("DESHAWN" → Deshawn, "MACDONALD" → Macdonald).
 //
+// A title, then one credential, after the comma (v0.46.4; owner, Mike,
+// 2026-12-08, asked "The hub now handles one odd name shape itself (a title,
+// then one credential, after the comma). The lasting fix belongs in the
+// shared package every hub uses. Make it there too?": "Yes, fix it in the
+// shared package"). Until then the rule passed over the title and took the
+// one word left for a first name without asking whether it was a credential:
+// "Avery, Dr. MD" greeted "MD", "Avery, Dr. RN" "RN", "Avery, Mr. Jr" "Jr"
+// (found by the Scheduler Hub's property test; that hub answered for the
+// shape itself until this release). What the shape is greeted with is his
+// ruling for that hub the same day. Asked whether a record written "Surname,
+// Dr. MD" should read "Welcome" or something like "Good Morning, Dr.
+// Surname": "Good morning Dr. Surname preferred". Then, to four numbered
+// questions, "1-yes,2-no,3-yes,4-yes": (1) a surname of several words is
+// greeted too ("Van Dyke, Dr. MD" is Dr. Van Dyke), so everything before the
+// comma is the surname and "Jordan Avery, Dr. MD" reads "Dr. Jordan Avery";
+// (2) with several titles the first stays ("Avery, Prof. Dr. PhD" is Prof.
+// Avery); (3) the record's own title is used whatever the credential ("Avery,
+// Dr. RN" is Dr. Avery); (4) a generational suffix is dropped ("Avery Jr.,
+// Dr. MD" is Dr. Avery). `greetingNameOf` gives that; `firstNameOf` gives
+// null ("Dr. Avery" is not a first name). Engineering choices, not rulings:
+//   - the shape: the part after the first comma is one or more listed titles
+//     and then exactly one word, a listed credential or suffix written as one
+//     ("MD", "md", "Jr"; "Kim, Dr. Do" and "Rahman, Dr. Md" are written as
+//     names and stay names). Anything else is answered as before;
+//   - "MS" in capitals with no dot is read as the degree, not the title, so
+//     "Jordan Avery, MS RN" still greets Jordan and is never "Ms. Jordan
+//     Avery", and "Avery, MS RN" greets nobody, both as before (the Scheduler
+//     Hub's guard read it as the title; "Ms.", "Ms" and "ms" are the title).
+//     Beside another title it is passed over ("Avery, Dr. MS MD" is Dr. Avery);
+//   - each title is shown in one spelling ("DR", "dr." and "Dr" read "Dr.";
+//     "Miss" and "Sister" take no dot);
+//   - the surname is one to four words, 40 characters at most, each shaped
+//     like a name or "St." before another word, none a title and none written
+//     as a credential or suffix; several words end in a word that is not a
+//     particle ("de la, Dr. MD" names nobody); words are shown as stored, and
+//     a surname all in capitals in normal case word by word ("DE LA CRUZ" is
+//     De La Cruz: capitals cannot say which words were particles);
+//   - anything unsure greets nobody: no surname, a credential or title among
+//     its words, five words or more, capitals mixed with other words ("Van
+//     DYKE"), an "MC…" in capitals, or a later part that is not credentials.
+//
 // Pure, no React: `@sequel/foundation/first-name` for server and email code.
 
 const NAME_MAX = 40;
@@ -251,6 +292,8 @@ function givenOf(part: string, whole = true, mixedCase = false): string | null {
  * empty, a doubtful or a non-text value → null.
  */
 export function firstNameOf(displayName: unknown): string | null {
+  // A title, then one credential, after the comma: no first name is written there.
+  if (titleThenCredentialAfterComma(displayName)) return null;
   const word = storedFirstNameOf(displayName);
   return word === null ? null : shown(word, allCapitals(displayName as string));
 }
@@ -282,12 +325,84 @@ function doctorSurnameOf(displayName: unknown): string | null {
   return rest.join(" ");
 }
 
+// How each listed title is shown in a greeting, whatever its case or dot in the record.
+const TITLE_SHOWN: Readonly<Record<string, string>> = {
+  DR: "Dr.", MR: "Mr.", MRS: "Mrs.", MS: "Ms.", MISS: "Miss", MX: "Mx.", PROF: "Prof.", REV: "Rev.", FR: "Fr.", SISTER: "Sister", HON: "Hon.", CAPT: "Capt.",
+};
+// The most words a surname before the comma may have (a trailing generational suffix aside).
+const SURNAME_WORDS_MAX = 4;
+// Words that join a surname but never end one ("de la Cruz", "van der Berg").
+// Not PARTICLES above, which lists what a surname may OPEN with ("Mac", "O").
+const SURNAME_JOINERS = new Set(["de", "la", "le", "van", "von", "der", "den", "del", "della", "di", "da", "du", "dos", "das", "ten", "ter", "bin", "ibn", "al", "el", "st"]);
+// "MS" in capitals with no dot is the degree, not the title ("Jordan Avery, MS RN").
+const degreeMs = (token: string): boolean => token === "MS";
+
+/**
+ * Is this display name "…, <title(s)> <one credential>" ("Avery, Dr. MD",
+ * "Avery, Mr. Jr")? True only when the part after the first comma is one or
+ * more titles and then exactly one word, a listed credential or suffix
+ * written as one ("Kim, Dr. Do" is a person called Do), and at least one of
+ * the titles is not the degree "MS" (with "MS" alone before it, the part is
+ * credentials and is read as it always was).
+ */
+function titleThenCredentialAfterComma(displayName: unknown): displayName is string {
+  if (typeof displayName !== "string") return false;
+  const parts = displayName.split(",");
+  if (parts.length < 2) return false;
+  const tokens = words(parts[1]);
+  let titled = false;
+  while (tokens.length > 1 && TITLES.has(norm(tokens[0]))) {
+    if (!degreeMs(tokens[0])) titled = true;
+    tokens.shift();
+  }
+  return titled && tokens.length === 1 && writtenAsCredential(tokens[0]);
+}
+
+/**
+ * "Dr. Avery" for "Avery, Dr. MD", "Dr. Van Dyke" for "Van Dyke, Dr. MD": the
+ * record's first title and everything before the comma as the surname (owner
+ * rulings, 2026-12-08). Null when the surname cannot be read with confidence.
+ */
+function titledSurnameOf(displayName: string): string | null {
+  const [before, after, ...later] = displayName.split(",");
+  // A further part ("…, FACS") is credentials or the record is doubtful.
+  if (!later.every(listed)) return null;
+  // The first title, the degree "MS" passed over ("Avery, MS Dr. MD" is Dr. Avery).
+  const title = TITLE_SHOWN[norm(words(after).find((t) => !degreeMs(t)) ?? "")];
+  const surname = words(before);
+  // A generational suffix at the end is set aside ("Avery Jr." is Avery).
+  while (surname.length > 1 && SUFFIXES.has(norm(surname[surname.length - 1]))) surname.pop();
+  if (!title || surname.length < 1 || surname.length > SURNAME_WORDS_MAX || surname.join(" ").length > NAME_MAX) return null;
+  const bare = (word: string) => word.replace(/['’.-]/g, "");
+  for (const [i, word] of surname.entries()) {
+    // "St." is the one dotted word, and only before another word.
+    if (/^st\.$/i.test(word)) {
+      if (i === surname.length - 1) return null;
+      continue;
+    }
+    if (!/^\p{L}[\p{L}'’-]*\p{L}$/u.test(word) || bare(word).length < 2) return null;
+    if (TITLES.has(norm(word)) || writtenAsCredential(word)) return null;
+  }
+  // Several words end in a name, not a particle ("de la" names nobody).
+  if (surname.length > 1 && SURNAME_JOINERS.has(bare(surname[surname.length - 1]).toLowerCase())) return null;
+  const capitals = surname.filter((word) => !/\p{Ll}/u.test(word) && /\p{Lu}/u.test(word)).length;
+  if (capitals === 0) return `${title} ${surname.join(" ")}`;
+  // Capitals and other words mixed ("Van DYKE", "TJ Avery"): initials or a name, it cannot be said.
+  if (capitals !== surname.length) return null;
+  // All in capitals: normal case word by word; "MC…" has a capital that cannot be placed.
+  if (surname.some((word) => /^MC\p{Lu}{2}/u.test(bare(word)))) return null;
+  return `${title} ${surname.map((word) => word.toLowerCase().replace(/(^|['’-])(\p{Ll})/gu, (_, mark: string, letter: string) => mark + letter.toUpperCase())).join(" ")}`;
+}
+
 /**
  * The words that follow "Good Morning, ": "Dr. Anderson" for a physician
- * credential written first ("MD Anderson", owner ruling 2026-12-07), else the
- * first name (`firstNameOf`), else null and the caller greets "Welcome".
+ * credential written first ("MD Anderson", owner ruling 2026-12-07), the
+ * record's title and surname for a title and one credential after the comma
+ * ("Avery, Dr. MD" → "Dr. Avery", owner rulings 2026-12-08), else the first
+ * name (`firstNameOf`), else null and the caller greets "Welcome".
  */
 export function greetingNameOf(displayName: unknown): string | null {
+  if (titleThenCredentialAfterComma(displayName)) return titledSurnameOf(displayName);
   const surname = doctorSurnameOf(displayName);
   return surname ? `Dr. ${surname}` : firstNameOf(displayName);
 }
