@@ -30,6 +30,9 @@
   --brand-bright: #009ddd;
   --brand-navy: #0f1263;
   --brand-navy-muted: #232a7a;
+  /* The main button's fill and hover (theme.css has the full note). */
+  --brand-button: var(--brand-primary);
+  --brand-button-hover: var(--brand-primary-600);
   --brand-accent: #cad400;
   --brand-accent-dark: #9aa300;
   --brand-muted: #707372;
@@ -100,4 +103,10 @@
   --blue-800: #3f3e70;
   --blue-900: #25245c;
   --blue-950: #161637;
+}
+
+/* Main buttons in the entity's dark blue: an app's opt-in, set on <html>. */
+:root[data-main-button="navy"] {
+  --brand-button: var(--brand-navy);
+  --brand-button-hover: var(--brand-navy-muted);
 }

@@ -81,7 +81,7 @@ describe("AskHubPanel", () => {
     render(<Panel />);
     const button = screen.getByRole("button", { name: "Ask the Hub" });
     const classes = button.className.split(/\s+/);
-    expect(classes).toEqual(expect.arrayContaining(["bg-brand", "rounded-full", "dark:text-zinc-900", "whitespace-nowrap", "shrink-0"]));
+    expect(classes).toEqual(expect.arrayContaining(["bg-brand-button", "hover:bg-brand-button-hover", "rounded-full", "dark:text-zinc-900", "whitespace-nowrap", "shrink-0"]));
     expect(button.querySelector("span")?.className).toBe("sr-only lg:not-sr-only");
     expect(button.getAttribute("title")).toBe("Ask a question about this hub");
     expect(ASK_BUTTON_CLASS).toContain("shrink-0");

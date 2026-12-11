@@ -11,7 +11,7 @@ The Sequel family has **three operating entities**, each with its own brand guid
 Machine-readable sources, kept in lock-step by tests:
 
 - [`entities.ts`](./entities.ts) — the registry: names and written forms, every official swatch (HEX/RGB/CMYK/PMS), the token role each swatch fills, typography, logo files and rules.
-- [`theme.css`](./theme.css) — the Tailwind v4 layer. `:root` is Sequel Ortho; `:root[data-entity="FVO"|"ON"]` (+ `[data-theme="dark"]`) blocks re-pitch the same tokens. [`tokens.css`](./tokens.css) is the framework-free mirror (light values).
+- [`theme.css`](./theme.css) — the Tailwind v4 layer. `:root` is Sequel Ortho; `:root[data-entity="FVO"|"ON"]` (+ `[data-theme="dark"]`) blocks re-pitch the same tokens. [`tokens.css`](./tokens.css) is the framework-free mirror (light values). `:root[data-main-button="navy"]` (v0.48.0) is one app's opt-in: its main buttons take the entity's navy instead of its primary; it changes two tokens (`--brand-button`, `--brand-button-hover`) and nothing else.
 - [`palette.ts`](./palette.ts) — the same values in JavaScript for charts and exporters (`brandColors(theme, entity)`, `seriesColors(theme, entity)`, `ENTITY_BRAND_COLORS`).
 
 The guide PDFs are not committed (this repo is public); their rules are transcribed here and in `entities.ts`. Brand questions: Sequel — info@sequelortho.com; Fox Valley — Marketing@FVOrtho.com; OrthoNebraska — the marketing contact named in its guide.

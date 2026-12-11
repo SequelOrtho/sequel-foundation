@@ -69,7 +69,9 @@ const SIZES: Record<ButtonSize, string> = {
 // tests/button-contrast.test.ts checks every solid variant ≥ 4.5:1 for all
 // three entities in both themes.
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: "bg-brand text-white hover:bg-brand-600 dark:text-zinc-900",
+  // The fill is a token of its own (the entity's primary unless the app sets
+  // <html data-main-button="navy">, v0.48.0), never bg-brand directly.
+  primary: "bg-brand-button text-white hover:bg-brand-button-hover dark:text-zinc-900",
   secondary: "bg-brand-navy text-white hover:bg-brand-navy-muted dark:text-zinc-900",
   // Assign / hand-off workflows: the entity accent (SEQ chartreuse, FVO
   // yellow, ON lime). Dark ink on a bright fill reads in BOTH themes (the

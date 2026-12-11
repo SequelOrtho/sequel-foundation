@@ -48,6 +48,13 @@
   --brand-bright: #009ddd;
   --brand-navy: #0f1263;
   --brand-navy-muted: #232a7a;
+  /* The main (primary) Button's fill and hover. They follow the active
+   * entity's and theme's primary by default; an app that sets
+   * <html data-main-button="navy"> gets the entity's dark blue instead (the
+   * block after the entity themes, v0.48.0). Declared once, here: var() is
+   * resolved on the element, so every entity and dark block is followed. */
+  --brand-button: var(--brand-primary);
+  --brand-button-hover: var(--brand-primary-600);
   --brand-accent: #cad400;
   --brand-accent-dark: #9aa300;
   --brand-muted: #707372;
@@ -214,6 +221,19 @@
   --brand-muted: #a1a1aa;
 }
 
+/* ── Main buttons in the entity's dark blue (opt-in, v0.48.0) ───────────────
+ * One app's choice, set on <html> beside data-entity: every Button on the
+ * `primary` variant, the ones the foundation draws itself included (landing
+ * cards, the no-access / not-found / error pages, the idle warning), takes the
+ * `secondary` variant's fill and hover. No attribute = no change. The label
+ * colours are the variant's own (white in light, zinc-900 in dark), which the
+ * navy tokens already carry at 4.5:1 for every entity (button-contrast test).
+ * Owner, 2026-12-11, for the Zilretta Order Hub: "Wait for all buttons". */
+:root[data-main-button="navy"] {
+  --brand-button: var(--brand-navy);
+  --brand-button-hover: var(--brand-navy-muted);
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -225,6 +245,9 @@
   --color-brand: var(--brand-primary);
   --color-brand-600: var(--brand-primary-600);
   --color-brand-700: var(--brand-primary-700);
+  /* The primary Button's fill and hover: bg-brand-button / hover:bg-brand-button-hover. */
+  --color-brand-button: var(--brand-button);
+  --color-brand-button-hover: var(--brand-button-hover);
   /* The guide's own primary at full brightness — logos, charts, large or
    * decorative fills. Never small text or behind white labels (use bg-brand). */
   --color-brand-bright: var(--brand-bright);
