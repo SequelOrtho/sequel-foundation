@@ -279,7 +279,7 @@ describe("claudeMdIssues", () => {
     expect(claudeMdIssues(checkout(prose))).toEqual([]);
     expect(claudeIndexLines("- Run it → `npm test`\n- up → `../etc`\n```\n- in a fence → `big`\n```\n~~~\n- and here → `big`\n~~~")).toEqual([]);
     // Beside a real split, a menu path is still prose; a lower-case word reads as a file name, and the message says what to do.
-    expect(claudeMdIssues(checkout(`${split().claudeMd}\n- Sign in at /auth → \`signin\`\n`, split().files))).toEqual([expect.stringMatching(/signin\.md does not exist\. \(Only an index line may end/)]);
+    expect(claudeMdIssues(checkout(`${split().claudeMd}\n- Sign in at /auth → \`signin\`\n`, split().files))).toEqual([expect.stringMatching(/signin\.md does not exist\. \(Put the file back or correct the index line; if the line is prose, reword it/)]);
     // A paragraph at the margin after a blank line is an entry of its own.
     const loose = { big: `${split().files.big}\nA second paragraph at the margin.\n` };
     expect(claudeMdIssues(checkout(split().claudeMd, loose))).toEqual([expect.stringMatching(/starts "A second paragraph.*indent a paragraph/)]);

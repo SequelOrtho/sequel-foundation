@@ -132,7 +132,7 @@ export function claudeMdIssues(root, options = {}) {
   const lines = claudeIndexLines(claudeMd);
   const files = existsSync(notesDir) ? readdirSync(notesDir).filter((f) => f.endsWith(".md")) : [];
   const named = new Set(lines.map((l) => l.name));
-  for (const name of named) if (!files.includes(`${name}.md`)) issues.push(`An index line names ${name}, and ${name}.md does not exist. (Only an index line may end in an arrow and a back-quoted lower-case word: reword a line of prose that does.)`);
+  for (const name of named) if (!files.includes(`${name}.md`)) issues.push(`An index line names ${name}, and ${name}.md does not exist. (Put the file back or correct the index line; if the line is prose, reword it: only an index line may end in an arrow and a back-quoted lower-case word.)`);
   for (const f of files) {
     const name = f.slice(0, -3);
     if (!named.has(name)) {
