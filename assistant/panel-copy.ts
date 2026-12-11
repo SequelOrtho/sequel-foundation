@@ -121,4 +121,4 @@ export function readStoredConversation(initial: StoredConversation, value: unkno
  *  win over an added rounded-full (stylesheet order decides; no tailwind-merge).
  *  Below lg the label is screen-reader text, so the header keeps one row. */
 export const ASK_BUTTON_CLASS =
-  "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand px-2.5 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 lg:px-3 dark:text-zinc-900";
+  "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-button px-2.5 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-brand-button-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 lg:px-3 dark:text-zinc-900";

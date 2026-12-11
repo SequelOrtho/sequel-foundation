@@ -50,7 +50,11 @@ describe("solid buttons meet 4.5:1 in every entity and theme", () => {
 
   // Ties the table above to the classes Button actually ships.
   it("the hover classes are the ones checked here", () => {
-    expect(buttonClasses({ variant: "primary" })).toContain("hover:bg-brand-600");
+    // primary's fill and hover are tokens of their own (v0.48.0): the entity's
+    // primary and primary-600 by default (tests/main-button.test.ts), which
+    // the table above checks as brand / brand600.
+    expect(buttonClasses({ variant: "primary" })).toContain("bg-brand-button");
+    expect(buttonClasses({ variant: "primary" })).toContain("hover:bg-brand-button-hover");
     expect(buttonClasses({ variant: "secondary" })).toContain("hover:bg-brand-navy-muted");
     expect(buttonClasses({ variant: "danger" })).toContain("hover:bg-red-700");
     expect(buttonClasses({ variant: "danger" })).toContain("dark:hover:bg-red-300");
@@ -181,7 +185,9 @@ describe("disabled buttons look disabled in both themes", () => {
     const V029_BASE =
       "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 min-h-10 px-4 py-2 text-sm";
     const V029: Record<(typeof VARIANTS)[number], string> = {
-      primary: "bg-brand text-white hover:bg-brand-600 dark:text-zinc-900",
+      // v0.48.0: the same two colours through tokens of their own, so an app
+      // can opt its main buttons into navy (tests/main-button.test.ts).
+      primary: "bg-brand-button text-white hover:bg-brand-button-hover dark:text-zinc-900",
       secondary: "bg-brand-navy text-white hover:bg-brand-navy-muted dark:text-zinc-900",
       accent: "bg-brand-accent text-zinc-900 dark:text-zinc-900 hover:bg-brand-accent-dark hover:text-zinc-900 dark:hover:text-zinc-900",
       outline: "border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800",

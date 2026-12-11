@@ -434,7 +434,7 @@ describe("LandingCard", () => {
       render(page([BARE]));
       const open = screen.getByRole("link", { name: "Open Team Scheduling" });
       expect(open.getAttribute("href")).toBe("/team");
-      expect(tokens(open)).toEqual(expect.arrayContaining(["bg-brand", "text-white", "dark:text-zinc-900", "min-h-11", "focus-visible:ring-2"]));
+      expect(tokens(open)).toEqual(expect.arrayContaining(["bg-brand-button", "hover:bg-brand-button-hover", "text-white", "dark:text-zinc-900", "min-h-11", "focus-visible:ring-2"]));
     });
 
     it("takes its own label and destination", () => {

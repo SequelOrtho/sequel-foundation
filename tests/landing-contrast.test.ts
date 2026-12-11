@@ -110,8 +110,10 @@ describe("a card's coloured words meet 4.5:1 on the card", () => {
         // The waiting badge: white (dark: zinc-900) on bg-brand-danger. Bold 12px
         // is not large text, so it is held to 4.5:1 although readers skip it.
         expect(contrast(c.danger, INK[theme])).toBeGreaterThanOrEqual(4.5);
-        // The Open button: the primary Button's label on bg-brand.
+        // The Open button: the primary Button's label on its fill, which is the
+        // entity's primary, or its navy where the app sets data-main-button="navy".
         expect(contrast(c.brand, INK[theme])).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(c.navy, INK[theme])).toBeGreaterThanOrEqual(4.5);
         // The icon on its disc (bg-brand/10 over the card): a graphic, 3:1.
         expect(contrast(c.navy, wash(card, c.brand, 0.1))).toBeGreaterThanOrEqual(3);
       });
