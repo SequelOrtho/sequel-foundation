@@ -182,7 +182,7 @@ function titleOf(text, chars) {
 const fileHead = (heading, ref) =>
   `# ${heading} (${ref})\n\n` +
   "Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. " +
-  `It binds exactly as CLAUDE.md does. CLAUDE.md's section "${heading}" has one index line per entry below, in the same order.\n\n`;
+  `It binds exactly as CLAUDE.md does. CLAUDE.md's section "${heading}" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.\n\n`;
 
 const indexSection = (notesDir) =>
   [

@@ -86,6 +86,22 @@ describe("splitClaudeMd", () => {
     expect(rebuild(r)).toBe(src);
   });
 
+  it("each notes file says, before its first entry, that its links are written from the repository root", () => {
+    const body = (tag: string) => `- See [the proxy](proxy.ts).\n  ${`${tag} `.repeat(600)}`;
+    const src = ["# CLAUDE.md", "", "## Notes", "", body("alpha"), "", body("beta"), ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    const files = Object.values(r.files) as string[];
+    expect(files.length).toBeGreaterThan(0);
+    for (const text of files) {
+      const intro = text.split("\n\n")[1];
+      expect(intro).toMatch(/^Part of this repository's CLAUDE\.md/);
+      expect(intro).toContain("Links and paths in it are written from the repository root, as they were in CLAUDE.md.");
+      expect(text).toContain("](proxy.ts)");
+    }
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    expect(rebuild(r)).toBe(src);
+  });
+
   it("two entries with the very same text are refused, not given one index line", () => {
     const same = `- ${"same words ".repeat(300)}`;
     const src = ["# CLAUDE.md", "", "## Notes", "", same, "", same, ""].join("\n");
