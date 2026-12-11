@@ -25,7 +25,8 @@ export interface ClaudeMdCheckOptions {
  * each; empty when nothing is. Checks the size, that every index line names
  * an existing file, that every notes file is named, that every index line is
  * the start of exactly one entry in the file it names, and that every entry
- * has its index line. A repository with no notes folder and no layout section
+ * has its index line (an entry starts at a bullet, or at an unindented line
+ * after a blank line). A repository with no notes folder and no layout section
  * is held to the size only. Not seen: an entry cut short after its first words.
  */
 export declare function claudeMdIssues(root: string, options?: ClaudeMdCheckOptions): string[];

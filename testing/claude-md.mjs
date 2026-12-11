@@ -22,16 +22,24 @@ export const CLAUDE_INDEX_HEADING = "Where the rulings are (read this first)";
 const ARROW = " → ";
 const bytes = (s) => Buffer.byteLength(s, "utf8");
 
-/** For each line, whether it is a code fence's own line or inside one (``` or ~~~; a fence closes on the mark that opened it). */
+/**
+ * For each line, whether it is a code fence's own line or inside one. A fence
+ * opens on a run of three or more back-quotes or tildes (after any indent; a
+ * back-quote fence's first line has no further back-quote) and closes only on
+ * a run of the same mark, at least as long, with nothing after it. So a
+ * four-mark fence can quote a three-mark one, and "```bash" never closes
+ * anything. An unclosed fence runs to the end.
+ */
 function fenced(lines) {
-  let open = null;
+  let open = null; // { mark, length }
   return lines.map((ln) => {
-    const mark = /^\s*(```|~~~)/.exec(ln)?.[1] ?? null;
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(ln);
     if (open === null) {
-      if (mark) open = mark;
-      return mark !== null;
+      if (!m || (m[1][0] === "`" && m[2].includes("`"))) return false;
+      open = { mark: m[1][0], length: m[1].length };
+      return true;
     }
-    if (mark === open) open = null;
+    if (m && m[1][0] === open.mark && m[1].length >= open.length && m[2].trim() === "") open = null;
     return true;
   });
 }
@@ -103,7 +111,9 @@ function entriesOf(notes) {
  * nothing is. A repository with no docs/claude/ folder and no layout section
  * is held to the size limit only. Otherwise every index line must be the
  * start of exactly one entry in the file it names, and every entry must have
- * its index line. It does not see an entry cut short after its first words:
+ * its index line (an entry starts at a bullet, or at an unindented line after
+ * a blank line). Outside index lines, no line may end in an arrow and a
+ * back-quoted lower-case word. It does not see an entry cut short after its first words:
  * entries are edited as rulings change, so the check keeps no copy of them.
  */
 export function claudeMdIssues(root, options = {}) {
@@ -122,7 +132,7 @@ export function claudeMdIssues(root, options = {}) {
   const lines = claudeIndexLines(claudeMd);
   const files = existsSync(notesDir) ? readdirSync(notesDir).filter((f) => f.endsWith(".md")) : [];
   const named = new Set(lines.map((l) => l.name));
-  for (const name of named) if (!files.includes(`${name}.md`)) issues.push(`An index line names ${name}, and ${name}.md does not exist.`);
+  for (const name of named) if (!files.includes(`${name}.md`)) issues.push(`An index line names ${name}, and ${name}.md does not exist. (Only an index line may end in an arrow and a back-quoted lower-case word: reword a line of prose that does.)`);
   for (const f of files) {
     const name = f.slice(0, -3);
     if (!named.has(name)) {
@@ -138,7 +148,7 @@ export function claudeMdIssues(root, options = {}) {
       if (at.length !== 1) issues.push(`${name}: ${at.length} entries start "${want.slice(0, 60)}"; an index line must be the start of exactly one entry.`);
     }
     entries.forEach((e, i) => {
-      if (pointed[i] === 0) issues.push(`${name}: the entry that starts "${e.slice(0, 60)}" has no index line in CLAUDE.md.`);
+      if (pointed[i] === 0) issues.push(`${name}: the entry that starts "${e.slice(0, 60)}" has no index line in CLAUDE.md. (An entry starts at a bullet, or at an unindented line after a blank line: indent a paragraph that continues the entry above it.)`);
     });
   }
   return issues;
@@ -182,7 +192,7 @@ const indexSection = (notesDir) =>
     "",
     `- **Those files bind exactly as this one does.** "A ruling in this file", here, in the skills and in a review, includes them. An index line is a pointer, never the rule. A code comment, test or document that cites "CLAUDE.md" for a rule means this file and those files together.`,
     `- **Before you plan, build or review a change, read the entries it touches, whole.** Scan the index lines in the sections below, and search for the screen, route, file, model, role or message you are changing: \`grep -rn -i -o '.\\{0,80\\}<word>.\\{0,80\\}' ${notesDir}/\` (an entry can be one long line, so a plain \`grep\` prints pages). Then read the entry itself.`,
-    `- **A new ruling or note** longer than a few lines goes in the \`${notesDir}/\` file where its neighbours are (a new numbered file once that one passes about 100 KB), with one index line here. A fact of a line or two may stay here in full. Keep this file under about 150 KB.`,
+    `- **A new ruling or note** longer than a few lines goes in the \`${notesDir}/\` file where its neighbours are (a new numbered file once that one passes about 100 KB), with one index line here; an entry starts at a bullet or at an unindented line after a blank line, so a paragraph that continues an entry is indented. A fact of a line or two may stay here in full. Keep this file under about 150 KB.`,
     "",
   ].join("\n");
 

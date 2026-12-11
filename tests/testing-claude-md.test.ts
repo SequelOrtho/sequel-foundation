@@ -141,6 +141,28 @@ describe("splitClaudeMd and code fences", () => {
     expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
   });
 
+  it("a four-mark fence that quotes a three-mark one, and a fence with a language, stay one entry", () => {
+    const src = [
+      "# CLAUDE.md", "", "## Rules", "",
+      `- **PR template ruling**: alpha ${long("alpha")}`, "````md", "```", "## Summary", "", "- what changed", "```", "````", `  gamma ${long("gamma")}`, "",
+      `- another ${long("beta")}`, "```bash", "npm test", "```bash", "## Still code", "", "- still code", "```", "  the tail of another", "",
+      `- inline \`\`\`not a fence\`\`\` ${long("delta")}`, "",
+      "- short", "",
+    ].join("\n");
+    const r = splitClaudeMd(src);
+    expect(Object.keys(r.files)).toEqual(["rules"]);
+    expect(r.moved).toBe(3);
+    expect(r.entries[0].text).toContain("## Summary");
+    expect(r.entries[0].text).toContain("gamma gamma");
+    expect(r.entries[1].text).toContain("## Still code");
+    expect(r.entries[1].text).toContain("the tail of another");
+    expect(r.entries[2].indexLine).toMatch(/^- inline/);
+    expect(r.claudeMd).not.toMatch(/^## (Summary|Still code)$/m);
+    expect(r.claudeMd).toContain("\n- short\n");
+    expect(rebuild(r)).toBe(src);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+  });
+
   it("the layout section goes before the first real heading, not one quoted in a fence above it", () => {
     const src = ["# CLAUDE.md", "", "```md", "## Quoted", "```", "", "## Big", "", `- First ${long("word")}`, ""].join("\n");
     const r = splitClaudeMd(src, { sectionBytes: 1000 });
@@ -223,7 +245,7 @@ describe("claudeMdIssues", () => {
 
   it("names an index line whose file is gone and a file no line names", () => {
     const r = split();
-    expect(claudeMdIssues(checkout(r.claudeMd, {}))).toEqual(["An index line names big, and big.md does not exist."]);
+    expect(claudeMdIssues(checkout(r.claudeMd, {}))).toEqual([expect.stringMatching(/^An index line names big, and big\.md does not exist\./)]);
     expect(claudeMdIssues(checkout(r.claudeMd, { ...r.files, stray: "x" }))).toEqual(["stray.md is named by no index line in CLAUDE.md."]);
   });
 
@@ -256,7 +278,12 @@ describe("claudeMdIssues", () => {
     // No notes folder and no layout section: held to the size only.
     expect(claudeMdIssues(checkout(prose))).toEqual([]);
     expect(claudeIndexLines("- Run it → `npm test`\n- up → `../etc`\n```\n- in a fence → `big`\n```\n~~~\n- and here → `big`\n~~~")).toEqual([]);
-    // Beside a real split, a menu path is still prose.
+    // Beside a real split, a menu path is still prose; a lower-case word reads as a file name, and the message says what to do.
+    expect(claudeMdIssues(checkout(`${split().claudeMd}\n- Sign in at /auth → \`signin\`\n`, split().files))).toEqual([expect.stringMatching(/signin\.md does not exist\. \(Only an index line may end/)]);
+    // A paragraph at the margin after a blank line is an entry of its own.
+    const loose = { big: `${split().files.big}\nA second paragraph at the margin.\n` };
+    expect(claudeMdIssues(checkout(split().claudeMd, loose))).toEqual([expect.stringMatching(/starts "A second paragraph.*indent a paragraph/)]);
+    expect(claudeMdIssues(checkout(split().claudeMd, { big: `${split().files.big}\n  A second paragraph, indented.\n` }))).toEqual([]);
     const r = split();
     expect(claudeMdIssues(checkout(`${r.claudeMd}\n- Settings → \`Users\`\n`, r.files))).toEqual([]);
   });

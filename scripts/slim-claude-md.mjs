@@ -63,7 +63,7 @@ const madeNotesDir = !existsSync(notes);
 const written = [];
 const putBack = () => {
   if (readFileSync(file, "utf8") !== src) writeFileSync(file, src);
-  for (const path of written) rmSync(path, { force: true });
+  for (const path of written) if (existsSync(path) && statSync(path).isFile()) rmSync(path);
   if (madeNotesDir && existsSync(notes) && readdirSync(notes).length === 0) rmdirSync(notes);
 };
 let problems;
@@ -71,9 +71,10 @@ try {
   mkdirSync(notes, { recursive: true });
   for (const [name, content] of Object.entries(result.files)) {
     const path = join(notes, `${name}.md`);
-    // "wx": never over a file that is already there.
-    writeFileSync(path, content, { flag: "wx" });
+    // Never over a file that is already there; and a file this run began is this run's to remove, even half-written.
+    if (existsSync(path)) throw new Error(`${path} already exists`);
     written.push(path);
+    writeFileSync(path, content, { flag: "wx" });
   }
   writeFileSync(file, result.claudeMd);
 
