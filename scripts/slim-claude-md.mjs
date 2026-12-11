@@ -8,7 +8,7 @@
 // It writes nothing unless the original can be rebuilt byte for byte from
 // the result, the result is under the limit, and every check a hub's test
 // makes passes on what it wrote. Review the change and open a pull request.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLAUDE_MD_LIMIT_BYTES, CLAUDE_NOTES_DIR, claudeMdIssues, splitClaudeMd } from "../testing/claude-md.mjs";
 
@@ -25,7 +25,7 @@ const fail = (msg) => {
 if (!existsSync(file)) fail(`no CLAUDE.md in ${root}`);
 const src = readFileSync(file, "utf8");
 const existing = Object.fromEntries(
-  (existsSync(notes) ? readdirSync(notes) : []).filter((f) => f.endsWith(".md")).map((f) => [f.slice(0, -3), readFileSync(join(notes, f), "utf8")]),
+  (existsSync(notes) ? readdirSync(notes) : []).filter((f) => f.endsWith(".md") && statSync(join(notes, f)).isFile()).map((f) => [f.slice(0, -3), readFileSync(join(notes, f), "utf8")]),
 );
 
 // Start with the gentlest split; move smaller entries and sections only when
@@ -57,18 +57,37 @@ if (result.moved === 0) {
 if (after >= CLAUDE_MD_LIMIT_BYTES) fail(`the result would still be ${after} bytes (limit ${CLAUDE_MD_LIMIT_BYTES}); nothing written.`);
 if (dry) process.exit(0);
 
-mkdirSync(notes, { recursive: true });
-for (const [name, content] of Object.entries(result.files)) writeFileSync(join(notes, `${name}.md`), content);
-writeFileSync(file, result.claudeMd);
+// Anything that goes wrong from here on, a failed write included, puts the
+// checkout back: CLAUDE.md as it was, and no file or folder this run made.
+const madeNotesDir = !existsSync(notes);
+const written = [];
+const putBack = () => {
+  if (readFileSync(file, "utf8") !== src) writeFileSync(file, src);
+  for (const path of written) rmSync(path, { force: true });
+  if (madeNotesDir && existsSync(notes) && readdirSync(notes).length === 0) rmdirSync(notes);
+};
+let problems;
+try {
+  mkdirSync(notes, { recursive: true });
+  for (const [name, content] of Object.entries(result.files)) {
+    const path = join(notes, `${name}.md`);
+    // "wx": never over a file that is already there.
+    writeFileSync(path, content, { flag: "wx" });
+    written.push(path);
+  }
+  writeFileSync(file, result.claudeMd);
 
-// From disk: every moved entry is whole in its file, and the hub's own check passes.
-const problems = claudeMdIssues(root);
-for (const e of result.entries) {
-  if (!readFileSync(join(notes, `${e.name}.md`), "utf8").includes(e.text)) problems.push(`${e.name}.md does not hold an entry whole.`);
+  // From disk: every moved entry is whole in its file, and the hub's own check passes.
+  problems = claudeMdIssues(root);
+  for (const e of result.entries) {
+    if (!readFileSync(join(notes, `${e.name}.md`), "utf8").includes(e.text)) problems.push(`${e.name}.md does not hold an entry whole.`);
+  }
+} catch (e) {
+  putBack();
+  fail(`put back as it was; writing failed: ${e instanceof Error ? e.message : String(e)}`);
 }
 if (problems.length) {
-  writeFileSync(file, src);
-  for (const name of Object.keys(result.files)) rmSync(join(notes, `${name}.md`));
+  putBack();
   fail(`put back as it was; the written result did not pass:\n  ${problems.join("\n  ")}`);
 }
 console.log("Written and checked. Nothing was reworded: review the diff, then open a pull request.");

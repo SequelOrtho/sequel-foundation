@@ -22,12 +22,32 @@ export const CLAUDE_INDEX_HEADING = "Where the rulings are (read this first)";
 const ARROW = " → ";
 const bytes = (s) => Buffer.byteLength(s, "utf8");
 
-/** Every line that ends in an arrow and a back-quoted name. The layout section shows the form with the word "name". */
+/** For each line, whether it is a code fence's own line or inside one (``` or ~~~; a fence closes on the mark that opened it). */
+function fenced(lines) {
+  let open = null;
+  return lines.map((ln) => {
+    const mark = /^\s*(```|~~~)/.exec(ln)?.[1] ?? null;
+    if (open === null) {
+      if (mark) open = mark;
+      return mark !== null;
+    }
+    if (mark === open) open = null;
+    return true;
+  });
+}
+
+/**
+ * Every line outside a code fence that ends in an arrow and a back-quoted file
+ * name (lower-case letters, digits, hyphens). A line that ends in an arrow and
+ * anything else ("Settings → `Users`") is prose. The layout section shows the
+ * form with the word "name".
+ */
 export function claudeIndexLines(claudeMd) {
-  return claudeMd
-    .split(/\r?\n/)
-    .flatMap((line) => {
-      const m = / → `([^`]*)`\s*$/.exec(line);
+  const lines = claudeMd.split(/\r?\n/);
+  const inFence = fenced(lines);
+  return lines
+    .flatMap((line, i) => {
+      const m = inFence[i] ? null : / → `([a-z0-9-]+)`\s*$/.exec(line);
       return m ? [{ stem: line.slice(0, m.index), name: m[1] }] : [];
     })
     .filter((l) => l.name !== "name");
@@ -51,10 +71,40 @@ function count(haystack, needle) {
   return n;
 }
 
+/** Split at a column-0 bullet, or at a column-0 line that follows a blank line; never inside a code fence. */
+function blocksOf(body) {
+  const out = [];
+  let blk = [];
+  const inFence = fenced(body);
+  body.forEach((ln, i) => {
+    const starts = !inFence[i] && ln !== "" && !/^\s/.test(ln) && (ln.startsWith("- ") || i === 0 || body[i - 1] === "");
+    if (starts && blk.length) {
+      out.push(blk);
+      blk = [];
+    }
+    blk.push(ln);
+  });
+  if (blk.length) out.push(blk);
+  return out;
+}
+
+const NOTES_INTRO = "Part of this repository's CLAUDE.md";
+
+/** The entries of a notes file, each as plain text: its blocks after the title and the line that says what the file is. */
+function entriesOf(notes) {
+  return blocksOf(notes.replace(/\r\n/g, "\n").split("\n"))
+    .map((blk) => blk.join("\n"))
+    .filter((text) => text.trim() !== "" && !text.startsWith("# ") && !text.startsWith(NOTES_INTRO))
+    .map(plainText);
+}
+
 /**
  * What is wrong with a checkout's CLAUDE.md, one sentence each; empty when
- * nothing is. A repository with no index lines and no docs/claude/ folder is
- * held to the size limit only.
+ * nothing is. A repository with no docs/claude/ folder and no layout section
+ * is held to the size limit only. Otherwise every index line must be the
+ * start of exactly one entry in the file it names, and every entry must have
+ * its index line. It does not see an entry cut short after its first words:
+ * entries are edited as rulings change, so the check keeps no copy of them.
  */
 export function claudeMdIssues(root, options = {}) {
   const limit = options.limitBytes ?? CLAUDE_MD_LIMIT_BYTES;
@@ -66,21 +116,30 @@ export function claudeMdIssues(root, options = {}) {
   if (size >= limit) {
     issues.push(`CLAUDE.md is ${size} bytes; the limit is ${limit}. Move its long entries to ${options.notesDir ?? CLAUDE_NOTES_DIR}/ and leave one index line each (the foundation's scripts/slim-claude-md.mjs does it).`);
   }
-  const lines = claudeIndexLines(readFileSync(file, "utf8"));
+  const claudeMd = readFileSync(file, "utf8");
+  const split = existsSync(notesDir) || claudeMd.split(/\r?\n/).some((l) => l.startsWith(`## ${CLAUDE_INDEX_HEADING}`));
+  if (!split) return issues;
+  const lines = claudeIndexLines(claudeMd);
   const files = existsSync(notesDir) ? readdirSync(notesDir).filter((f) => f.endsWith(".md")) : [];
   const named = new Set(lines.map((l) => l.name));
-  for (const name of named) {
-    if (!/^[a-z0-9-]+$/.test(name)) issues.push(`An index line names "${name}", which is not a file name of lower-case letters, digits and hyphens.`);
-    else if (!files.includes(`${name}.md`)) issues.push(`An index line names ${name}, and ${name}.md does not exist.`);
-  }
-  for (const f of files) if (!named.has(f.slice(0, -3))) issues.push(`${f} is named by no index line in CLAUDE.md.`);
-  const texts = new Map();
-  for (const { stem, name } of lines) {
-    if (!files.includes(`${name}.md`)) continue;
-    if (!texts.has(name)) texts.set(name, plainText(readFileSync(join(notesDir, `${name}.md`), "utf8")));
-    const want = plainText(stem);
-    const found = count(texts.get(name), want);
-    if (found !== 1) issues.push(`${name}: ${found} places read "${want.slice(0, 60)}"; an index line must be the start of exactly one entry.`);
+  for (const name of named) if (!files.includes(`${name}.md`)) issues.push(`An index line names ${name}, and ${name}.md does not exist.`);
+  for (const f of files) {
+    const name = f.slice(0, -3);
+    if (!named.has(name)) {
+      issues.push(`${f} is named by no index line in CLAUDE.md.`);
+      continue;
+    }
+    const entries = entriesOf(readFileSync(join(notesDir, f), "utf8"));
+    const stems = lines.filter((l) => l.name === name).map((l) => plainText(l.stem));
+    const pointed = entries.map(() => 0);
+    for (const want of stems) {
+      const at = entries.flatMap((e, i) => (want && e.startsWith(want) ? [i] : []));
+      for (const i of at) pointed[i] += 1;
+      if (at.length !== 1) issues.push(`${name}: ${at.length} entries start "${want.slice(0, 60)}"; an index line must be the start of exactly one entry.`);
+    }
+    entries.forEach((e, i) => {
+      if (pointed[i] === 0) issues.push(`${name}: the entry that starts "${e.slice(0, 60)}" has no index line in CLAUDE.md.`);
+    });
   }
   return issues;
 }
@@ -108,24 +167,6 @@ function titleOf(text, chars) {
   }
   // Marks left unpaired by the cut would restyle the rest of the line.
   return t.replace(/[`*_]/g, "");
-}
-
-/** Split at a column-0 bullet, or at a column-0 line that follows a blank line; never inside a code fence. */
-function blocksOf(body) {
-  const out = [];
-  let blk = [];
-  let inFence = false;
-  body.forEach((ln, i) => {
-    const starts = !inFence && ln !== "" && !/^\s/.test(ln) && (ln.startsWith("- ") || i === 0 || body[i - 1] === "");
-    if (ln.trimStart().startsWith("```")) inFence = !inFence;
-    if (starts && blk.length) {
-      out.push(blk);
-      blk = [];
-    }
-    blk.push(ln);
-  });
-  if (blk.length) out.push(blk);
-  return out;
 }
 
 const fileHead = (heading, ref) =>
@@ -164,12 +205,14 @@ export function splitClaudeMd(src, options = {}) {
 
   const sections = [];
   let cur = { heading: null, body: [] };
-  for (const ln of lines) {
-    if (ln.startsWith("## ")) {
+  // A "## " line inside a code fence is part of the entry that quotes it.
+  const inFence = fenced(lines);
+  lines.forEach((ln, i) => {
+    if (ln.startsWith("## ") && !inFence[i]) {
       sections.push(cur);
       cur = { heading: ln, body: [] };
     } else cur.body.push(ln);
-  }
+  });
   sections.push(cur);
 
   /** One slot per output line: a string, or a moved entry whose index line is written last. */
@@ -230,11 +273,13 @@ export function splitClaudeMd(src, options = {}) {
     if (ref in existing) throw new Error(`${ref}.md already exists; it would be overwritten.`);
     files[ref] = `${fileHead(p.heading, ref)}${p.entries.map((e) => e.text).join("\n\n")}\n`;
     const plain = plainText(files[ref]);
+    const starts = p.entries.map((x) => plainText(x.text));
     for (const e of p.entries) {
-      // Lengthen the title until it is the start of this entry alone.
+      // Lengthen the title until it is the start of this entry alone, and found nowhere else in the file.
       let chars = titleChars;
       let title = titleOf(e.text, chars);
-      while (count(plain, plainText(title)) !== 1) {
+      const fits = (t) => count(plain, plainText(t)) === 1 && starts.filter((x) => x.startsWith(plainText(t))).length === 1;
+      while (!fits(title)) {
         chars += 60;
         if (chars > titleChars + 900) throw new Error(`No index line can tell this entry from the others in ${ref}.md: "${title.slice(0, 80)}"`);
         title = titleOf(e.text, chars);
@@ -256,10 +301,12 @@ export function splitClaudeMd(src, options = {}) {
 
   let claudeMd = outLines.join("\n");
   const moved = stubs.size;
-  const hasIndexSection = lines.some((l) => l.startsWith(`## ${CLAUDE_INDEX_HEADING}`));
+  const hasIndexSection = sections.some((sec) => sec.heading?.startsWith(`## ${CLAUDE_INDEX_HEADING}`));
   if (moved > 0 && !hasIndexSection) {
-    const at = claudeMd.indexOf("\n## ");
-    claudeMd = at === -1 ? `${claudeMd}\n\n${indexSection(notesDir)}` : `${claudeMd.slice(0, at + 1)}${indexSection(notesDir)}\n${claudeMd.slice(at + 1)}`;
+    // Before the first real heading: a "## " line inside a fence is not one.
+    const outFence = fenced(outLines);
+    const at = outLines.findIndex((l, i) => l.startsWith("## ") && !outFence[i]);
+    claudeMd = at === -1 ? `${claudeMd}\n\n${indexSection(notesDir)}` : [...outLines.slice(0, at), indexSection(notesDir), ...outLines.slice(at)].join("\n");
   }
   const entries = [...parts.values()].flatMap((p) => p.entries.map((e) => ({ name: e.ref, indexLine: e.stub, text: e.text })));
   return { claudeMd, files, entries, moved, addedIndexSection: moved > 0 && !hasIndexSection };

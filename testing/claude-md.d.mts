@@ -11,7 +11,7 @@ export interface ClaudeIndexLine {
     /** The file it names, without ".md". */
     name: string;
 }
-/** Every line of a CLAUDE.md that ends in an arrow and a back-quoted name. */
+/** Every line of a CLAUDE.md, outside a code fence, that ends in an arrow and a back-quoted file name (lower-case letters, digits, hyphens). */
 export declare function claudeIndexLines(claudeMd: string): ClaudeIndexLine[];
 /** Text with its markdown marks taken off and its spacing collapsed. */
 export declare function plainText(s: string): string;
@@ -23,8 +23,10 @@ export interface ClaudeMdCheckOptions {
 /**
  * What is wrong with the CLAUDE.md of the checkout at `root`, one sentence
  * each; empty when nothing is. Checks the size, that every index line names
- * an existing file, that every notes file is named, and that every index
- * line is the start of exactly one entry in the file it names.
+ * an existing file, that every notes file is named, that every index line is
+ * the start of exactly one entry in the file it names, and that every entry
+ * has its index line. A repository with no notes folder and no layout section
+ * is held to the size only. Not seen: an entry cut short after its first words.
  */
 export declare function claudeMdIssues(root: string, options?: ClaudeMdCheckOptions): string[];
 

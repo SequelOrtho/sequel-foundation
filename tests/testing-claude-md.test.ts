@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -118,6 +119,99 @@ describe("splitClaudeMd", () => {
   });
 });
 
+describe("splitClaudeMd and code fences", () => {
+  const long = (w: string) => `${w} `.repeat(900);
+  it("a '## ' line inside a fence is part of the entry that quotes it, and the next entry keeps its own index line", () => {
+    const src = [
+      "# CLAUDE.md", "", "## Rules", "",
+      `- **PR template ruling**: alpha ${long("alpha")}`, "  ```md", "## Summary", "  - what changed", "  ```", `  Owner: never drop the Summary heading. gamma ${long("gamma")}`, "",
+      `- another ${long("beta")}`, "",
+      `- tilde ${long("delta")}`, "~~~", "## Not a heading", "", "- not a bullet", "~~~", "  the tail of tilde", "",
+    ].join("\n");
+    const r = splitClaudeMd(src);
+    expect(Object.keys(r.files)).toEqual(["rules"]);
+    expect(r.moved).toBe(3);
+    expect(r.entries[0].text).toContain("alpha alpha");
+    expect(r.entries[0].text).toContain("gamma gamma");
+    expect(r.entries[0].text).toContain("## Summary");
+    expect(r.entries[1].indexLine).toMatch(/^- another beta/);
+    expect(r.entries[2].text).toContain("the tail of tilde");
+    expect(r.claudeMd).not.toContain("## Summary");
+    expect(rebuild(r)).toBe(src);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+  });
+
+  it("the layout section goes before the first real heading, not one quoted in a fence above it", () => {
+    const src = ["# CLAUDE.md", "", "```md", "## Quoted", "```", "", "## Big", "", `- First ${long("word")}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 1000 });
+    expect(r.moved).toBe(1);
+    const lines = r.claudeMd.split("\n");
+    expect(lines.indexOf(`## ${CLAUDE_INDEX_HEADING}`)).toBeGreaterThan(lines.indexOf("```", lines.indexOf("## Quoted")));
+    expect(lines.indexOf(`## ${CLAUDE_INDEX_HEADING}`)).toBeLessThan(lines.indexOf("## Big"));
+    expect(rebuild(r)).toBe(src);
+  });
+});
+
+describe("scripts/slim-claude-md.mjs", () => {
+  const script = join(process.cwd(), "scripts", "slim-claude-md.mjs");
+  const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [script, root, ...args], { encoding: "utf8" });
+  const big = (heading: string) => [`## ${heading}`, "", `- ${heading} first ${"word ".repeat(4000)}`, "", `- ${heading} second ${"word ".repeat(4000)}`, ""];
+  const src = ["# CLAUDE.md", "", ...big("Alpha"), ...big("Beta")].join("\n");
+  const tree = (root: string) => (existsSync(join(root, "docs")) ? readdirSync(join(root, "docs", "claude")).sort() : null);
+
+  it("writes a result that passes the check, and a second run moves nothing", () => {
+    const root = checkout(src);
+    const first = run(root);
+    expect(first.status).toBe(0);
+    expect(tree(root)).toEqual(["alpha.md", "beta.md"]);
+    expect(claudeMdIssues(root)).toEqual([]);
+    const after = readFileSync(join(root, "CLAUDE.md"), "utf8");
+    const second = run(root);
+    expect(second.status).toBe(0);
+    expect(second.stdout).toContain("Nothing to move.");
+    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(after);
+  });
+
+  it("--dry-run writes nothing", () => {
+    const root = checkout(src);
+    expect(run(root, "--dry-run").status).toBe(0);
+    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(src);
+    expect(tree(root)).toBeNull();
+  });
+
+  it("a file that would stay over the limit is refused with nothing written", () => {
+    const over = ["# CLAUDE.md", "", "## Working with the owner", "", `- ${"word ".repeat(40_000)}`, ""].join("\n");
+    const root = checkout(over);
+    const r = run(root);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/still over the limit/);
+    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(over);
+    expect(tree(root)).toBeNull();
+  });
+
+  it("a write that fails part-way puts the checkout back as it was", () => {
+    const root = checkout(src);
+    // beta.md cannot be written: a folder has its name. alpha.md is written first.
+    mkdirSync(join(root, "docs", "claude", "beta.md"), { recursive: true });
+    const r = run(root);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/put back as it was; writing failed/);
+    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(src);
+    expect(tree(root)).toEqual(["beta.md"]);
+  });
+
+  it("a written result that fails the check is put back, the new folder included", () => {
+    // The stray line makes the hub's check fail once the layout section is in.
+    const bad = `${src}\n- a stray pointer → \`gone\`\n`;
+    const root = checkout(bad);
+    const r = run(root);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/did not pass:\n\s+An index line names gone/);
+    expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(bad);
+    expect(existsSync(join(root, "docs", "claude"))).toBe(false);
+  });
+});
+
 describe("claudeMdIssues", () => {
   const split = () => splitClaudeMd(["# CLAUDE.md", "", "## Big", "", `- First ${"word ".repeat(4000)}`, "", `- Second ${"word ".repeat(4000)}`, ""].join("\n"));
 
@@ -127,25 +221,44 @@ describe("claudeMdIssues", () => {
     expect(claudeMdIssues(checkout("small", {}), { limitBytes: 3 })[0]).toMatch(/limit is 3/);
   });
 
-  it("names an index line whose file is gone, a file no line names, and a name that is not a file name", () => {
+  it("names an index line whose file is gone and a file no line names", () => {
     const r = split();
     expect(claudeMdIssues(checkout(r.claudeMd, {}))).toEqual(["An index line names big, and big.md does not exist."]);
     expect(claudeMdIssues(checkout(r.claudeMd, { ...r.files, stray: "x" }))).toEqual(["stray.md is named by no index line in CLAUDE.md."]);
-    expect(claudeMdIssues(checkout(`${r.claudeMd}\n- x → \`../etc\``, r.files))[0]).toMatch(/not a file name/);
   });
 
   it("an index line whose entry was removed or reworded, or that fits two entries, is reported", () => {
     const r = split();
     const gone = { big: r.files.big.replace(/- Second [^\n]*/, "") };
-    expect(claudeMdIssues(checkout(r.claudeMd, gone))[0]).toMatch(/^big: 0 places/);
+    expect(claudeMdIssues(checkout(r.claudeMd, gone))[0]).toMatch(/^big: 0 entries start "Second/);
     const twice = { big: `${r.files.big}\n${r.entries[0].text}\n` };
-    expect(claudeMdIssues(checkout(r.claudeMd, twice))[0]).toMatch(/^big: 2 places/);
+    expect(claudeMdIssues(checkout(r.claudeMd, twice))[0]).toMatch(/^big: 2 entries start "First/);
   });
 
   it("an index line written the first way (the start of the entry's first line) passes", () => {
     const entry = "- **Money by year (year-limits fix, 2026-10-08)**: project money lives in `ProjectFinancialYear` and more words follow here";
     const claudeMd = "# CLAUDE.md\n\n## Notes\n\n- Money by year (year-limits fix, 2026-10-08): project money lives in… → `notes`\n";
     expect(claudeMdIssues(checkout(claudeMd, { notes: `# Notes (notes)\n\nPart of this repository's CLAUDE.md.\n\n${entry}\n` }))).toEqual([]);
+  });
+
+  it("an entry whose index line was dropped from CLAUDE.md is reported", () => {
+    const r = split();
+    const dropped = r.claudeMd.split("\n").filter((l) => l !== r.entries[1].indexLine).join("\n");
+    expect(claudeMdIssues(checkout(dropped, r.files))).toEqual([expect.stringMatching(/^big: the entry that starts "Second .*has no index line/)]);
+    // An entry added by hand needs its line too.
+    const added = { big: `${r.files.big}\n- Third ruling, added later\n` };
+    expect(claudeMdIssues(checkout(r.claudeMd, added))).toEqual([expect.stringMatching(/^big: the entry that starts "Third ruling/)]);
+    expect(claudeMdIssues(checkout(`${r.claudeMd}\n- Third ruling → \`big\`\n`, added))).toEqual([]);
+  });
+
+  it("a line of prose that ends in an arrow and back-quoted words is not an index line", () => {
+    const prose = "# CLAUDE.md\n\n- To add a user: Settings → `Users`\n- Run it → `npm test`\n- Sign-in path: /auth → `signin`\n";
+    // No notes folder and no layout section: held to the size only.
+    expect(claudeMdIssues(checkout(prose))).toEqual([]);
+    expect(claudeIndexLines("- Run it → `npm test`\n- up → `../etc`\n```\n- in a fence → `big`\n```\n~~~\n- and here → `big`\n~~~")).toEqual([]);
+    // Beside a real split, a menu path is still prose.
+    const r = split();
+    expect(claudeMdIssues(checkout(`${r.claudeMd}\n- Settings → \`Users\`\n`, r.files))).toEqual([]);
   });
 
   it("the layout section's example line is not an index line", () => {
