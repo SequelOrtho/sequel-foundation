@@ -56,6 +56,13 @@ function refocus(from: HTMLElement, prefer: string[]) {
     }
   }, 0);
 }
+// The collapse link's ink, at rest and under the pointer, in both themes. The
+// hover colour needs a dark twin of its own: `.hover\:text-red-800:hover`
+// outranks `.dark\:text-red-400:where(…)` by specificity, so without the twin
+// the hovered link turned red-800 in the dark theme too, about 2:1 on a dark
+// ground (v0.49.2). Exported for tests/show-more-contrast.test.ts.
+export const SHOW_FEWER_INK_CLASS = "text-red-700 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300";
+
 export function ShowMoreControls({ remaining, total, expanded, step, showMore, showAll, collapse, className }: Controls & { className?: string }) {
   const shown = total - remaining;
   return (
@@ -103,7 +110,7 @@ export function ShowMoreControls({ remaining, total, expanded, step, showMore, s
               region?.scrollIntoView?.({ block: "nearest" });
               refocus(e.currentTarget, ["more"]);
             }}
-            className="whitespace-nowrap text-sm font-medium text-red-700 dark:text-red-400 hover:text-red-800 hover:underline"
+            className={`whitespace-nowrap text-sm font-medium ${SHOW_FEWER_INK_CLASS} hover:underline`}
           >
             Show fewer
           </button>
