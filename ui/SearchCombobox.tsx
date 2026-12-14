@@ -42,13 +42,25 @@ const BORDER = "border border-zinc-300 dark:border-zinc-700";
 // rescue off a raw zinc). tests/combobox-contrast.test.ts measures the pairs.
 export const COMBOBOX_SUBLABEL_INK_CLASS = "text-brand-muted";
 export const COMBOBOX_ACTIVE_SUBLABEL_INK_CLASS = "text-zinc-600 dark:text-brand-muted";
+// The chosen card's row and its name column (v0.49.3; Project Hub, the
+// sponsor and Project Manager pickers in a table cell). The row wraps, and the
+// name column's basis is its min-content width (its longest word, or the
+// sublabel's), growing into the rest of the row: the links drop under the name
+// only when that longest word and the links do not fit side by side, which is
+// exactly when a one-row card would break a word mid-way. Every other card is
+// drawn as before, shrink-to-fit cards included. A fixed basis (10rem was the
+// first try) wrapped short names that had room. A browser without intrinsic
+// flex-basis drops the declaration and keeps flex-1's 0% basis: one row, the
+// wrapped lines still clear of the links.
+export const COMBOBOX_PICKED_ROW_CLASS = "flex flex-wrap items-center justify-between gap-x-2 gap-y-1";
+export const COMBOBOX_PICKED_NAME_COLUMN_CLASS = "min-w-0 flex-1 basis-[min-content]";
 const optionId = (listboxId: string, index: number) => `${listboxId}-opt-${index}`;
 
 export function SearchCombobox({
   options, value, onChange, label,
   placeholder = "Type to search…", disabled = false, help, maxVisible = 50,
   hideLabel = false, name, clearable = true, required = false, className = "",
-  labelClassName, error,
+  labelClassName, error, id,
 }: {
   options: ComboOption[]; value: number | string | null;
   onChange: (id: number | string | null) => void;
@@ -74,10 +86,17 @@ export function SearchCombobox({
   // Save-time validation message under the control (role="alert"); marks the
   // input aria-invalid.
   error?: string;
+  // The id a host form focuses after a refused save. It sits on the one
+  // control that takes focus in the state drawn: the text input while the box
+  // is empty or open for typing, the Change button once a value is chosen (the
+  // chosen card itself when disabled, which has no button). Only one of those
+  // is ever on the page, so the id is never on two elements.
+  id?: string;
 }) {
   const listboxId = useId();
   const errorId = `${listboxId}-error`;
   const helpId = `${listboxId}-help`;
+  const changeTextId = `${listboxId}-change`;
   // The help line and the error are read with the control (help first, as on
   // the page), in both states: the input, and the Change button of a chosen
   // value, which is the control a screen reader lands on then.
@@ -153,17 +172,30 @@ export function SearchCombobox({
         {required && !hideLabel && <RequiredMark />}
       </span>
       {selected && !open ? (
-        <div className={`${hideLabel ? "" : "mt-0.5 "}flex items-center justify-between gap-2 rounded-md ${BORDER} bg-brand-surface px-2 py-1.5`}>
-          <div className="min-w-0">
-            <div className="break-words text-sm font-medium text-brand-navy">{selected.label}</div>
-            {selected.sublabel && <div className="break-words text-xs text-brand-muted">{selected.sublabel}</div>}
+        // The chosen card (v0.49.3). Its two lines wrap at spaces even inside a
+        // `whitespace-nowrap` table cell (`whitespace-normal`: white-space is
+        // inherited, and a nowrap name painted across Change and Clear). The
+        // row wraps too: the links drop under the name only when the name's
+        // longest word and the links do not fit side by side.
+        <div id={disabled ? id : undefined} data-combobox-picked=""
+          className={`${hideLabel ? "" : "mt-0.5 "}${COMBOBOX_PICKED_ROW_CLASS} rounded-md ${BORDER} bg-brand-surface px-2 py-1.5`}>
+          <div className={COMBOBOX_PICKED_NAME_COLUMN_CLASS}>
+            <div className="whitespace-normal break-words text-sm font-medium text-brand-navy">{selected.label}</div>
+            {selected.sublabel && <div className="whitespace-normal break-words text-xs text-brand-muted">{selected.sublabel}</div>}
           </div>
           {!disabled && (
             <div className="flex shrink-0 items-center gap-2 text-xs">
-              <button type="button" className="font-medium text-brand hover:underline"
+              {/* Named by its own text, never by a label: a button is labelable,
+                  so a <label for> pointing at the picker's id (Field with an
+                  id, or a hub's own label) would otherwise rename it with the
+                  label's whole text. aria-labelledby outranks an associated
+                  label in the name. A click on such a label still presses
+                  Change, as a click on it focuses the input when empty. */}
+              <button type="button" id={id} className="font-medium text-brand hover:underline"
+                aria-labelledby={changeTextId}
                 aria-describedby={describedBy}
                 onClick={() => { setOpen(true); setQuery(""); setActiveIndex(0); setTimeout(() => inputRef.current?.focus(), 0); }}>
-                Change
+                <span id={changeTextId}>Change</span>
               </button>
               {clearable && (
                 <button type="button" className="text-brand-muted hover:underline" onClick={() => onChange(null)}>
@@ -175,7 +207,7 @@ export function SearchCombobox({
         </div>
       ) : (
         <input
-          ref={inputRef} type="text" role="combobox"
+          ref={inputRef} id={id} type="text" role="combobox"
           aria-expanded={showing && hasOptions} aria-controls={listboxId} aria-autocomplete="list" aria-label={label}
           aria-activedescendant={activeId}
           aria-required={required || undefined}
@@ -201,7 +233,7 @@ export function SearchCombobox({
         // already said "No results", and saying it twice helps nobody. The
         // input is described by it instead.
         <div ref={emptyRef} id={emptyId} data-combobox-empty=""
-          className={`absolute z-20 mt-1 w-full min-w-[min(24rem,calc(100vw-1rem))] rounded-md ${BORDER} bg-white p-1 shadow-lg dark:bg-zinc-900`}>
+          className={`absolute z-20 mt-1 w-full min-w-[min(24rem,calc(100vw-1rem))] whitespace-normal rounded-md ${BORDER} bg-white p-1 shadow-lg dark:bg-zinc-900`}>
           <p className="px-2 py-2 text-sm text-brand-muted">
             {query.trim() ? `No matches for “${query}”.` : "No options to choose from."}
           </p>
@@ -209,7 +241,7 @@ export function SearchCombobox({
       )}
       {showing && hasOptions && (
         <ul ref={listRef} id={listboxId} role="listbox" aria-label={`${label} options`}
-          className={`absolute z-20 mt-1 max-h-72 w-full min-w-[min(24rem,calc(100vw-1rem))] overflow-y-auto rounded-md ${BORDER} bg-white p-1 shadow-lg dark:bg-zinc-900`}>
+          className={`absolute z-20 mt-1 max-h-72 w-full min-w-[min(24rem,calc(100vw-1rem))] overflow-y-auto whitespace-normal rounded-md ${BORDER} bg-white p-1 shadow-lg dark:bg-zinc-900`}>
           {groups.map(([groupName, opts], gi) => (
             <li key={groupName || "_"} role={groupName ? "group" : "presentation"}
               aria-labelledby={groupName ? `${listboxId}-group-${gi}` : undefined}>

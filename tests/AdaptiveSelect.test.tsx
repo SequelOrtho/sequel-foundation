@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdaptiveSelect } from "../ui/AdaptiveSelect";
+import { Field } from "../ui/Field";
 
 afterEach(cleanup);
 
@@ -116,5 +117,29 @@ describe("AdaptiveSelect", () => {
       <AdaptiveSelect options={few} value={null} label="Owner" hideLabel labelClassName="uppercase" />,
     );
     expect((container.querySelector("label") as HTMLLabelElement).className).toBe("sr-only");
+  });
+  // v0.49.3: a hub focuses a picker by the id it passed (Project Hub, after a
+  // refused save). Past 12 options that id used to land on nothing.
+  it("the id lands on the focusable control in both renderings", () => {
+    const first = render(<AdaptiveSelect id="owner" options={few} value={null} label="Owner" />);
+    expect(document.getElementById("owner")!.tagName).toBe("SELECT");
+    first.unmount();
+    const second = render(<AdaptiveSelect id="owner" options={many} value={null} onChange={() => {}} label="Owner" />);
+    expect(document.getElementById("owner")).toBe(screen.getByRole("combobox", { name: "Owner" }));
+    second.unmount();
+    render(<AdaptiveSelect id="owner" options={many} value={3} onChange={() => {}} label="Owner" />);
+    expect(document.querySelectorAll("#owner")).toHaveLength(1);
+    const change = screen.getByRole("button", { name: "Change" });
+    expect(document.getElementById("owner")).toBe(change);
+    document.getElementById("owner")!.focus();
+    expect(document.activeElement).toBe(change);
+  });
+  it("wrapped in a Field with the same id, the chosen card's Change keeps its name and holds the id", () => {
+    render(
+      <Field label="Owner" id="owner">
+        <AdaptiveSelect id="owner" options={many} value={3} onChange={() => {}} label="Owner" hideLabel />
+      </Field>,
+    );
+    expect(document.getElementById("owner")).toBe(screen.getByRole("button", { name: "Change" }));
   });
 });

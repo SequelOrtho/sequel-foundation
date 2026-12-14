@@ -19,6 +19,8 @@ export type CompiledRule = {
   selector: string;
   /** Property names the rule sets. */
   props: string[];
+  /** The declarations as written ("flex-basis: min-content"). */
+  decls: string[];
 };
 
 type Node = { prelude: string; children: Node[]; decls: string[] };
@@ -64,20 +66,20 @@ function parse(css: string): Node[] {
   return block();
 }
 
-function flatten(nodes: Node[], parent: string, out: { selector: string; props: string[] }[]) {
+function flatten(nodes: Node[], parent: string, out: { selector: string; props: string[]; decls: string[] }[]) {
   for (const n of nodes) {
     if (n.prelude.startsWith("@")) {
       // @layer / @media / @supports wrap rules without changing specificity;
       // @property / @keyframes hold no selectors we care about.
       if (/^@(property|keyframes|font-face)/.test(n.prelude)) continue;
       // Declarations straight inside a nested @media belong to the parent rule.
-      if (parent && n.decls.length) out.push({ selector: parent, props: n.decls.map((d) => d.split(":")[0].trim()) });
+      if (parent && n.decls.length) out.push({ selector: parent, props: n.decls.map((d) => d.split(":")[0].trim()), decls: n.decls });
       flatten(n.children, parent, out);
       continue;
     }
     const selector = parent && n.prelude.includes("&") ? n.prelude.replaceAll("&", parent) : n.prelude;
     const props = n.decls.map((d) => d.split(":")[0].trim());
-    if (props.length) out.push({ selector, props });
+    if (props.length) out.push({ selector, props, decls: n.decls });
     flatten(n.children, selector, out);
   }
 }
@@ -92,13 +94,13 @@ export async function compileClasses(classes: string[]): Promise<CompiledRule[]>
     },
   });
   const css = compiler.build([...new Set(classes)]);
-  const flat: { selector: string; props: string[] }[] = [];
+  const flat: { selector: string; props: string[]; decls: string[] }[] = [];
   flatten(parse(css), "", flat);
   const rules: CompiledRule[] = [];
   for (const r of flat) {
     const m = /^\.((?:\\.|[\w-])+)/.exec(r.selector);
     if (!m) continue;
-    rules.push({ token: m[1].replace(/\\(.)/g, "$1"), selector: r.selector, props: r.props });
+    rules.push({ token: m[1].replace(/\\(.)/g, "$1"), selector: r.selector, props: r.props, decls: r.decls });
   }
   return rules;
 }
