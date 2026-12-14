@@ -117,4 +117,20 @@ describe("AdaptiveSelect", () => {
     );
     expect((container.querySelector("label") as HTMLLabelElement).className).toBe("sr-only");
   });
+  // v0.49.3: a hub focuses a picker by the id it passed (Project Hub, after a
+  // refused save). Past 12 options that id used to land on nothing.
+  it("the id lands on the focusable control in both renderings", () => {
+    const first = render(<AdaptiveSelect id="owner" options={few} value={null} label="Owner" />);
+    expect(document.getElementById("owner")!.tagName).toBe("SELECT");
+    first.unmount();
+    const second = render(<AdaptiveSelect id="owner" options={many} value={null} onChange={() => {}} label="Owner" />);
+    expect(document.getElementById("owner")).toBe(screen.getByRole("combobox", { name: "Owner" }));
+    second.unmount();
+    render(<AdaptiveSelect id="owner" options={many} value={3} onChange={() => {}} label="Owner" />);
+    expect(document.querySelectorAll("#owner")).toHaveLength(1);
+    const change = screen.getByRole("button", { name: "Change" });
+    expect(document.getElementById("owner")).toBe(change);
+    document.getElementById("owner")!.focus();
+    expect(document.activeElement).toBe(change);
+  });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SearchCombobox } from "../ui/SearchCombobox";
+import { COMBOBOX_PICKED_NAME_COLUMN_CLASS, COMBOBOX_PICKED_ROW_CLASS, SearchCombobox } from "../ui/SearchCombobox";
 
 afterEach(cleanup);
 
@@ -385,5 +385,99 @@ describe("SearchCombobox", () => {
     const card = screen.getByText("Physician & APP Onboarding and Credentialing Acceleration");
     wraps(card);
     wraps(screen.getByText("Grow Core Provider Base Organically · $1.2M"));
+  });
+
+  // v0.49.3; Project Hub, Missing Assignments, the sponsor picker in a table
+  // cell: "the "Change  Clear" wording overlaps on top of the sponsor name".
+  // jsdom draws nothing, so these pin the classes; the layout itself (no paint
+  // over the links in a nowrap cell, the links under the name below ~15.5rem,
+  // the wide card unchanged) was checked in headless Chromium against the
+  // compiled theme, and tests/combobox-picked-layout.test.ts checks that each
+  // class compiles to the rule it is there for.
+  describe("the chosen card in a narrow or no-wrap cell", () => {
+    const sub = [
+      { id: 1, label: "Alexandria Montgomery-Pemberton Whitfield", sublabel: "Director of Clinical Operations, North Region" },
+      { id: 2, label: "Zed" },
+    ];
+    const inNowrapCell = (ui: React.ReactElement) =>
+      render(<table><tbody><tr><td className="whitespace-nowrap"><div style={{ width: 176 }}>{ui}</div></td></tr></tbody></table>);
+    const tokens = (el: Element) => el.className.split(/\s+/);
+
+    it("both lines wrap at spaces of their own, whatever white-space the cell sets", () => {
+      inNowrapCell(<SearchCombobox options={sub} value={1} onChange={() => {}} label="Sponsor" hideLabel />);
+      for (const text of ["Alexandria Montgomery-Pemberton Whitfield", "Director of Clinical Operations, North Region"]) {
+        const line = screen.getByText(text);
+        expect(tokens(line)).toEqual(expect.arrayContaining(["whitespace-normal", "break-words"]));
+        expect(line.className).not.toMatch(/truncate|whitespace-nowrap|text-ellipsis/);
+      }
+    });
+    it("the row wraps, the name column asks for 10rem and grows, and the links keep their width", () => {
+      inNowrapCell(<SearchCombobox options={sub} value={1} onChange={() => {}} label="Sponsor" hideLabel />);
+      const card = document.querySelector("[data-combobox-picked]")!;
+      expect(tokens(card)).toEqual(expect.arrayContaining(COMBOBOX_PICKED_ROW_CLASS.split(" ")));
+      expect(COMBOBOX_PICKED_ROW_CLASS.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap", "gap-x-2", "gap-y-1"]));
+      const nameColumn = screen.getByText("Alexandria Montgomery-Pemberton Whitfield").parentElement!;
+      expect(nameColumn.className).toBe(COMBOBOX_PICKED_NAME_COLUMN_CLASS);
+      expect(COMBOBOX_PICKED_NAME_COLUMN_CLASS.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "basis-40"]));
+      const links = screen.getByRole("button", { name: "Change" }).parentElement!;
+      expect(tokens(links)).toContain("shrink-0");
+      expect(links.contains(screen.getByRole("button", { name: "Clear" }))).toBe(true);
+    });
+    it("the open list and the empty note wrap too, inside a nowrap cell", () => {
+      inNowrapCell(<SearchCombobox options={sub} value={null} onChange={() => {}} label="Sponsor" hideLabel />);
+      const input = screen.getByRole("combobox", { name: "Sponsor" });
+      fireEvent.focus(input);
+      expect(tokens(screen.getByRole("listbox"))).toContain("whitespace-normal");
+      fireEvent.change(input, { target: { value: "zzzz" } });
+      expect(tokens(document.querySelector("[data-combobox-empty]")!)).toContain("whitespace-normal");
+    });
+  });
+
+  // v0.49.3: a host form focuses the box by the id it passed after a refused
+  // save. The id follows the control that takes focus in the state drawn.
+  describe("id", () => {
+    const withId = () => document.querySelectorAll("#owner-picker");
+    it("is on the input while the box is empty", () => {
+      render(<SearchCombobox id="owner-picker" options={options} value={null} onChange={() => {}} label="Owner" />);
+      expect(withId()).toHaveLength(1);
+      expect(document.getElementById("owner-picker")).toBe(screen.getByRole("combobox", { name: "Owner" }));
+    });
+    it("is on Change once a value is chosen, moves to the input on Change, and is never on two elements", async () => {
+      render(<SearchCombobox id="owner-picker" options={options} value={2} onChange={() => {}} label="Owner" />);
+      const change = screen.getByRole("button", { name: "Change" });
+      expect(withId()).toHaveLength(1);
+      expect(document.getElementById("owner-picker")).toBe(change);
+      document.getElementById("owner-picker")!.focus();
+      expect(document.activeElement).toBe(change);
+      fireEvent.click(change);
+      const input = screen.getByRole("combobox", { name: "Owner" });
+      expect(withId()).toHaveLength(1);
+      expect(document.getElementById("owner-picker")).toBe(input);
+      await waitFor(() => expect(document.activeElement).toBe(input));
+    });
+    it("is on the chosen card when disabled, which has no button", () => {
+      render(<SearchCombobox id="owner-picker" options={options} value={2} onChange={() => {}} label="Owner" disabled />);
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(withId()).toHaveLength(1);
+      expect(document.getElementById("owner-picker")).toBe(document.querySelector("[data-combobox-picked]"));
+    });
+    it("leaves the label, the list and the help wiring as they were", () => {
+      render(<SearchCombobox id="owner-picker" options={options} value={null} onChange={() => {}} label="Owner" help="Pick one." error="Owner is required — choose one" />);
+      const input = screen.getByRole("combobox", { name: "Owner" });
+      expect(input.getAttribute("aria-label")).toBe("Owner");
+      fireEvent.focus(input);
+      expect(input.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+      expect(input.getAttribute("aria-controls")).not.toBe("owner-picker");
+      const described = (input.getAttribute("aria-describedby") ?? "").split(" ").map((d) => document.getElementById(d)?.textContent);
+      expect(described).toEqual(["Pick one.", "Owner is required — choose one"]);
+    });
+    it("puts no id on the input or Change when none is passed", () => {
+      const first = render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Owner" />);
+      expect(screen.getByRole("combobox", { name: "Owner" }).hasAttribute("id")).toBe(false);
+      first.unmount();
+      render(<SearchCombobox options={options} value={2} onChange={() => {}} label="Owner" />);
+      expect(screen.getByRole("button", { name: "Change" }).hasAttribute("id")).toBe(false);
+      expect(document.querySelector("[data-combobox-picked]")!.hasAttribute("id")).toBe(false);
+    });
   });
 });

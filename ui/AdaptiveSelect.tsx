@@ -103,6 +103,7 @@ export function AdaptiveSelect({
   if (searchable) {
     return (
       <SearchCombobox
+        id={id}
         options={options}
         value={current}
         onChange={commit}
