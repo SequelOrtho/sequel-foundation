@@ -43,12 +43,17 @@ const BORDER = "border border-zinc-300 dark:border-zinc-700";
 export const COMBOBOX_SUBLABEL_INK_CLASS = "text-brand-muted";
 export const COMBOBOX_ACTIVE_SUBLABEL_INK_CLASS = "text-zinc-600 dark:text-brand-muted";
 // The chosen card's row and its name column (v0.49.3; Project Hub, the
-// sponsor and Project Manager pickers in a table cell). The row wraps; the name
-// column asks for 10rem and grows into the rest, so the links drop under the
-// name only when the box cannot hold 10rem of name beside them (about 15.5rem
-// with both links). Wider boxes look as they did.
+// sponsor and Project Manager pickers in a table cell). The row wraps, and the
+// name column's basis is its min-content width (its longest word, or the
+// sublabel's), growing into the rest of the row: the links drop under the name
+// only when that longest word and the links do not fit side by side, which is
+// exactly when a one-row card would break a word mid-way. Every other card is
+// drawn as before, shrink-to-fit cards included. A fixed basis (10rem was the
+// first try) wrapped short names that had room. A browser without intrinsic
+// flex-basis drops the declaration and keeps flex-1's 0% basis: one row, the
+// wrapped lines still clear of the links.
 export const COMBOBOX_PICKED_ROW_CLASS = "flex flex-wrap items-center justify-between gap-x-2 gap-y-1";
-export const COMBOBOX_PICKED_NAME_COLUMN_CLASS = "min-w-0 flex-1 basis-40";
+export const COMBOBOX_PICKED_NAME_COLUMN_CLASS = "min-w-0 flex-1 basis-[min-content]";
 const optionId = (listboxId: string, index: number) => `${listboxId}-opt-${index}`;
 
 export function SearchCombobox({
@@ -91,6 +96,7 @@ export function SearchCombobox({
   const listboxId = useId();
   const errorId = `${listboxId}-error`;
   const helpId = `${listboxId}-help`;
+  const changeTextId = `${listboxId}-change`;
   // The help line and the error are read with the control (help first, as on
   // the page), in both states: the input, and the Change button of a chosen
   // value, which is the control a screen reader lands on then.
@@ -169,10 +175,8 @@ export function SearchCombobox({
         // The chosen card (v0.49.3). Its two lines wrap at spaces even inside a
         // `whitespace-nowrap` table cell (`whitespace-normal`: white-space is
         // inherited, and a nowrap name painted across Change and Clear). The
-        // row wraps too: the name asks for 10rem beside the links and takes
-        // the rest of the row, so a box too narrow for 10rem and the links
-        // drops the links under the name and gives the name the full width.
-        // A wider box draws the name and the links side by side as before.
+        // row wraps too: the links drop under the name only when the name's
+        // longest word and the links do not fit side by side.
         <div id={disabled ? id : undefined} data-combobox-picked=""
           className={`${hideLabel ? "" : "mt-0.5 "}${COMBOBOX_PICKED_ROW_CLASS} rounded-md ${BORDER} bg-brand-surface px-2 py-1.5`}>
           <div className={COMBOBOX_PICKED_NAME_COLUMN_CLASS}>
@@ -181,10 +185,17 @@ export function SearchCombobox({
           </div>
           {!disabled && (
             <div className="flex shrink-0 items-center gap-2 text-xs">
+              {/* Named by its own text, never by a label: a button is labelable,
+                  so a <label for> pointing at the picker's id (Field with an
+                  id, or a hub's own label) would otherwise rename it with the
+                  label's whole text. aria-labelledby outranks an associated
+                  label in the name. A click on such a label still presses
+                  Change, as a click on it focuses the input when empty. */}
               <button type="button" id={id} className="font-medium text-brand hover:underline"
+                aria-labelledby={changeTextId}
                 aria-describedby={describedBy}
                 onClick={() => { setOpen(true); setQuery(""); setActiveIndex(0); setTimeout(() => inputRef.current?.focus(), 0); }}>
-                Change
+                <span id={changeTextId}>Change</span>
               </button>
               {clearable && (
                 <button type="button" className="text-brand-muted hover:underline" onClick={() => onChange(null)}>

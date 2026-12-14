@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdaptiveSelect } from "../ui/AdaptiveSelect";
+import { Field } from "../ui/Field";
 
 afterEach(cleanup);
 
@@ -132,5 +133,13 @@ describe("AdaptiveSelect", () => {
     expect(document.getElementById("owner")).toBe(change);
     document.getElementById("owner")!.focus();
     expect(document.activeElement).toBe(change);
+  });
+  it("wrapped in a Field with the same id, the chosen card's Change keeps its name and holds the id", () => {
+    render(
+      <Field label="Owner" id="owner">
+        <AdaptiveSelect id="owner" options={many} value={3} onChange={() => {}} label="Owner" hideLabel />
+      </Field>,
+    );
+    expect(document.getElementById("owner")).toBe(screen.getByRole("button", { name: "Change" }));
   });
 });

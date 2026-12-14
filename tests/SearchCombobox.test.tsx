@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Field } from "../ui/Field";
 import { COMBOBOX_PICKED_NAME_COLUMN_CLASS, COMBOBOX_PICKED_ROW_CLASS, SearchCombobox } from "../ui/SearchCombobox";
 
 afterEach(cleanup);
@@ -411,14 +412,14 @@ describe("SearchCombobox", () => {
         expect(line.className).not.toMatch(/truncate|whitespace-nowrap|text-ellipsis/);
       }
     });
-    it("the row wraps, the name column asks for 10rem and grows, and the links keep their width", () => {
+    it("the row wraps, the name column's basis is its longest word and it grows, and the links keep their width", () => {
       inNowrapCell(<SearchCombobox options={sub} value={1} onChange={() => {}} label="Sponsor" hideLabel />);
       const card = document.querySelector("[data-combobox-picked]")!;
       expect(tokens(card)).toEqual(expect.arrayContaining(COMBOBOX_PICKED_ROW_CLASS.split(" ")));
       expect(COMBOBOX_PICKED_ROW_CLASS.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap", "gap-x-2", "gap-y-1"]));
       const nameColumn = screen.getByText("Alexandria Montgomery-Pemberton Whitfield").parentElement!;
       expect(nameColumn.className).toBe(COMBOBOX_PICKED_NAME_COLUMN_CLASS);
-      expect(COMBOBOX_PICKED_NAME_COLUMN_CLASS.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "basis-40"]));
+      expect(COMBOBOX_PICKED_NAME_COLUMN_CLASS.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "basis-[min-content]"]));
       const links = screen.getByRole("button", { name: "Change" }).parentElement!;
       expect(tokens(links)).toContain("shrink-0");
       expect(links.contains(screen.getByRole("button", { name: "Clear" }))).toBe(true);
@@ -470,6 +471,34 @@ describe("SearchCombobox", () => {
       expect(input.getAttribute("aria-controls")).not.toBe("owner-picker");
       const described = (input.getAttribute("aria-describedby") ?? "").split(" ").map((d) => document.getElementById(d)?.textContent);
       expect(described).toEqual(["Pick one.", "Owner is required — choose one"]);
+    });
+    // A button is labelable: a <label for> pointing at the id (Field with an
+    // id, a hub's own label) would rename Change with the label's whole text.
+    // Change is named by its own text through aria-labelledby, which outranks
+    // an associated label. A click on such a label presses Change, as it
+    // focuses the input in the empty state (checked in Chromium too).
+    it("Change keeps its name when a Field with the id wraps the box", async () => {
+      render(
+        <Field label="Field sponsor" id="owner-picker">
+          <SearchCombobox id="owner-picker" options={options} value={2} onChange={() => {}} label="Owner" hideLabel help="Pick one." />
+        </Field>,
+      );
+      const change = screen.getByRole("button", { name: "Change" });
+      expect(document.getElementById("owner-picker")).toBe(change);
+      expect((change.getAttribute("aria-describedby") ?? "").split(" ").map((d) => document.getElementById(d)?.textContent)).toEqual(["Pick one."]);
+      expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
+      fireEvent.click(screen.getByText("Field sponsor"));
+      const input = screen.getByRole("combobox", { name: "Owner" });
+      expect(input.id).toBe("owner-picker");
+      await waitFor(() => expect(document.activeElement).toBe(input));
+    });
+    it("Change keeps its name when a hub's own label points at the id", () => {
+      render(<>
+        <label htmlFor="owner-picker">Ext owner</label>
+        <SearchCombobox id="owner-picker" options={options} value={2} onChange={() => {}} label="Owner" hideLabel />
+      </>);
+      expect(document.getElementById("owner-picker")).toBe(screen.getByRole("button", { name: "Change" }));
+      expect(screen.queryByRole("button", { name: /Ext owner/ })).toBeNull();
     });
     it("puts no id on the input or Change when none is passed", () => {
       const first = render(<SearchCombobox options={options} value={null} onChange={() => {}} label="Owner" />);
