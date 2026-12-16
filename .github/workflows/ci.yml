@@ -12,9 +12,11 @@ jobs:
     # A real Postgres for the undo snapshot engine's integration test
     # (tests/undo-postgres.test.ts skips locally without UNDO_PG_URL; in CI
     # its guard test fails instead, so it can never be skipped here).
+    # The image is the official postgres:16 from Amazon's public mirror of Docker Hub's library, not from Docker Hub:
+    # on 2026-12-16 Docker Hub refused the hosted runners' anonymous pull for hours (owner: "Use the mirror").
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_PASSWORD: pg
           POSTGRES_DB: undo
