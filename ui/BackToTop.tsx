@@ -10,6 +10,9 @@ import { nextBackToTopState, type BackToTopState } from "./back-to-top-state";
 // accent (reserved for hand-off) — icon + label, hidden from print.
 // Visibility logic lives in ./back-to-top-state (pure, unit-tested).
 //
+// It sits above a floating Save bar (v0.50.0): its bottom adds
+// --seq-floating-save-h, which FloatingSaveBar sets while it is held.
+//
 // Mount once per long page (or in a layout — it stays hidden until the
 // thresholds are met):
 //
@@ -63,7 +66,7 @@ export function BackToTop({
           main.focus({ preventScroll: true });
         }
       }}
-      className={`animate-seq-fade-in fixed bottom-6 right-6 z-40 inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-lg hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 ${className}`}
+      className={`animate-seq-fade-in fixed bottom-[calc(1.5rem+var(--seq-floating-save-h,0px))] right-6 z-40 inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 shadow-lg hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 ${className}`}
     >
       <svg
         aria-hidden

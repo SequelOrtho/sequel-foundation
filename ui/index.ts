@@ -13,6 +13,24 @@ export { CheckCircle, ApprovedBadge } from "./StatusBadges";
 export { SaveStateIndicator } from "./SaveState";
 export { useSaveRunner, useFormDirty, useDraftSave, SectionSaveBar } from "./SectionSave";
 export type { SaveRunner, DraftSave } from "./SectionSave";
+// The Save row follows you while there is something to save (DESIGN-CONVENTIONS
+// §3, v0.50.0): the form's own commit row, sticky to the bottom of the window
+// while active. `SectionSaveBar float` uses it; the rules are pure.
+export { FloatingSaveBar, FLOATING_SAVE_GROUND_CLASS } from "./FloatingSaveBar";
+export {
+  floatingSaveActive,
+  floatingSaveRoom,
+  floatingSaveClearance,
+  floatingSaveBarClasses,
+  verticalPaddingSides,
+  isStuckAtBottom,
+  isTextEntry,
+  overflowTrapsSticky,
+  FLOATING_SAVE_MIN_VIEWPORT_PX,
+  FLOATING_SAVE_MAX_SHARE,
+  FLOATING_SAVE_CLEARANCE_PX,
+  FLOATING_SAVE_HEIGHT_VAR,
+} from "./floating-save";
 // Tab-close guard for any surface holding unsaved draft state. useDraftSave
 // wires it automatically; call it directly for hand-rolled dirty state.
 export { useUnsavedGuard, hasUnsavedChanges } from "./unsaved-guard";

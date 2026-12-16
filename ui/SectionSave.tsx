@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "./Button";
 import { SaveStateIndicator } from "./SaveState";
+import { FloatingSaveBar } from "./FloatingSaveBar";
+import { floatingSaveActive } from "./floating-save";
 import { useUnsavedGuard } from "./unsaved-guard";
 import { formSnapshot, isListEvent, serverSnapshot, snapshotEqual, type FormSnapshot } from "./form-dirty";
 
@@ -11,9 +13,10 @@ import { formSnapshot, isListEvent, serverSnapshot, snapshotEqual, type FormSnap
 //      never navigate away on success. Navigation is the user's move.
 //   2. Save is disabled until something actually changed (dirty-aware), with
 //      the reason on the disabled control's title.
-//   3. Long forms save per section — each section carries its own compact
-//      Save bar so the user never scrolls to commit; a bottom Save-all stays
-//      for the full sweep. Both are dirty-aware.
+//   3. The Save row follows you while there is something to save (v0.50.0):
+//      `float` keeps the bar at the bottom of the window while its form or
+//      section is dirty, saving or showing a refused save, and it settles
+//      back in its own place at the end of that box. Both are dirty-aware.
 // useSaveRunner holds the async lifecycle; SectionSaveBar is the standard
 // affordance (button + SaveStateIndicator + inline error); useFormDirty wires
 // dirty detection onto an uncontrolled <form>: the server's form as baseline,
@@ -197,6 +200,8 @@ export function SectionSaveBar({
   size = "sm",
   disabled = false,
   className = "",
+  float = false,
+  ground,
 }: {
   dirty: boolean;
   runner: SaveRunner;
@@ -205,9 +210,18 @@ export function SectionSaveBar({
   size?: "sm" | "md";
   disabled?: boolean;
   className?: string;
+  /**
+   * Ride at the bottom of the window while dirty, saving or showing a refused
+   * save (`FloatingSaveBar`, v0.50.0). The bar must be the last child of the
+   * box it follows (its form or section). Off by default: the row is in flow.
+   */
+  float?: boolean;
+  /** With `float`: the bar's opaque ground, to match a tinted card (default white / zinc-900). */
+  ground?: string;
 }) {
-  return (
-    <div className={`flex flex-wrap items-center gap-3 ${className}`.trim()} data-no-print>
+  const row = `flex flex-wrap items-center gap-3 ${className}`.trim();
+  const contents = (
+    <>
       {/* busy (not disabled) while saving: Button's busy prop sets aria-busy and
           swaps the label, which a bare `disabled` drops — and this is the most
           reliably async control in the kit, so it is the one that most needs to
@@ -229,6 +243,18 @@ export function SectionSaveBar({
           {runner.error}
         </span>
       )}
+    </>
+  );
+  if (float) {
+    return (
+      <FloatingSaveBar active={floatingSaveActive({ dirty, saving: runner.saving, error: runner.error })} ground={ground} className={row}>
+        {contents}
+      </FloatingSaveBar>
+    );
+  }
+  return (
+    <div className={row} data-no-print>
+      {contents}
     </div>
   );
 }

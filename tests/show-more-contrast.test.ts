@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENTITY_KEYS } from "../brand/entities";
 import { brandColors, type ThemeName } from "../brand/palette";
 import { SHOW_FEWER_INK_CLASS } from "../ui/ShowMore";
-import { ZINC, contrast } from "./_contrast";
+import { ZINC, contrast, tailwindHex } from "./_contrast";
 import { compareSpecificity, compileClasses, specificity, type CompiledRule } from "./_tailwind";
 
 // "Show fewer" meets 4.5:1 at rest and under the pointer, in both themes, on
@@ -24,29 +21,6 @@ import { compareSpecificity, compileClasses, specificity, type CompiledRule } fr
 const THEMES: ThemeName[] = ["light", "dark"];
 type State = "rest" | "hover";
 const STATES: State[] = ["rest", "hover"];
-
-// ── Tailwind's reds, from the installed package's own theme ────────────────
-const TW_THEME = readFileSync(resolve(dirname(createRequire(import.meta.url).resolve("tailwindcss/package.json")), "theme.css"), "utf8");
-
-/** oklch() → sRGB hex, clipped to the gamut the way Chromium paints it. */
-function oklchToHex(L: number, C: number, hueDeg: number): string {
-  const h = (hueDeg * Math.PI) / 180;
-  const [a, b] = [C * Math.cos(h), C * Math.sin(h)];
-  // Oklab → linear sRGB (Björn Ottosson's matrices, the ones CSS Color 4 gives).
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  const lin = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-  const gamma = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
-  return `#${lin.map((c) => Math.round(Math.min(1, Math.max(0, gamma(c))) * 255).toString(16).padStart(2, "0")).join("")}`;
-}
-
-/** A Tailwind palette colour ("red-300") as the hex the browser paints. */
-function tailwindHex(name: string): string {
-  const hit = new RegExp(`--color-${name}:\\s*oklch\\(([\\d.]+)%\\s+([\\d.]+)\\s+([\\d.]+)\\)`).exec(TW_THEME);
-  if (!hit) throw new Error(`show-more-contrast: no --color-${name} in tailwindcss/theme.css`);
-  return oklchToHex(Number(hit[1]) / 100, Number(hit[2]), Number(hit[3]));
-}
 
 // ── Which rule wins, from the compiled stylesheet ─────────────────────────
 /** The ink token that paints for a theme and pointer state: the last rule of the highest specificity among those that apply. */
