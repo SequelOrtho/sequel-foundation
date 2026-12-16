@@ -1,0 +1,176 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+
+// The Save row follows you while there is something to save (DESIGN-CONVENTIONS
+// §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
+// should follow (the form, or one section of it):
+//
+//   <form …>
+//     …fields…
+//     <FloatingSaveBar active={dirty || saving || !!error}>
+//       <Button …>Save All Changes</Button> <SaveStateIndicator … />
+//     </FloatingSaveBar>
+//   </form>
+//
+// While `active`, the row is `position: sticky; bottom: 0`: it rides at the
+// bottom of the window while the form crosses it and sits back in its own
+// place at the end of the form. It is the same element either way, so there
+// is never a second Save in the Tab order, and floating or settling moves no
+// focus and announces nothing. While it is held at the bottom (`data-floating`)
+// it shows a top border and a shadow, sets the root's scroll-padding to its
+// height + 8px (a focused control is never left under it, WCAG 2.4.11) and
+// sets `--seq-floating-save-h`, which lifts BackToTop and the toast stack.
+//
+// It does not float on a window under 400px tall, when it is taller than a
+// quarter of the window (a row wrapped to several lines), or while a text box has
+// focus with the on-screen keyboard open. Sticky needs no `overflow` other
+// than visible/clip on any ancestor up to the page; in development a console
+// warning names the ancestor that breaks it.
+
+/** The bar's ground: opaque, so nothing under it shows through. Override with `ground` to match a tinted card. */
+export const FLOATING_SAVE_GROUND_CLASS = "bg-white dark:bg-zinc-900";
+
+/** Always on the bar, floating or not, so turning it on moves nothing: room above and below, and a border that is transparent until the bar is held. */
+export const FLOATING_SAVE_BASE_CLASS = "border-t border-transparent py-3";
+
+/** While held at the bottom of the window: a neutral top border and a shadow above. The shadow's fade is motion-safe only. */
+export const FLOATING_SAVE_STUCK_CLASS =
+  "data-floating:border-zinc-200 data-floating:shadow-[0_-6px_12px_-6px_rgb(0_0_0/0.18)] dark:data-floating:border-zinc-700 dark:data-floating:shadow-[0_-6px_12px_-6px_rgb(0_0_0/0.6)] motion-safe:transition-[box-shadow,border-color] motion-safe:duration-150";
+
+/** While active: sticky to the bottom of the box it is in, above a held table column (z-10 is shared: popovers at z-20 and up draw over it). */
+export const FLOATING_SAVE_ACTIVE_CLASS = "sticky bottom-0 z-10";
+
+function useWindowRoom(enabled: boolean, bar: RefObject<HTMLElement | null>): boolean {
+  const [room, setRoom] = useState(true);
+  useEffect(() => {
+    if (!enabled) return;
+    const vv = window.visualViewport;
+    // The bar's height is the same floating or not (its padding and border are
+    // always there), so reading it here cannot make it flicker.
+    const read = () =>
+      setRoom(
+        floatingSaveRoom({
+          innerHeight: window.innerHeight,
+          visualHeight: vv?.height ?? null,
+          textEntryFocused: isTextEntry(document.activeElement),
+          barHeight: bar.current?.getBoundingClientRect().height ?? 0,
+        }),
+      );
+    read();
+    const ro = typeof ResizeObserver === "undefined" || !bar.current ? null : new ResizeObserver(read);
+    if (ro && bar.current) ro.observe(bar.current);
+    window.addEventListener("resize", read);
+    vv?.addEventListener("resize", read);
+    document.addEventListener("focusin", read);
+    document.addEventListener("focusout", read);
+    return () => {
+      window.removeEventListener("resize", read);
+      vv?.removeEventListener("resize", read);
+      document.removeEventListener("focusin", read);
+      document.removeEventListener("focusout", read);
+      ro?.disconnect();
+    };
+  }, [enabled, bar]);
+  return room;
+}
+
+function warnOnTrappingAncestor(bar: HTMLElement) {
+  if (typeof process !== "undefined" && process.env?.NODE_ENV === "production") return;
+  for (let el = bar.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    const cs = getComputedStyle(el);
+    if (overflowTrapsSticky(cs.overflowX, cs.overflowY)) {
+      const name = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).slice(0, 3).join(".")}` : ""}`;
+      console.warn(
+        `[FloatingSaveBar] an ancestor (${name}) has overflow ${cs.overflowX}/${cs.overflowY}, so the Save row cannot follow the page: sticky is held inside that box. Move the overflow off the form's ancestors, or leave this row in place.`,
+        el,
+      );
+      return;
+    }
+  }
+}
+
+export function FloatingSaveBar({
+  active,
+  ground = FLOATING_SAVE_GROUND_CLASS,
+  className = "",
+  children,
+}: {
+  /** Float while there is something to commit: `floatingSaveActive({ dirty, saving, error })`, or always for a create flow whose button is always live. */
+  active: boolean;
+  /** The opaque ground classes (both themes); defaults to the card ground, white / zinc-900. */
+  ground?: string;
+  /** The row's own layout (`flex flex-wrap items-center gap-3` and the like). */
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const room = useWindowRoom(active, ref);
+  const floating = active && room;
+  const [stuck, setStuck] = useState(false);
+  const held = floating && stuck;
+
+  // Held at the bottom or in its own place: an IntersectionObserver on the bar
+  // itself, with the root's bottom pulled in by 1px. No scroll listener.
+  useEffect(() => {
+    const el = ref.current;
+    if (!floating || !el || typeof IntersectionObserver === "undefined") {
+      setStuck(false);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const e = entries[entries.length - 1];
+        if (!e) return;
+        setStuck(
+          isStuckAtBottom({
+            intersectionRatio: e.intersectionRatio,
+            bottom: e.boundingClientRect.bottom,
+            rootBottom: e.rootBounds?.bottom ?? window.innerHeight - 1,
+          }),
+        );
+      },
+      { rootMargin: "0px 0px -1px 0px", threshold: [0, 1] },
+    );
+    io.observe(el);
+    return () => {
+      io.disconnect();
+      setStuck(false);
+    };
+  }, [floating]);
+
+  // While held: the root's scroll-padding and --seq-floating-save-h follow the
+  // bar's height (the registry keeps the tallest bar on the page).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!held || !el) return;
+    const key = Symbol("floating-save");
+    let unregister = registerFloatingSave(key, el.getBoundingClientRect().height);
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            unregister = registerFloatingSave(key, el.getBoundingClientRect().height);
+          });
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      unregister();
+    };
+  }, [held]);
+
+  useEffect(() => {
+    if (active && ref.current) warnOnTrappingAncestor(ref.current);
+  }, [active]);
+
+  const classes = [FLOATING_SAVE_BASE_CLASS, FLOATING_SAVE_STUCK_CLASS, floating ? `${FLOATING_SAVE_ACTIVE_CLASS} ${ground}` : "", className]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  return (
+    <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined}>
+      {children}
+    </div>
+  );
+}

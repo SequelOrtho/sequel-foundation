@@ -7,7 +7,8 @@ import { dismissToast, useToasts, type ToastItem } from "./store";
 
 // Single global toast stack, mounted once in the root layout. Each toast
 // auto-dismisses after its ttl; the user can dismiss early. Fixed bottom-right,
-// above app chrome. It also docks the Undo strip for a recent delete
+// above app chrome, and above a floating Save bar (v0.50.0: its bottom adds
+// --seq-floating-save-h, set while a bar is held at the bottom of the window). It also docks the Undo strip for a recent delete
 // (DESIGN-CONVENTIONS §3) once that delete's Undo toast has gone.
 //
 // Screen readers (UX audit 2026-10-21, FND-6): the two live regions are always
@@ -23,7 +24,7 @@ export function ToastViewport() {
   const polite = toasts.filter((t) => t.tone !== "danger");
   const urgent = toasts.filter((t) => t.tone === "danger");
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+    <div className="pointer-events-none fixed bottom-[calc(1rem+var(--seq-floating-save-h,0px))] right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
       <div role="alert" aria-live="assertive" aria-atomic="false" className="flex flex-col items-end gap-2">
         {urgent.map((t) => (
           <AutoDismiss key={t.id} item={t} />
