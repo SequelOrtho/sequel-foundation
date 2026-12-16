@@ -113,11 +113,11 @@ describe("1. inactive: in flow, and the root untouched", () => {
 
   it("keeps the room above and below it whether active or not, so turning it on moves nothing", () => {
     const { container, rerender } = render(<Bar active={false} />);
-    const before = [...container.firstElementChild!.classList].filter((c) => /^(py|pt|pb|border-t|border-transparent)/.test(c));
+    const before = [...container.firstElementChild!.classList].filter((c) => /^(py|pt|pb|border)/.test(c));
     rerender(<Bar active />);
-    const after = [...container.firstElementChild!.classList].filter((c) => /^(py|pt|pb|border-t|border-transparent)/.test(c));
+    const after = [...container.firstElementChild!.classList].filter((c) => /^(py|pt|pb|border)/.test(c));
     expect(after).toEqual(before);
-    expect(before).toContain("py-3");
+    expect(before).toEqual(["pt-3", "pb-3"]);
   });
 });
 

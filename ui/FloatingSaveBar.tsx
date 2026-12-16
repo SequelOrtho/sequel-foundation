@@ -19,7 +19,7 @@ import { floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry,
 // place at the end of the form. It is the same element either way, so there
 // is never a second Save in the Tab order, and floating or settling moves no
 // focus and announces nothing. While it is held at the bottom (`data-floating`)
-// it shows a top border and a shadow, sets the root's scroll-padding to its
+// it shows a top line and a shadow, sets the root's scroll-padding to its
 // height + 8px (a focused control is never left under it, WCAG 2.4.11) and
 // sets `--seq-floating-save-h`, which lifts BackToTop and the toast stack.
 //
@@ -29,20 +29,27 @@ import { floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry,
 // than visible/clip on any ancestor up to the page; in development a console
 // warning names the ancestor that breaks it.
 //
-// A row that brings its own border colour (`border-t border-amber-200`) or
-// vertical padding (`py-2`) keeps it: the bar drops its own conflicting tokens
-// rather than appending over them (`floatingSaveBarClasses`), because Tailwind
-// v4 decides by the stylesheet's order, not the class string's.
+// The bar adds no border of its own (its held line is an inset shadow), so a
+// row's border classes are the row's. A row that sets its own top or bottom
+// padding keeps that side: the bar drops only its own `pt-3` or `pb-3`
+// (`floatingSaveBarClasses`), because Tailwind v4 decides by the stylesheet's
+// order, not the class string's.
 
 /** The bar's ground: opaque, so nothing under it shows through. Override with `ground` to match a tinted card. */
 export const FLOATING_SAVE_GROUND_CLASS = "bg-white dark:bg-zinc-900";
 
-/** Always on the bar, floating or not, so turning it on moves nothing: room above and below, and a border that is transparent until the bar is held. */
-export const FLOATING_SAVE_BASE_CLASS = "border-t border-transparent py-3";
+/** Always on the bar, floating or not, so turning it on moves nothing: room above and below. A row's own top or bottom padding replaces its side (`floatingSaveBarClasses`). */
+export const FLOATING_SAVE_BASE_CLASS = "pt-3 pb-3";
 
-/** While held at the bottom of the window: a neutral top border and a shadow above. The shadow's fade is motion-safe only. */
+/**
+ * While held at the bottom of the window: a top line and a lift, both one
+ * box-shadow per theme (the line is an inset 1px shadow in zinc-500, ≥ 3:1 on
+ * the bar's ground and the grounds above it in both themes). No `border-*`
+ * utility, so a row's own border classes never meet the bar's. The fade is
+ * motion-safe only; in its place (no `data-floating`) there is no line.
+ */
 export const FLOATING_SAVE_STUCK_CLASS =
-  "data-floating:border-zinc-200 data-floating:shadow-[0_-6px_12px_-6px_rgb(0_0_0/0.18)] dark:data-floating:border-zinc-700 dark:data-floating:shadow-[0_-6px_12px_-6px_rgb(0_0_0/0.6)] motion-safe:transition-[box-shadow,border-color] motion-safe:duration-150";
+  "data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.18)] dark:data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.6)] motion-safe:transition-[box-shadow] motion-safe:duration-150";
 
 /** While active: sticky to the bottom of the box it is in, above a held table column (z-10 is shared: popovers at z-20 and up draw over it). */
 export const FLOATING_SAVE_ACTIVE_CLASS = "sticky bottom-0 z-10";
@@ -52,7 +59,7 @@ function useWindowRoom(enabled: boolean, bar: RefObject<HTMLElement | null>): bo
   useEffect(() => {
     if (!enabled) return;
     const vv = window.visualViewport;
-    // The bar's height is the same floating or not (its padding and border are
+    // The bar's height is the same floating or not (its padding is
     // always there), so reading it here cannot make it flicker.
     const read = () =>
       setRoom(

@@ -145,59 +145,47 @@ export function resetFloatingSaveForTests(): void {
 
 // ── The bar's own classes, without overriding the row's ────────────────────
 // Tailwind v4 has no class-order precedence: the stylesheet decides. The bar
-// always carries `border-transparent` and `py-3` (so turning it on moves
-// nothing), and `border-transparent` is emitted after `border-amber-*`,
-// `border-gray-*` and `border-slate-*`, and `py-3` after `py-2`. So a hub row
-// that brings its own border colour or padding would silently lose it to the
-// bar's. When the row's classes bring one, the bar's conflicting tokens are
-// DROPPED, not appended over (the way `inputClasses` drops `w-full`).
+// keeps the same vertical padding floating or not (`pt-3 pb-3`), and `pt-3`
+// is emitted after `py-*` and `p-*`, so a row that sets its own top or bottom
+// padding would silently lose it. The bar drops ONLY the side the row sets
+// (the way `inputClasses` drops `w-full`), never appends over it.
+//
+// The bar uses no `border-*` utility at all: its held line is an inset top
+// shadow (FLOATING_SAVE_STUCK_CLASS), so a row's own border classes are simply
+// its own, in every theme and state. (A first version inferred the row's
+// border colour from its class names and grew two defects in one review round;
+// the line was moved off `border-*` instead.)
 
-/** Border widths, styles and sides: what `border-<x>` names when it is not a colour. */
-const BORDER_NOT_COLOUR = /^(?:\d+|solid|dashed|dotted|double|hidden|none|collapse|separate|spacing(?:-.*)?)$/;
-const SIDES = new Set(["x", "y", "t", "r", "b", "l", "s", "e", "bs", "be"]);
-
-function arbitraryIsLength(value: string): boolean {
-  // `border-[2px]`, `border-[length:var(--w)]`, `border-(length:--w)`: widths.
-  return /^length:/.test(value) || /^-?[\d.]+(px|rem|em|%|vw|vh|ch|ex|pt)?$/.test(value) || /^(calc|min|max|clamp)\(/.test(value);
+/** A padding value that is a length: the spacing scale (`3`, `0.5`, `px`) or an arbitrary length (`[10px]`, `[calc(…)]`, `(length:--x)`). */
+function isPaddingLength(value: string): boolean {
+  if (/^(?:\d+(?:\.\d+)?|px)$/.test(value)) return true;
+  const arbitrary = /^\[(.*)\]$/.exec(value) ?? /^\((.*)\)$/.exec(value);
+  if (!arbitrary) return false;
+  const v = arbitrary[1];
+  return /^length:/.test(v) || /^-?[\d.]+(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|pt|lh)?$/.test(v) || /^(?:calc|min|max|clamp)\(/.test(v);
 }
 
-/** Whether an unprefixed utility token sets a border colour (any side). `dark:` and other variants are not looked at. */
-export function isBorderColourToken(token: string): boolean {
-  if (token.includes(":") && !/^border-[[(]/.test(token)) return false;
-  if (token.startsWith("!")) token = token.slice(1);
-  const m = /^border-(.+)$/.exec(token);
-  if (!m) return false;
-  let rest = m[1];
-  const side = /^([a-z]{1,2})-(.+)$/.exec(rest);
-  if (side && SIDES.has(side[1])) rest = side[2];
-  else if (SIDES.has(rest)) return false;
-  const arbitrary = /^\[(.*)\]$/.exec(rest) ?? /^\((.*)\)$/.exec(rest);
-  if (arbitrary) return !arbitraryIsLength(arbitrary[1]);
-  return !BORDER_NOT_COLOUR.test(rest);
-}
-
-/** Whether an unprefixed utility token sets vertical padding (`p-*`, `py-*`, `pt-*`, `pb-*`, `pbs-*`, `pbe-*`). */
-export function isVerticalPaddingToken(token: string): boolean {
-  if (token.startsWith("!")) token = token.slice(1);
-  if (token.includes(":") && !/^p[a-z]*-[[(]/.test(token)) return false;
-  return /^-?(?:p|py|pt|pb|pbs|pbe)-/.test(token);
+/** Which vertical sides an unprefixed padding utility sets: `p-*` and `py-*` both, `pt-*` the top, `pb-*` the bottom. Variants, `px-*`, `ps-*`, `pe-*` and non-length values set neither. */
+export function verticalPaddingSides(token: string): { top: boolean; bottom: boolean } {
+  const none = { top: false, bottom: false };
+  const t = token.startsWith("!") ? token.slice(1) : token;
+  const m = /^(p|py|pt|pb)-(.+)$/.exec(t);
+  if (!m || (t.includes(":") && !/^p[tby]?-[[(]/.test(t)) || !isPaddingLength(m[2])) return none;
+  const k = m[1];
+  return { top: k !== "pb", bottom: k !== "pt" };
 }
 
 /**
  * The bar's own classes (base, held, and while active the sticky and ground
- * ones), minus any token the row's `className` sets itself: the row's border
- * colour replaces the bar's transparent and held border colours, and the row's
- * vertical padding replaces `py-3`.
+ * ones) followed by the row's `className`, minus the bar's `pt-3` when the
+ * row sets its top padding and its `pb-3` when the row sets its bottom.
  */
 export function floatingSaveBarClasses(parts: { base: string; stuck: string; active: string | null; className?: string }): string {
   const own = (parts.className ?? "").trim().split(/\s+/).filter(Boolean);
-  const rowBorder = own.some(isBorderColourToken);
-  const rowPadding = own.some(isVerticalPaddingToken);
-  const keep = (t: string) => {
-    if (rowBorder && (t === "border-transparent" || /^(?:dark:)?data-floating:border-(?!t$|\d)/.test(t))) return false;
-    if (rowPadding && t === "py-3") return false;
-    return true;
-  };
+  const sides = own.map(verticalPaddingSides);
+  const rowTop = sides.some((x) => x.top);
+  const rowBottom = sides.some((x) => x.bottom);
+  const keep = (t: string) => !((rowTop && t === "pt-3") || (rowBottom && t === "pb-3"));
   const bar = [parts.base, parts.stuck, parts.active ?? ""].join(" ").split(/\s+/).filter(Boolean).filter(keep);
   return [...bar, ...own].join(" ");
 }

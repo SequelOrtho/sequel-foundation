@@ -95,12 +95,16 @@ describe("the bar's ground", () => {
     for (const r of rules.filter((r) => r.props.includes("background-color"))) expect(r.decls.join(";")).not.toMatch(/\/\s*\d|color-mix|transparent/);
   });
 
-  it("shows a neutral top border only while held, in each theme's own colour", async () => {
+  it("draws its top line and lift as one box-shadow per theme, only while held, and uses no border utility", async () => {
     const rules = await compileClasses(classes);
-    expect(winner(rules, "border-color", "light", false)?.token).toBe("border-transparent");
-    expect(winner(rules, "border-color", "dark", false)?.token).toBe("border-transparent");
-    expect(winner(rules, "border-color", "light", true)?.token).toBe("data-floating:border-zinc-200");
-    expect(winner(rules, "border-color", "dark", true)?.token).toBe("dark:data-floating:border-zinc-700");
+    expect(classes.some((t) => /(^|:)border/.test(t))).toBe(false);
+    expect(winner(rules, "box-shadow", "light", false)).toBeUndefined();
+    expect(winner(rules, "box-shadow", "dark", false)).toBeUndefined();
+    const light = winner(rules, "--tw-shadow", "light", true)!;
+    const dark = winner(rules, "--tw-shadow", "dark", true)!;
+    expect(light.token.startsWith("data-floating:shadow-[inset_0_1px_0_0_")).toBe(true);
+    expect(dark.token.startsWith("dark:data-floating:shadow-[inset_0_1px_0_0_")).toBe(true);
+    for (const r of [light, dark]) expect(r.decls.join(";")).toMatch(/--tw-shadow:\s*inset 0 1px 0 0 var\(--tw-shadow-color, var\(--color-zinc-500\)\), 0 -6px 12px -6px/);
   });
 
   it("is sticky to the bottom, above a held column (z-10) and below popovers (z-20 and up)", async () => {
@@ -111,7 +115,7 @@ describe("the bar's ground", () => {
     expect(decl("z-10")).toMatch(/z-index:\s*10/);
   });
 
-  it("animates its shadow and border only for motion-safe users", () => {
+  it("animates its line and shadow only for motion-safe users", () => {
     const motion = FLOATING_SAVE_STUCK_CLASS.split(" ").filter((t) => /transition|duration|animate/.test(t));
     expect(motion.length).toBeGreaterThan(0);
     for (const t of motion) expect(t.startsWith("motion-safe:"), t).toBe(true);
@@ -160,69 +164,72 @@ describe("BackToTop and the toast stack sit above a held bar (criterion 4)", () 
   });
 });
 
-describe("a row's own border colour and padding survive the bar's classes (F4, the compiled order)", () => {
-  /** The winning rule for any of the properties, within these tokens only. */
-  const winnerOf = (rules: CompiledRule[], tokens: string[], props: string[], theme: ThemeName, floating: boolean) => {
-    const own = rules.filter((r) => tokens.includes(r.token) && props.some((p) => r.props.includes(p)));
+describe("the held line is visible (non-text, 3:1) on the bar's ground and on every ground above it", () => {
+  // The line's colour, read from each theme's own held-shadow token.
+  const lineOf = (theme: ThemeName) => {
+    const token = FLOATING_SAVE_STUCK_CLASS.split(" ").find((t) => (theme === "dark" ? t.startsWith("dark:data-floating:shadow-") : t.startsWith("data-floating:shadow-")))!;
+    const m = /^(?:dark:)?data-floating:shadow-\[inset_0_1px_0_0_var\(--color-([a-z]+-\d+)\),/.exec(token);
+    if (!m) throw new Error(`no inset line colour in ${token}`);
+    return tailwindHex(m[1]);
+  };
+  for (const theme of THEMES) {
+    for (const entity of ENTITY_KEYS) {
+      it(`${entity}, ${theme}`, () => {
+        const c = brandColors(theme, entity);
+        const line = lineOf(theme);
+        const grounds: [string, string][] =
+          theme === "light"
+            ? [["bar (white)", "#ffffff"], ["page", c.background], ["surface", c.surface], ["zinc-50", tailwindHex("zinc-50")], ["zinc-100", tailwindHex("zinc-100")]]
+            : [["bar (zinc-900)", tailwindHex("zinc-900")], ["page", c.background], ["surface", c.surface], ["zinc-950", tailwindHex("zinc-950")], ["zinc-800", tailwindHex("zinc-800")]];
+        for (const [name, g] of grounds) expect(contrast(line, g), `${name} ${g}: ${contrast(line, g).toFixed(2)}:1`).toBeGreaterThanOrEqual(3);
+      });
+    }
+  }
+});
+
+describe("a row's own padding survives the bar's, side by side (the compiled order)", () => {
+  const PAD_TOP = ["padding", "padding-block", "padding-top", "padding-block-start"];
+  const PAD_BOTTOM = ["padding", "padding-block", "padding-bottom", "padding-block-end"];
+  /** The token whose rule paints a side in the light theme: highest specificity, then the later rule in the stylesheet. */
+  const side = (rules: CompiledRule[], props: string[], floating: boolean) => {
     let best: CompiledRule | undefined;
-    for (const p of props) {
-      const w = winner(own, p, theme, floating);
-      // Between rules setting different longhand/shorthand names the later one in the stylesheet wins at equal specificity.
-      if (w && (!best || compareSpecificity(specificity(w.selector), specificity(best.selector)) > 0 || (compareSpecificity(specificity(w.selector), specificity(best.selector)) === 0 && rules.indexOf(w) > rules.indexOf(best)))) best = w;
+    for (const r of rules) {
+      if (!props.some((p) => r.props.includes(p))) continue;
+      const vs = r.token.split(":").slice(0, -1);
+      if (vs.includes("dark") || vs.includes("md") || (vs.includes("data-floating") && !floating)) continue;
+      if (!best || compareSpecificity(specificity(r.selector), specificity(best.selector)) >= 0) best = r;
     }
     return best?.token;
   };
-  const TOP = ["border-color", "border-top-color", "border-block-color", "border-block-start-color"];
-  const PAD = ["padding", "padding-block", "padding-top", "padding-block-start"];
-  const barTokens = (className: string, active: boolean) =>
-    floatingSaveBarClasses({ base: FLOATING_SAVE_BASE_CLASS, stuck: FLOATING_SAVE_STUCK_CLASS, active: active ? `${FLOATING_SAVE_ACTIVE_CLASS} ${FLOATING_SAVE_GROUND_CLASS}` : null, className }).split(" ");
-  const naive = (className: string) => [FLOATING_SAVE_BASE_CLASS, FLOATING_SAVE_STUCK_CLASS, FLOATING_SAVE_ACTIVE_CLASS, FLOATING_SAVE_GROUND_CLASS, className].join(" ").split(" ");
+  const barTokens = (className: string) =>
+    floatingSaveBarClasses({ base: FLOATING_SAVE_BASE_CLASS, stuck: FLOATING_SAVE_STUCK_CLASS, active: `${FLOATING_SAVE_ACTIVE_CLASS} ${FLOATING_SAVE_GROUND_CLASS}`, className }).split(" ");
 
-  const ROWS: [string, string][] = [
-    ["border-t border-amber-200 py-2", "border-amber-200"],
-    ["border-t border-slate-300", "border-slate-300"],
-    ["border-t border-gray-200", "border-gray-200"],
-    ["border-t border-zinc-300", "border-zinc-300"],
-    ["border-t border-brand", "border-brand"],
-    ["border-t border-[#f59e0b]", "border-[#f59e0b]"],
-    ["border-t border-t-amber-200", "border-t-amber-200"],
+  const CASES: [string, string, string][] = [
+    // row, top painted by, bottom painted by
+    ["", "pt-3", "pb-3"],
+    ["flex flex-wrap items-center gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800", "pt-4", "pb-3"], // Project Hub, Edit Project's Save All row
+    ["pt-1", "pt-1", "pb-3"],
+    ["pb-6", "pt-3", "pb-6"],
+    ["py-2", "py-2", "py-2"],
+    ["p-1", "p-1", "p-1"],
+    ["pt-2 pb-5", "pt-2", "pb-5"],
+    ["py-[10px]", "py-[10px]", "py-[10px]"],
+    ["px-4", "pt-3", "pb-3"],
+    ["md:py-4", "pt-3", "pb-3"],
   ];
-  for (const [row, colour] of ROWS) {
-    it(`"${row}" keeps ${colour} in light and dark, floating and in place`, async () => {
-      for (const active of [false, true]) {
-        const tokens = barTokens(row, active);
-        const rules = await compileClasses(tokens);
-        for (const theme of THEMES) for (const floating of active ? [false, true] : [false]) {
-          expect(winnerOf(rules, tokens, TOP, theme, floating), `${theme} ${active ? (floating ? "held" : "active, in place") : "inactive"}`).toBe(colour);
-        }
+  for (const [row, top, bottom] of CASES) {
+    it(`"${row || "(no classes)"}": top from ${top}, bottom from ${bottom}`, async () => {
+      const rules = await compileClasses(barTokens(row));
+      for (const floating of [false, true]) {
+        expect(side(rules, PAD_TOP, floating), `top, ${floating ? "held" : "in place"}`).toBe(top);
+        expect(side(rules, PAD_BOTTOM, floating), `bottom, ${floating ? "held" : "in place"}`).toBe(bottom);
       }
     });
   }
 
-  it("a row's dark-mode twin paints in dark, its light colour in light", async () => {
-    const tokens = barTokens("border-t border-amber-200 dark:border-amber-800", true);
-    const rules = await compileClasses(tokens);
-    for (const floating of [false, true]) {
-      expect(winnerOf(rules, tokens, TOP, "light", floating)).toBe("border-amber-200");
-      expect(winnerOf(rules, tokens, TOP, "dark", floating)).toBe("dark:border-amber-800");
-    }
-  });
-
-  it("a row's own vertical padding wins over the bar's py-3", async () => {
-    for (const row of ["py-2", "pt-1 pb-4", "p-1", "py-[10px]"]) {
-      const tokens = barTokens(row, true);
-      const rules = await compileClasses(tokens);
-      const w = winnerOf(rules, tokens, PAD, "light", true);
-      expect(row.split(" "), `${row}: ${w}`).toContain(w);
-      expect(tokens).not.toContain("py-3");
-    }
-  });
-
-  it("without the drop (appending the row's classes) the row's line was lost in light mode: the defect this guards", async () => {
-    const tokens = naive("border-t border-amber-200 py-2");
-    const rules = await compileClasses(tokens);
-    expect(winnerOf(rules, tokens, TOP, "light", false)).toBe("border-transparent");
-    expect(winnerOf(rules, tokens, TOP, "light", true)).toBe("data-floating:border-zinc-200");
-    expect(winnerOf(rules, tokens, PAD, "light", true)).toBe("py-3");
+  it("appending the row's padding without the drop loses it (pt-3 / pb-3 come after py-* and p-*): the defect this guards", async () => {
+    const rules = await compileClasses([...FLOATING_SAVE_BASE_CLASS.split(" "), "py-2"]);
+    expect(side(rules, PAD_TOP, false)).toBe("pt-3");
+    expect(side(rules, PAD_BOTTOM, false)).toBe("pb-3");
   });
 });

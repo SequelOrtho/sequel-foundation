@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   floatingSaveBarClasses,
-  isBorderColourToken,
-  isVerticalPaddingToken,
+  verticalPaddingSides,
   FLOATING_SAVE_CLEARANCE_PX,
   FLOATING_SAVE_MIN_VIEWPORT_PX,
   floatingSaveActive,
@@ -103,42 +102,49 @@ describe("overflowTrapsSticky: an ancestor that holds sticky inside itself", () 
   });
 });
 
-describe("the bar's own classes never override the row's (Tailwind v4 decides by the stylesheet's order)", () => {
-  const parts = { base: "border-t border-transparent py-3", stuck: "data-floating:border-zinc-200 dark:data-floating:border-zinc-700 data-floating:shadow-x", active: "sticky bottom-0" };
+describe("the bar's own classes never override the row's padding, and it has no border tokens", () => {
+  const parts = { base: "pt-3 pb-3", stuck: "data-floating:shadow-x", active: "sticky bottom-0" };
   const tokens = (className: string) => floatingSaveBarClasses({ ...parts, className }).split(" ");
+  const sides = (t: string) => verticalPaddingSides(t);
 
-  it("border colours on any side, any palette, brand tokens and arbitrary colours count", () => {
-    for (const t of ["border-amber-200", "border-slate-300", "border-gray-200", "border-zinc-300", "border-brand", "border-brand-navy", "border-t-amber-200", "border-x-red-500", "border-[#f59e0b]", "border-[var(--line)]", "border-(--line)", "border-black/10", "border-current", "border-inherit", "!border-amber-200"]) {
-      expect(isBorderColourToken(t), t).toBe(true);
+  it("p-* and py-* set both sides, pt-* the top, pb-* the bottom", () => {
+    for (const t of ["p-4", "p-0", "py-2", "py-0.5", "py-px", "py-[10px]", "p-[calc(1rem+2px)]", "!py-2"]) expect(sides(t), t).toEqual({ top: true, bottom: true });
+    for (const t of ["pt-1", "pt-4", "pt-[6px]", "pt-(length:--gap)"]) expect(sides(t), t).toEqual({ top: true, bottom: false });
+    for (const t of ["pb-6", "pb-0", "pb-[2rem]"]) expect(sides(t), t).toEqual({ top: false, bottom: true });
+  });
+  it("horizontal and logical-inline padding, variants and non-length arbitrary values set neither", () => {
+    for (const t of ["px-4", "ps-2", "pe-2", "pl-2", "pr-2", "md:py-4", "dark:pt-2", "hover:pb-1", "py-[var(--gap)]", "pt-(--gap)", "pb-[auto]", "place-items-center", "pointer-events-none", "p-auto"]) {
+      expect(sides(t), t).toEqual({ top: false, bottom: false });
     }
   });
-  it("widths, styles, sides and variants do not", () => {
-    for (const t of ["border", "border-t", "border-b", "border-x", "border-0", "border-2", "border-t-4", "border-solid", "border-dashed", "border-none", "border-[2px]", "border-[length:var(--w)]", "border-(length:--w)", "dark:border-amber-800", "hover:border-zinc-400", "data-floating:border-zinc-200", "md:border-slate-200"]) {
-      expect(isBorderColourToken(t), t).toBe(false);
+
+  it("a row with pt-* keeps the bar's pb-3 (Project Hub's Edit Project row: bottom padding stays 12px)", () => {
+    const t = tokens("flex flex-wrap items-center gap-3 border-t border-zinc-200 pt-4 dark:border-zinc-800");
+    expect(t).not.toContain("pt-3");
+    expect(t).toContain("pb-3");
+    expect(t).toContain("pt-4");
+  });
+  it("a row with pb-* keeps the bar's pt-3", () => {
+    const t = tokens("pb-6");
+    expect(t).toContain("pt-3");
+    expect(t).not.toContain("pb-3");
+  });
+  it("a row with py-* or p-* drops both", () => {
+    for (const row of ["py-2", "p-1"]) {
+      const t = tokens(row);
+      expect(t, row).not.toContain("pt-3");
+      expect(t, row).not.toContain("pb-3");
     }
   });
-  it("vertical padding counts; horizontal padding and variants do not", () => {
-    for (const t of ["p-4", "py-2", "pt-1", "pb-6", "py-[10px]", "p-0"]) expect(isVerticalPaddingToken(t), t).toBe(true);
-    for (const t of ["px-4", "ps-2", "pe-2", "pl-2", "pr-2", "md:py-4", "dark:py-2", "place-items-center", "pointer-events-none"]) expect(isVerticalPaddingToken(t), t).toBe(false);
-  });
-
-  it("a row with its own border colour drops the bar's transparent and held border colours, and keeps everything else", () => {
-    const t = tokens("flex border-t border-amber-200");
-    expect(t).not.toContain("border-transparent");
-    expect(t).not.toContain("data-floating:border-zinc-200");
-    expect(t).not.toContain("dark:data-floating:border-zinc-700");
-    expect(t).toEqual(expect.arrayContaining(["border-t", "py-3", "data-floating:shadow-x", "sticky", "bottom-0", "border-amber-200", "flex"]));
-  });
-  it("a row with its own vertical padding drops py-3 only", () => {
-    const t = tokens("flex py-2");
-    expect(t).not.toContain("py-3");
-    expect(t).toEqual(expect.arrayContaining(["border-transparent", "data-floating:border-zinc-200", "py-2"]));
-  });
-  it("a dark-only colour or a horizontal padding changes nothing", () => {
-    const own = floatingSaveBarClasses({ ...parts, className: "" }).split(" ");
-    expect(tokens("dark:border-amber-800 px-4")).toEqual([...own, "dark:border-amber-800", "px-4"]);
+  it("a row's border classes are passed through untouched and the bar adds none", () => {
+    for (const row of ["border-t border-amber-200 py-2", "border-b border-slate-300", "border-l-4 border-l-brand", "border-[3px_solid]", "border-t border-zinc-200 dark:border-zinc-800"]) {
+      const own = floatingSaveBarClasses({ ...parts, className: "" }).split(" ");
+      const t = tokens(row);
+      expect(t.slice(t.length - row.split(" ").length), row).toEqual(row.split(" "));
+      expect(own.some((c) => /(^|:)border/.test(c)), row).toBe(false);
+    }
   });
   it("no row classes: the bar's own, in order", () => {
-    expect(floatingSaveBarClasses({ ...parts, active: null })).toBe("border-t border-transparent py-3 data-floating:border-zinc-200 dark:data-floating:border-zinc-700 data-floating:shadow-x");
+    expect(floatingSaveBarClasses({ ...parts, active: null })).toBe("pt-3 pb-3 data-floating:shadow-x");
   });
 });
