@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackToTop } from "../ui/BackToTop";
@@ -198,6 +200,25 @@ describe("3 and 4. held: the root's scroll-padding and --seq-floating-save-h", (
     expect(root().style.getPropertyValue(FLOATING_SAVE_HEIGHT_VAR)).toBe("3px");
   });
 
+  it("puts back the page's own value with its !important priority, under StrictMode too", () => {
+    root().style.setProperty("scroll-padding-bottom", "12px", "important");
+    root().style.setProperty(FLOATING_SAVE_HEIGHT_VAR, "3px", "important");
+    const { container, unmount } = render(
+      <StrictMode>
+        <Bar active h={56} />
+      </StrictMode>,
+    );
+    hold(container.firstElementChild!);
+    expect(root().style.getPropertyValue("scroll-padding-bottom")).toBe("64px");
+    expect(root().style.getPropertyPriority("scroll-padding-bottom")).toBe("");
+    unmount();
+    expect(root().style.getPropertyValue("scroll-padding-bottom")).toBe("12px");
+    expect(root().style.getPropertyPriority("scroll-padding-bottom")).toBe("important");
+    expect(root().style.getPropertyValue(FLOATING_SAVE_HEIGHT_VAR)).toBe("3px");
+    expect(root().style.getPropertyPriority(FLOATING_SAVE_HEIGHT_VAR)).toBe("important");
+    expect(root().getAttribute("style")).toBe("scroll-padding-bottom: 12px !important; --seq-floating-save-h: 3px !important;");
+  });
+
   it("BackToTop and the toast stack add the variable to their bottom", () => {
     render(<ToastViewport />);
     const stack = document.querySelector('[role="status"]')!.parentElement!;
@@ -244,13 +265,28 @@ describe("5. SectionSaveBar float", () => {
     expect(screen.getByRole("alert").textContent).toBe("Save failed.");
   });
 
-  it("without float, the markup is what it was before v0.50.0", () => {
-    const { container } = render(<SectionSaveBar dirty runner={runner()} className="mt-2" />);
-    const el = container.firstElementChild!;
-    expect(el.getAttribute("class")).toBe("flex flex-wrap items-center gap-3 mt-2");
-    expect(el.hasAttribute("data-no-print")).toBe(true);
-    expect(FakeIO.all).toHaveLength(0);
+  // The whole markup of SectionSaveBar without `float`, byte for byte, as v0.49.3
+  // (origin/main c26ecd5) rendered it in this same jsdom: any added attribute,
+  // class or element fails. Captured once from that commit; never regenerate it
+  // from this branch.
+  const BEFORE = JSON.parse(readFileSync("tests/fixtures/section-save-bar-markup-v0.49.3.json", "utf8")) as Record<string, string>;
+  const SETS: [string, Parameters<typeof SectionSaveBar>[0]][] = [
+    ["clean", { dirty: false, runner: runner() }],
+    ["dirty", { dirty: true, runner: runner() }],
+    ["saving", { dirty: true, runner: runner({ saving: true }) }],
+    ["refused", { dirty: true, runner: runner({ error: "Save failed." }) }],
+    ["md, own label and class, disabled", { dirty: true, runner: runner(), size: "md", label: "Save All Changes", busyLabel: "Saving changes…", className: "mt-2 justify-end", disabled: true }],
+  ];
+  it("the fixture covers every prop set below", () => {
+    expect(Object.keys(BEFORE).sort()).toEqual(SETS.map(([n]) => n).sort());
   });
+  for (const [name, props] of SETS) {
+    it(`without float, the markup is exactly v0.49.3's: ${name}`, () => {
+      const { container } = render(<SectionSaveBar {...props} />);
+      expect(container.innerHTML).toBe(BEFORE[name]);
+      expect(FakeIO.all).toHaveLength(0);
+    });
+  }
 });
 
 describe("6. no room: a short window, or the phone keyboard open", () => {
@@ -290,6 +326,20 @@ describe("6. no room: a short window, or the phone keyboard open", () => {
       vv.dispatchEvent(new Event("resize"));
     });
     expect(isSticky(bar)).toBe(true);
+  });
+
+  it("pinch zoom is not a keyboard: a focused text box on a page zoomed 2x keeps the bar floating", () => {
+    const vv = Object.assign(new EventTarget(), { height: 422, scale: 2 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    const { container } = render(
+      <form>
+        <input aria-label="Name" />
+        <Bar active />
+      </form>,
+    );
+    act(() => screen.getByLabelText("Name").focus());
+    expect(isSticky(container.querySelector("form > div")!)).toBe(true);
   });
 
   it("isTextEntry: text boxes yes; buttons, checkboxes, lists and read-only boxes no", () => {
@@ -369,8 +419,11 @@ describe("10. a development warning when an ancestor's overflow holds sticky ins
         </form>
       </div>,
     );
+    // overflowX, not the `overflow` shorthand: jsdom does not turn the
+    // shorthand into overflowX / overflowY (both read "visible"), so a
+    // shorthand here would pass with the check under test deleted.
     render(
-      <div style={{ overflow: "hidden" }}>
+      <div style={{ overflowX: "hidden" }}>
         <Bar active={false} />
       </div>,
     );
@@ -382,7 +435,7 @@ describe("10. a development warning when an ancestor's overflow holds sticky ins
     vi.stubEnv("NODE_ENV", "production");
     try {
       render(
-        <div style={{ overflow: "hidden" }}>
+        <div style={{ overflowX: "hidden" }}>
           <Bar active />
         </div>,
       );
@@ -390,6 +443,31 @@ describe("10. a development warning when an ancestor's overflow holds sticky ins
       vi.unstubAllEnvs();
     }
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("the same page in development does warn (so the two cases above are tested, not vacuous)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <div style={{ overflowX: "hidden" }}>
+        <Bar active />
+      </div>,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("with two trapping ancestors, warns once and names the nearest", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(
+      <div id="outer" style={{ overflowY: "auto" }}>
+        <div id="inner" style={{ overflowX: "hidden" }}>
+          <form>
+            <Bar active />
+          </form>
+        </div>
+      </div>,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toMatch(/div#inner/);
   });
 });
 

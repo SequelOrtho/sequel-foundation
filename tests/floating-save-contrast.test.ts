@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ENTITY_KEYS } from "../brand/entities";
 import { brandColors, type ThemeName } from "../brand/palette";
 import { FLOATING_SAVE_ACTIVE_CLASS, FLOATING_SAVE_BASE_CLASS, FLOATING_SAVE_GROUND_CLASS, FLOATING_SAVE_STUCK_CLASS } from "../ui/FloatingSaveBar";
+import { floatingSaveBarClasses } from "../ui/floating-save";
 import { SaveStateIndicator } from "../ui/SaveState";
 import { SectionSaveBar, type SaveRunner } from "../ui/SectionSave";
 import { contrast, tailwindHex } from "./_contrast";
@@ -156,5 +157,72 @@ describe("BackToTop and the toast stack sit above a held bar (criterion 4)", () 
     const toasts = rules.find((r) => r.token === tokens[1])!.decls.join(";");
     expect(backToTop).toMatch(/bottom:\s*calc\(1\.5rem \+ var\(--seq-floating-save-h,\s*0px\)\)/);
     expect(toasts).toMatch(/bottom:\s*calc\(1rem \+ var\(--seq-floating-save-h,\s*0px\)\)/);
+  });
+});
+
+describe("a row's own border colour and padding survive the bar's classes (F4, the compiled order)", () => {
+  /** The winning rule for any of the properties, within these tokens only. */
+  const winnerOf = (rules: CompiledRule[], tokens: string[], props: string[], theme: ThemeName, floating: boolean) => {
+    const own = rules.filter((r) => tokens.includes(r.token) && props.some((p) => r.props.includes(p)));
+    let best: CompiledRule | undefined;
+    for (const p of props) {
+      const w = winner(own, p, theme, floating);
+      // Between rules setting different longhand/shorthand names the later one in the stylesheet wins at equal specificity.
+      if (w && (!best || compareSpecificity(specificity(w.selector), specificity(best.selector)) > 0 || (compareSpecificity(specificity(w.selector), specificity(best.selector)) === 0 && rules.indexOf(w) > rules.indexOf(best)))) best = w;
+    }
+    return best?.token;
+  };
+  const TOP = ["border-color", "border-top-color", "border-block-color", "border-block-start-color"];
+  const PAD = ["padding", "padding-block", "padding-top", "padding-block-start"];
+  const barTokens = (className: string, active: boolean) =>
+    floatingSaveBarClasses({ base: FLOATING_SAVE_BASE_CLASS, stuck: FLOATING_SAVE_STUCK_CLASS, active: active ? `${FLOATING_SAVE_ACTIVE_CLASS} ${FLOATING_SAVE_GROUND_CLASS}` : null, className }).split(" ");
+  const naive = (className: string) => [FLOATING_SAVE_BASE_CLASS, FLOATING_SAVE_STUCK_CLASS, FLOATING_SAVE_ACTIVE_CLASS, FLOATING_SAVE_GROUND_CLASS, className].join(" ").split(" ");
+
+  const ROWS: [string, string][] = [
+    ["border-t border-amber-200 py-2", "border-amber-200"],
+    ["border-t border-slate-300", "border-slate-300"],
+    ["border-t border-gray-200", "border-gray-200"],
+    ["border-t border-zinc-300", "border-zinc-300"],
+    ["border-t border-brand", "border-brand"],
+    ["border-t border-[#f59e0b]", "border-[#f59e0b]"],
+    ["border-t border-t-amber-200", "border-t-amber-200"],
+  ];
+  for (const [row, colour] of ROWS) {
+    it(`"${row}" keeps ${colour} in light and dark, floating and in place`, async () => {
+      for (const active of [false, true]) {
+        const tokens = barTokens(row, active);
+        const rules = await compileClasses(tokens);
+        for (const theme of THEMES) for (const floating of active ? [false, true] : [false]) {
+          expect(winnerOf(rules, tokens, TOP, theme, floating), `${theme} ${active ? (floating ? "held" : "active, in place") : "inactive"}`).toBe(colour);
+        }
+      }
+    });
+  }
+
+  it("a row's dark-mode twin paints in dark, its light colour in light", async () => {
+    const tokens = barTokens("border-t border-amber-200 dark:border-amber-800", true);
+    const rules = await compileClasses(tokens);
+    for (const floating of [false, true]) {
+      expect(winnerOf(rules, tokens, TOP, "light", floating)).toBe("border-amber-200");
+      expect(winnerOf(rules, tokens, TOP, "dark", floating)).toBe("dark:border-amber-800");
+    }
+  });
+
+  it("a row's own vertical padding wins over the bar's py-3", async () => {
+    for (const row of ["py-2", "pt-1 pb-4", "p-1", "py-[10px]"]) {
+      const tokens = barTokens(row, true);
+      const rules = await compileClasses(tokens);
+      const w = winnerOf(rules, tokens, PAD, "light", true);
+      expect(row.split(" "), `${row}: ${w}`).toContain(w);
+      expect(tokens).not.toContain("py-3");
+    }
+  });
+
+  it("without the drop (appending the row's classes) the row's line was lost in light mode: the defect this guards", async () => {
+    const tokens = naive("border-t border-amber-200 py-2");
+    const rules = await compileClasses(tokens);
+    expect(winnerOf(rules, tokens, TOP, "light", false)).toBe("border-transparent");
+    expect(winnerOf(rules, tokens, TOP, "light", true)).toBe("data-floating:border-zinc-200");
+    expect(winnerOf(rules, tokens, PAD, "light", true)).toBe("py-3");
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+import { floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
 
 // The Save row follows you while there is something to save (DESIGN-CONVENTIONS
 // §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
@@ -28,6 +28,11 @@ import { floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, re
 // focus with the on-screen keyboard open. Sticky needs no `overflow` other
 // than visible/clip on any ancestor up to the page; in development a console
 // warning names the ancestor that breaks it.
+//
+// A row that brings its own border colour (`border-t border-amber-200`) or
+// vertical padding (`py-2`) keeps it: the bar drops its own conflicting tokens
+// rather than appending over them (`floatingSaveBarClasses`), because Tailwind
+// v4 decides by the stylesheet's order, not the class string's.
 
 /** The bar's ground: opaque, so nothing under it shows through. Override with `ground` to match a tinted card. */
 export const FLOATING_SAVE_GROUND_CLASS = "bg-white dark:bg-zinc-900";
@@ -54,6 +59,7 @@ function useWindowRoom(enabled: boolean, bar: RefObject<HTMLElement | null>): bo
         floatingSaveRoom({
           innerHeight: window.innerHeight,
           visualHeight: vv?.height ?? null,
+          visualScale: vv?.scale ?? null,
           textEntryFocused: isTextEntry(document.activeElement),
           barHeight: bar.current?.getBoundingClientRect().height ?? 0,
         }),
@@ -164,10 +170,12 @@ export function FloatingSaveBar({
     if (active && ref.current) warnOnTrappingAncestor(ref.current);
   }, [active]);
 
-  const classes = [FLOATING_SAVE_BASE_CLASS, FLOATING_SAVE_STUCK_CLASS, floating ? `${FLOATING_SAVE_ACTIVE_CLASS} ${ground}` : "", className]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
+  const classes = floatingSaveBarClasses({
+    base: FLOATING_SAVE_BASE_CLASS,
+    stuck: FLOATING_SAVE_STUCK_CLASS,
+    active: floating ? `${FLOATING_SAVE_ACTIVE_CLASS} ${ground}` : null,
+    className,
+  });
   return (
     <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined}>
       {children}

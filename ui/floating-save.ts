@@ -36,14 +36,17 @@ export function floatingSaveActive(s: { dirty: boolean; saving?: boolean; error?
  * Whether the window has room for a floating bar right now. Not on a window
  * under `FLOATING_SAVE_MIN_VIEWPORT_PX` tall, not when the bar is taller than
  * a quarter of the window (`FLOATING_SAVE_MAX_SHARE`), and not while a text-entry
- * control has focus with the visual viewport shrunk well below the layout
- * viewport (a phone's on-screen keyboard is open: a bar fixed to the bottom
+ * control has focus with the visual viewport (height times its pinch-zoom
+ * scale) shrunk well below the layout viewport (a phone's on-screen keyboard is open: a bar fixed to the bottom
  * would hide behind it or jump as the page scrolls).
  */
-export function floatingSaveRoom(w: { innerHeight: number; visualHeight?: number | null; textEntryFocused?: boolean; barHeight?: number }): boolean {
+export function floatingSaveRoom(w: { innerHeight: number; visualHeight?: number | null; visualScale?: number | null; textEntryFocused?: boolean; barHeight?: number }): boolean {
   if (w.innerHeight < FLOATING_SAVE_MIN_VIEWPORT_PX) return false;
   if ((w.barHeight ?? 0) > w.innerHeight * FLOATING_SAVE_MAX_SHARE) return false;
-  const visual = w.visualHeight ?? w.innerHeight;
+  // The visual viewport's height is in CSS px at the current pinch zoom: zoomed
+  // in 2x, it reads half the window with no keyboard at all. Times its scale it
+  // is the room on screen, which only a keyboard (or a toolbar) takes away.
+  const visual = w.visualHeight == null ? w.innerHeight : w.visualHeight * (w.visualScale && w.visualScale > 0 ? w.visualScale : 1);
   if (w.textEntryFocused && visual < w.innerHeight * FLOATING_SAVE_KEYBOARD_RATIO) return false;
   return true;
 }
@@ -138,4 +141,63 @@ export function registerFloatingSave(key: symbol, height: number, root: HTMLElem
 export function resetFloatingSaveForTests(): void {
   heights.clear();
   saved = null;
+}
+
+// ── The bar's own classes, without overriding the row's ────────────────────
+// Tailwind v4 has no class-order precedence: the stylesheet decides. The bar
+// always carries `border-transparent` and `py-3` (so turning it on moves
+// nothing), and `border-transparent` is emitted after `border-amber-*`,
+// `border-gray-*` and `border-slate-*`, and `py-3` after `py-2`. So a hub row
+// that brings its own border colour or padding would silently lose it to the
+// bar's. When the row's classes bring one, the bar's conflicting tokens are
+// DROPPED, not appended over (the way `inputClasses` drops `w-full`).
+
+/** Border widths, styles and sides: what `border-<x>` names when it is not a colour. */
+const BORDER_NOT_COLOUR = /^(?:\d+|solid|dashed|dotted|double|hidden|none|collapse|separate|spacing(?:-.*)?)$/;
+const SIDES = new Set(["x", "y", "t", "r", "b", "l", "s", "e", "bs", "be"]);
+
+function arbitraryIsLength(value: string): boolean {
+  // `border-[2px]`, `border-[length:var(--w)]`, `border-(length:--w)`: widths.
+  return /^length:/.test(value) || /^-?[\d.]+(px|rem|em|%|vw|vh|ch|ex|pt)?$/.test(value) || /^(calc|min|max|clamp)\(/.test(value);
+}
+
+/** Whether an unprefixed utility token sets a border colour (any side). `dark:` and other variants are not looked at. */
+export function isBorderColourToken(token: string): boolean {
+  if (token.includes(":") && !/^border-[[(]/.test(token)) return false;
+  if (token.startsWith("!")) token = token.slice(1);
+  const m = /^border-(.+)$/.exec(token);
+  if (!m) return false;
+  let rest = m[1];
+  const side = /^([a-z]{1,2})-(.+)$/.exec(rest);
+  if (side && SIDES.has(side[1])) rest = side[2];
+  else if (SIDES.has(rest)) return false;
+  const arbitrary = /^\[(.*)\]$/.exec(rest) ?? /^\((.*)\)$/.exec(rest);
+  if (arbitrary) return !arbitraryIsLength(arbitrary[1]);
+  return !BORDER_NOT_COLOUR.test(rest);
+}
+
+/** Whether an unprefixed utility token sets vertical padding (`p-*`, `py-*`, `pt-*`, `pb-*`, `pbs-*`, `pbe-*`). */
+export function isVerticalPaddingToken(token: string): boolean {
+  if (token.startsWith("!")) token = token.slice(1);
+  if (token.includes(":") && !/^p[a-z]*-[[(]/.test(token)) return false;
+  return /^-?(?:p|py|pt|pb|pbs|pbe)-/.test(token);
+}
+
+/**
+ * The bar's own classes (base, held, and while active the sticky and ground
+ * ones), minus any token the row's `className` sets itself: the row's border
+ * colour replaces the bar's transparent and held border colours, and the row's
+ * vertical padding replaces `py-3`.
+ */
+export function floatingSaveBarClasses(parts: { base: string; stuck: string; active: string | null; className?: string }): string {
+  const own = (parts.className ?? "").trim().split(/\s+/).filter(Boolean);
+  const rowBorder = own.some(isBorderColourToken);
+  const rowPadding = own.some(isVerticalPaddingToken);
+  const keep = (t: string) => {
+    if (rowBorder && (t === "border-transparent" || /^(?:dark:)?data-floating:border-(?!t$|\d)/.test(t))) return false;
+    if (rowPadding && t === "py-3") return false;
+    return true;
+  };
+  const bar = [parts.base, parts.stuck, parts.active ?? ""].join(" ").split(/\s+/).filter(Boolean).filter(keep);
+  return [...bar, ...own].join(" ");
 }
