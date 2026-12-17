@@ -113,12 +113,16 @@ describe("what the controls read and say", () => {
   });
 });
 
-describe("an axis longer than its preset can show whole", () => {
-  it("is named, with the most it shows at once; an axis within the bands is not", () => {
+describe("an axis too long for its preset ever to show whole", () => {
+  it("is named from bands + 2 columns; up to bands + 1 shows whole where it fits and is not", () => {
     expect(columnCeilingNote("wide", 9)).toBeNull();
-    expect(columnCeilingNote("narrow", 19)).toBeNull();
-    expect(columnCeilingNote("wide", 14)).toBe('ColumnWindowBox: a "wide" axis of 14 columns never shows whole (the preset shows at most 9 at once); it windows at every width.');
-    expect(columnCeilingNote("narrow", 31)).toContain("at most 19 at once");
+    expect(columnCeilingNote("wide", 10)).toBeNull();
+    expect(columnCeilingNote("narrow", 20)).toBeNull();
+    expect(columnCeilingNote("wide", 11)).toBe(
+      'ColumnWindowBox: a "wide" axis of 11 columns never shows whole (at most 10 columns do, where they fit; a longer axis shows 9 at once); it windows at every width.',
+    );
+    expect(columnCeilingNote("wide", 14)).toContain("axis of 14 columns never shows whole");
+    expect(columnCeilingNote("narrow", 21)).toContain("at most 20 columns do");
   });
 });
 

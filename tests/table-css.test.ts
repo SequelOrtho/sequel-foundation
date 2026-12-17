@@ -35,7 +35,7 @@ describe("the generated table rules", () => {
     for (const size of STACK_SIZES) expect(css).toContain(`@container seq-table not (min-width: ${size}rem)`);
     expect(css).toContain("container: seq-table / inline-size");
     expect(css).toContain("container: seq-cols / inline-size");
-    expect((css.match(/@container seq-cols /g) ?? []).length).toBe(COLUMN_PRESETS.wide.bands + COLUMN_PRESETS.narrow.bands);
+    expect((css.match(/@container seq-cols /g) ?? []).length).toBe(COLUMN_PRESETS.wide.bands + COLUMN_PRESETS.narrow.bands + 2);
   });
 });
 
@@ -111,21 +111,22 @@ describe("a windowed grid", () => {
 
   it.each(Object.entries(COLUMN_PRESETS))("%s: one band per column count, edge to edge, with no gap and no overlap", (name, p) => {
     const bands = [...block.matchAll(/@container seq-cols (.*) \{\n    \[data-col-window="(\w+)"\]/g)].filter((m) => m[2] === name).map((m) => m[1]);
-    expect(bands).toHaveLength(p.bands);
-    bands.forEach((query, i) => {
+    expect(bands).toHaveLength(p.bands + 1);
+    bands.slice(0, p.bands).forEach((query, i) => {
       const k = i + 1;
       const upper = `(not (min-width: ${(k + 1) * p.column}rem))`;
-      // the last band has no upper edge: a wider box keeps windowing at that count
-      if (k === p.bands) expect(query).toBe(`(min-width: ${k * p.column}rem)`);
-      else expect(query).toBe(k === 1 ? upper : `(min-width: ${k * p.column}rem) and ${upper}`);
+      expect(query).toBe(k === 1 ? upper : `(min-width: ${k * p.column}rem) and ${upper}`);
     });
+    // then one band with no upper edge, for an axis too long ever to show whole
+    expect(bands[p.bands]).toBe(`(min-width: ${(p.bands + 1) * p.column}rem)`);
+    expect(block).toContain(`@container seq-cols (min-width: ${(p.bands + 1) * p.column}rem) {\n    [data-col-window="${name}"][data-col-count*="${columnTally(p.bands + 2)}"] {`);
   });
 
   it.each(Object.entries(COLUMN_PRESETS))("%s: band k shows k columns, on screen only", (name, p) => {
     const box = `[data-col-window="${name}"]`;
     for (let k = 1; k <= p.bands; k++) {
       const reach = columnTally(k);
-      const query = [k === 1 ? "" : `(min-width: ${k * p.column}rem)`, k === p.bands ? "" : `(not (min-width: ${(k + 1) * p.column}rem))`].filter(Boolean).join(" and ");
+      const query = [k === 1 ? "" : `(min-width: ${k * p.column}rem)`, `(not (min-width: ${(k + 1) * p.column}rem))`].filter(Boolean).join(" and ");
       const within = (w: string[]) => w.length === 2 && w[0] === "@media screen" && w[1] === `@container seq-cols ${query}`;
       expect(decl(`${box} [data-col-controls]`, within)).toEqual([`--col-visible: ${k}`]);
       expect(decl(`${box}[data-col-count*="${columnTally(k + 1)}"] [data-col-controls]`, within)).toEqual(["display: flex"]);
@@ -137,23 +138,45 @@ describe("a windowed grid", () => {
 
   it("print shows every column: no rule hides a column outside `@media screen`", () => {
     const hiding = rules.filter((r) => /data-col-(offset|rest)/.test(r.selector));
-    expect(hiding.length).toBe(COLUMN_PRESETS.wide.bands + COLUMN_PRESETS.narrow.bands);
+    expect(hiding.length).toBe(COLUMN_PRESETS.wide.bands + COLUMN_PRESETS.narrow.bands + 2);
     for (const r of hiding) expect(r.within[0]).toBe("@media screen");
   });
 
-  it("no box is too wide for a band: every width has exactly one, so a long axis cannot overflow unseen", () => {
-    for (const [name, p] of Object.entries(COLUMN_PRESETS)) {
-      const queries = [...block.matchAll(/@container seq-cols (.*) \{\n    \[data-col-window="(\w+)"\]/g)].filter((m) => m[2] === name).map((m) => m[1]);
-      const matches = (q: string, rem: number) => {
-        const min = /^\(min-width: ([\d.]+)rem\)/.exec(q)?.[1];
-        const not = /\(not \(min-width: ([\d.]+)rem\)\)$/.exec(q)?.[1];
-        return (min === undefined || rem >= Number(min)) && (not === undefined || rem < Number(not));
-      };
-      for (const rem of [0.5, p.column, p.column * 2 - 0.001, p.column * 2, 40, 79.999, 80, 120, 400]) {
-        expect(queries.filter((q) => matches(q, rem)), `${name} at ${rem}rem`).toHaveLength(1);
-      }
-      // the widest boxes get the last band's count
-      expect(queries.findIndex((q) => matches(q, 400)) + 1).toBe(p.bands);
+  // The bands as a browser would apply them: for a box whose windowed share is
+  // `share` rem and an axis of `count` columns starting at 0, which rules match.
+  function drawn(name: string, count: number, share: number) {
+    const box = `[data-col-window="${name}"]`;
+    const matching = rules.filter((r) => {
+      if (r.within[0] !== "@media screen" || !r.selector.startsWith(box)) return false;
+      const q = r.within[1] ?? "";
+      const min = /\(min-width: ([\d.]+)rem\)(?: and|$)/.exec(q.replace("(not (min-width", "(not (max"))?.[1];
+      const not = /\(not \(min-width: ([\d.]+)rem\)\)/.exec(q)?.[1];
+      if ((min !== undefined && share < Number(min)) || (not !== undefined && share >= Number(not))) return false;
+      // every `[data-col-count*="…"]` the selector asks of the box
+      const needs = [...r.selector.matchAll(/\[data-col-count\*="(\|*)"\]/g)].map((m) => m[1].length);
+      return needs.every((n) => count >= n);
+    });
+    const visible = matching.flatMap((r) => r.decls).filter((d) => d.startsWith("--col-visible"));
+    const k = visible.length ? Number(visible[0].split(":")[1]) : null;
+    return { bands: visible.length, shown: k === null ? count : Math.min(count, k), controls: matching.some((r) => r.selector.includes("[data-col-controls]") && r.decls.includes("display: flex")) };
+  }
+
+  it.each(Object.entries(COLUMN_PRESETS))("%s: an axis of up to bands + 1 columns shows whole where it fits; a longer one windows in any box", (name, p) => {
+    const edge = (p.bands + 1) * p.column;
+    for (const share of [0.5, p.column, p.column * 2 - 0.001, p.column * 2, 40, edge - 0.001]) {
+      for (const count of [p.bands, p.bands + 1, p.bands + 2]) expect(drawn(name, count, share).bands, `${name} ${count} at ${share}`).toBe(1);
+    }
+    // just under the edge: the last numbered band, for every count
+    expect(drawn(name, p.bands, edge - 0.001)).toEqual({ bands: 1, shown: p.bands, controls: false });
+    expect(drawn(name, p.bands + 1, edge - 0.001)).toEqual({ bands: 1, shown: p.bands, controls: true });
+    expect(drawn(name, p.bands + 2, edge - 0.001)).toEqual({ bands: 1, shown: p.bands, controls: true });
+    // from the edge up: bands + 1 columns fit, so they all show and nothing is drawn to step with
+    for (const share of [edge, edge + 0.001, 120, 400]) {
+      expect(drawn(name, p.bands, share), `${name} at ${share}`).toEqual({ bands: 0, shown: p.bands, controls: false });
+      expect(drawn(name, p.bands + 1, share), `${name} at ${share}`).toEqual({ bands: 0, shown: p.bands + 1, controls: false });
+      // a longer axis keeps windowing, at the last band's count
+      expect(drawn(name, p.bands + 2, share), `${name} at ${share}`).toEqual({ bands: 1, shown: p.bands, controls: true });
+      expect(drawn(name, 31, share), `${name} at ${share}`).toEqual({ bands: 1, shown: p.bands, controls: true });
     }
   });
 

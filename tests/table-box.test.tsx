@@ -312,6 +312,7 @@ describe("a windowed grid", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const Box = ({ count }: { count: number }) => <ColumnWindowBox preset="wide" window={{ count, start: 0 }} />;
     render(<Box count={7} />);
+    render(<Box count={10} />);
     expect(warn).not.toHaveBeenCalled();
     render(<Box count={15} />);
     render(<Box count={15} />);
@@ -321,6 +322,62 @@ describe("a windowed grid", () => {
     render(<Box count={16} />);
     expect(warn).toHaveBeenCalledTimes(1);
     vi.unstubAllEnvs();
+  });
+
+  // A page bundled with no Next and no define (the Continuity Hub's offline
+  // file) has no `process` global: nothing here may read it bare.
+  it("draws the same marks in a page with no `process` global, and nothing throws", () => {
+    const withProcess = renderToStaticMarkup(
+      <>
+        <Week defaultStart={3} />
+        <TableBox>
+          <table data-stack="45">
+            <tbody>
+              <tr>
+                <StackCell label="Owner">CFO</StackCell>
+              </tr>
+            </tbody>
+          </table>
+        </TableBox>
+        <ColumnWindowBox preset="narrow" window={{ count: 30, start: 2 }} />
+      </>,
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const real = globalThis.process;
+    let bare = "";
+    let mounted = "";
+    try {
+      // @ts-expect-error the global is removed for the render, as in a plain browser bundle
+      delete globalThis.process;
+      expect(typeof process).toBe("undefined");
+      bare = renderToStaticMarkup(
+        <>
+          <Week defaultStart={3} />
+          <TableBox>
+            <table data-stack="45">
+              <tbody>
+                <tr>
+                  <StackCell label="Owner">CFO</StackCell>
+                </tr>
+              </tbody>
+            </table>
+          </TableBox>
+          <ColumnWindowBox preset="narrow" window={{ count: 30, start: 2 }} />
+        </>,
+      );
+      // and mounted, effects and a press included
+      themeShows(3);
+      const { container } = render(<Week defaultStart={3} />);
+      fireEvent.click(button("Next days"));
+      mounted = container.querySelector("[data-col-window]")!.getAttribute("data-col-tail")!;
+    } finally {
+      globalThis.process = real;
+    }
+    expect(bare).toBe(withProcess);
+    expect(bare).toContain('data-col-window="wide"');
+    expect(bare).toContain('data-col-window="narrow"');
+    expect(bare).toContain("data-cell-label");
+    expect(mounted).toBe("|||");
   });
 
   it("its buttons are the small outline Button, spelled out so the file needs no next/link", () => {

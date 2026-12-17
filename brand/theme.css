@@ -447,8 +447,9 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
  *    container; every column stays in the DOM and each windowed cell says how
  *    far it is from the window's start (`data-col-offset`) and from the last
  *    column (`data-col-rest`), in tally marks, so `*="|||"` reads "3 or more".
- *    A band per column count hides the rest on screen only; the last band has
- *    no upper edge, and the first lets the grid give up its minimums. Print
+ *    A band per column count hides the rest on screen only; the first lets
+ *    the grid give up its minimums, and past the last an axis too long to fit
+ *    keeps windowing at the last count. Print
  *    shows every column, held to the page (fixed layout, wrapping cells). Previous / Next (`[data-col-controls]`) are drawn only while
  *    something is hidden, and read the count showing from `--col-visible`.
  *    The box's padding (`--col-held`) is the room of the columns that always
@@ -745,10 +746,17 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &:not([data-col-tail*="||||||||"]) [data-col-rest*="||||||||"] { display: none; }
     }
   }
-  @container seq-cols (min-width: 72rem) {
+  @container seq-cols (min-width: 72rem) and (not (min-width: 80rem)) {
     [data-col-window="wide"] {
       & [data-col-controls] { --col-visible: 9; }
       &[data-col-count*="||||||||||"] [data-col-controls] { display: flex; }
+      &[data-col-tail*="|||||||||"] :is([data-col-offset="-"], [data-col-offset*="|||||||||"]),
+      &:not([data-col-tail*="|||||||||"]) [data-col-rest*="|||||||||"] { display: none; }
+    }
+  }
+  @container seq-cols (min-width: 80rem) {
+    [data-col-window="wide"][data-col-count*="|||||||||||"] {
+      & [data-col-controls] { --col-visible: 9; display: flex; }
       &[data-col-tail*="|||||||||"] :is([data-col-offset="-"], [data-col-offset*="|||||||||"]),
       &:not([data-col-tail*="|||||||||"]) [data-col-rest*="|||||||||"] { display: none; }
     }
@@ -901,10 +909,17 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &:not([data-col-tail*="||||||||||||||||||"]) [data-col-rest*="||||||||||||||||||"] { display: none; }
     }
   }
-  @container seq-cols (min-width: 76rem) {
+  @container seq-cols (min-width: 76rem) and (not (min-width: 80rem)) {
     [data-col-window="narrow"] {
       & [data-col-controls] { --col-visible: 19; }
       &[data-col-count*="||||||||||||||||||||"] [data-col-controls] { display: flex; }
+      &[data-col-tail*="|||||||||||||||||||"] :is([data-col-offset="-"], [data-col-offset*="|||||||||||||||||||"]),
+      &:not([data-col-tail*="|||||||||||||||||||"]) [data-col-rest*="|||||||||||||||||||"] { display: none; }
+    }
+  }
+  @container seq-cols (min-width: 80rem) {
+    [data-col-window="narrow"][data-col-count*="|||||||||||||||||||||"] {
+      & [data-col-controls] { --col-visible: 19; display: flex; }
       &[data-col-tail*="|||||||||||||||||||"] :is([data-col-offset="-"], [data-col-offset*="|||||||||||||||||||"]),
       &:not([data-col-tail*="|||||||||||||||||||"]) [data-col-rest*="|||||||||||||||||||"] { display: none; }
     }

@@ -108,7 +108,10 @@ const noted = new Set<string>();
 export function ColumnWindowBox({ preset, window, held, style, children, ...rest }: ColumnWindowBoxProps) {
   // Outside production, once per preset and count: an axis the preset can
   // never show whole still windows (nothing overflows), but it is worth a line.
-  if (process.env.NODE_ENV !== "production") {
+  // `process` is read behind a typeof: a page bundled with no Next and no
+  // define (a playbook opened from disk) has no such global.
+  const production = typeof process !== "undefined" && process.env?.NODE_ENV === "production";
+  if (!production) {
     const note = columnCeilingNote(preset, window.count);
     if (note && !noted.has(note)) {
       noted.add(note);

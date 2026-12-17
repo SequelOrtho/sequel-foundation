@@ -141,7 +141,7 @@ const days = useColumnWindow({ count: 7, defaultStart: todayIndex });
 - Remove the sticky first column, the `min-w-*` on the table and the scroller: nothing scrolls, so nothing needs holding.
 - A server page that knows the start can write the marks itself with `columnWindowAttrs(count, start)`; only the Previous / Next row is a client component.
 - A page that prints the whole axis needs nothing: print shows every column, held to the paper's width with wrapping cells. More than about 7 `wide` columns want landscape.
-- A preset shows at most 9 `wide` or 19 `narrow` columns at once, however wide the box; a longer axis always windows (a console line says so in development).
+- Up to 10 `wide` or 20 `narrow` columns show whole where they fit. A longer axis always windows, at 9 / 19 columns in any wider box (a console line says so in development).
 - From two columns up the grid's own markup has to wrap inside the preset's column width (`table-fixed`, no `whitespace-nowrap` chip wider than the column); the fit check catches it when it does not. Only the narrowest band (one column) overrides a cell's minimums for you.
 
 **4. Wire the two checks.** In the unit suite, beside the positioning check:
