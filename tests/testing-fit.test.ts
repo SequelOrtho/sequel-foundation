@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FITS, FIT_WIDTHS, fitsItsBox } from "../testing/fit.mjs";
+import { FITS, FIT_WIDTHS, FIT_WIDTHS_NARROW, fitsItsBox } from "../testing/fit.mjs";
 
 // jsdom lays nothing out, so each element is told where its right edge is.
 function box(html: string, rights: Record<string, number>, scrollWidth = 600) {
@@ -52,5 +52,7 @@ describe("fitsItsBox", () => {
 
   it("checks a phone, a tablet and both sides of lg", () => {
     expect(FIT_WIDTHS).toEqual([390, 768, 1024, 1280]);
+    // the two narrower windows are a list of their own, so no caller's loop grew (v0.51.0)
+    expect(FIT_WIDTHS_NARROW).toEqual([320, 360]);
   });
 });
