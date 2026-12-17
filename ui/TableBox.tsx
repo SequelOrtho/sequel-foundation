@@ -1,5 +1,5 @@
 import type { CSSProperties, HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from "react";
-import { clampStart, columnWindowAttrs, type ColumnPreset, type StackSize } from "./column-window";
+import { clampStart, columnCeilingNote, columnWindowAttrs, type ColumnPreset, type StackSize } from "./column-window";
 
 // The markup half of "No table scrolls sideways" (DESIGN-CONVENTIONS §3,
 // v0.51.0); the rules are in brand/theme.css. No hook and no "use client":
@@ -103,7 +103,18 @@ type ColumnWindowBoxProps = Omit<HTMLAttributes<HTMLDivElement>, "style"> & {
  * `<ColumnWindowControls>`; never scrolls. Like `TableBox`, it takes its
  * width from its parent.
  */
+const noted = new Set<string>();
+
 export function ColumnWindowBox({ preset, window, held, style, children, ...rest }: ColumnWindowBoxProps) {
+  // Outside production, once per preset and count: an axis the preset can
+  // never show whole still windows (nothing overflows), but it is worth a line.
+  if (process.env.NODE_ENV !== "production") {
+    const note = columnCeilingNote(preset, window.count);
+    if (note && !noted.has(note)) {
+      noted.add(note);
+      console.warn(note);
+    }
+  }
   const { box } = columnWindowAttrs(window.count, clampStart(window.count, window.start));
   const css = held ? ({ ...style, "--col-held": held } as CSSProperties) : style;
   return (

@@ -447,8 +447,9 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
  *    container; every column stays in the DOM and each windowed cell says how
  *    far it is from the window's start (`data-col-offset`) and from the last
  *    column (`data-col-rest`), in tally marks, so `*="|||"` reads "3 or more".
- *    A band per column count hides the rest on screen only: print shows every
- *    column. Previous / Next (`[data-col-controls]`) are drawn only while
+ *    A band per column count hides the rest on screen only; the last band has
+ *    no upper edge, and the first lets the grid give up its minimums. Print
+ *    shows every column, held to the page (fixed layout, wrapping cells). Previous / Next (`[data-col-controls]`) are drawn only while
  *    something is hidden, and read the count showing from `--col-visible`.
  *    The box's padding (`--col-held`) is the room of the columns that always
  *    show: a container query measures the content box, and the box's children
@@ -682,6 +683,10 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &[data-col-count*="||"] [data-col-controls] { display: flex; }
       &[data-col-tail*="|"] :is([data-col-offset="-"], [data-col-offset*="|"]),
       &:not([data-col-tail*="|"]) [data-col-rest*="|"] { display: none; }
+      & table { table-layout: fixed; width: 100%; min-width: 0; }
+      & > table { width: calc(100% + var(--col-held, 0px)); }
+      & table :is(th, td) { min-width: 0; }
+      & table :is(th, td), & table :is(th, td) * { white-space: normal; overflow-wrap: anywhere; }
     }
   }
   @container seq-cols (min-width: 16rem) and (not (min-width: 24rem)) {
@@ -740,7 +745,7 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &:not([data-col-tail*="||||||||"]) [data-col-rest*="||||||||"] { display: none; }
     }
   }
-  @container seq-cols (min-width: 72rem) and (not (min-width: 80rem)) {
+  @container seq-cols (min-width: 72rem) {
     [data-col-window="wide"] {
       & [data-col-controls] { --col-visible: 9; }
       &[data-col-count*="||||||||||"] [data-col-controls] { display: flex; }
@@ -754,6 +759,10 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &[data-col-count*="||"] [data-col-controls] { display: flex; }
       &[data-col-tail*="|"] :is([data-col-offset="-"], [data-col-offset*="|"]),
       &:not([data-col-tail*="|"]) [data-col-rest*="|"] { display: none; }
+      & table { table-layout: fixed; width: 100%; min-width: 0; }
+      & > table { width: calc(100% + var(--col-held, 0px)); }
+      & table :is(th, td) { min-width: 0; }
+      & table :is(th, td), & table :is(th, td) * { white-space: normal; overflow-wrap: anywhere; }
     }
   }
   @container seq-cols (min-width: 8rem) and (not (min-width: 12rem)) {
@@ -892,13 +901,31 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &:not([data-col-tail*="||||||||||||||||||"]) [data-col-rest*="||||||||||||||||||"] { display: none; }
     }
   }
-  @container seq-cols (min-width: 76rem) and (not (min-width: 80rem)) {
+  @container seq-cols (min-width: 76rem) {
     [data-col-window="narrow"] {
       & [data-col-controls] { --col-visible: 19; }
       &[data-col-count*="||||||||||||||||||||"] [data-col-controls] { display: flex; }
       &[data-col-tail*="|||||||||||||||||||"] :is([data-col-offset="-"], [data-col-offset*="|||||||||||||||||||"]),
       &:not([data-col-tail*="|||||||||||||||||||"]) [data-col-rest*="|||||||||||||||||||"] { display: none; }
     }
+  }
+}
+@media print {
+  [data-col-window] table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 0;
+  }
+  [data-col-window] > table {
+    width: calc(100% + var(--col-held, 0px));
+  }
+  [data-col-window] table :is(th, td) {
+    position: static;
+    min-width: 0;
+  }
+  [data-col-window] table :is(th, td), [data-col-window] table :is(th, td) * {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 /* table-css:end */

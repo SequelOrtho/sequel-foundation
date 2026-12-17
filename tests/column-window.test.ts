@@ -3,6 +3,7 @@ import {
   COLUMN_PRESETS,
   STACK_SIZES,
   clampStart,
+  columnCeilingNote,
   columnTally,
   columnWindowAttrs,
   columnWindowStatus,
@@ -109,6 +110,15 @@ describe("what the controls read and say", () => {
     expect(columnWindowStatus(days, 6, 3, "days")).toBe("Showing Fri 18 to Sun 20 of 7 days");
     expect(columnWindowStatus(days, 0, 12, "days")).toBe("Showing Mon 14 to Sun 20 of 7 days");
     expect(columnWindowStatus([], 0, 3, "days")).toBe("No days");
+  });
+});
+
+describe("an axis longer than its preset can show whole", () => {
+  it("is named, with the most it shows at once; an axis within the bands is not", () => {
+    expect(columnCeilingNote("wide", 9)).toBeNull();
+    expect(columnCeilingNote("narrow", 19)).toBeNull();
+    expect(columnCeilingNote("wide", 14)).toBe('ColumnWindowBox: a "wide" axis of 14 columns never shows whole (the preset shows at most 9 at once); it windows at every width.');
+    expect(columnCeilingNote("narrow", 31)).toContain("at most 19 at once");
   });
 });
 

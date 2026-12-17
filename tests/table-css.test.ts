@@ -115,7 +115,9 @@ describe("a windowed grid", () => {
     bands.forEach((query, i) => {
       const k = i + 1;
       const upper = `(not (min-width: ${(k + 1) * p.column}rem))`;
-      expect(query).toBe(k === 1 ? upper : `(min-width: ${k * p.column}rem) and ${upper}`);
+      // the last band has no upper edge: a wider box keeps windowing at that count
+      if (k === p.bands) expect(query).toBe(`(min-width: ${k * p.column}rem)`);
+      else expect(query).toBe(k === 1 ? upper : `(min-width: ${k * p.column}rem) and ${upper}`);
     });
   });
 
@@ -123,7 +125,8 @@ describe("a windowed grid", () => {
     const box = `[data-col-window="${name}"]`;
     for (let k = 1; k <= p.bands; k++) {
       const reach = columnTally(k);
-      const within = (w: string[]) => w.length === 2 && w[0] === "@media screen" && w[1].endsWith(`(not (min-width: ${(k + 1) * p.column}rem))`) && (k === 1) === !w[1].includes("and");
+      const query = [k === 1 ? "" : `(min-width: ${k * p.column}rem)`, k === p.bands ? "" : `(not (min-width: ${(k + 1) * p.column}rem))`].filter(Boolean).join(" and ");
+      const within = (w: string[]) => w.length === 2 && w[0] === "@media screen" && w[1] === `@container seq-cols ${query}`;
       expect(decl(`${box} [data-col-controls]`, within)).toEqual([`--col-visible: ${k}`]);
       expect(decl(`${box}[data-col-count*="${columnTally(k + 1)}"] [data-col-controls]`, within)).toEqual(["display: flex"]);
       expect(
@@ -138,7 +141,38 @@ describe("a windowed grid", () => {
     for (const r of hiding) expect(r.within[0]).toBe("@media screen");
   });
 
-  it("the widest band ends where the documented limit says", () => {
-    for (const p of Object.values(COLUMN_PRESETS)) expect((p.bands + 1) * p.column).toBe(80);
+  it("no box is too wide for a band: every width has exactly one, so a long axis cannot overflow unseen", () => {
+    for (const [name, p] of Object.entries(COLUMN_PRESETS)) {
+      const queries = [...block.matchAll(/@container seq-cols (.*) \{\n    \[data-col-window="(\w+)"\]/g)].filter((m) => m[2] === name).map((m) => m[1]);
+      const matches = (q: string, rem: number) => {
+        const min = /^\(min-width: ([\d.]+)rem\)/.exec(q)?.[1];
+        const not = /\(not \(min-width: ([\d.]+)rem\)\)$/.exec(q)?.[1];
+        return (min === undefined || rem >= Number(min)) && (not === undefined || rem < Number(not));
+      };
+      for (const rem of [0.5, p.column, p.column * 2 - 0.001, p.column * 2, 40, 79.999, 80, 120, 400]) {
+        expect(queries.filter((q) => matches(q, rem)), `${name} at ${rem}rem`).toHaveLength(1);
+      }
+      // the widest boxes get the last band's count
+      expect(queries.findIndex((q) => matches(q, 400)) + 1).toBe(p.bands);
+    }
+  });
+
+  it.each(Object.keys(COLUMN_PRESETS))("%s: in the narrowest band the grid gives up its minimums instead of running past the box", (name) => {
+    const box = `[data-col-window="${name}"]`;
+    const first = (w: string[]) => w.length === 2 && w[0] === "@media screen" && !w[1].includes(" and ");
+    expect(decl(`${box} table`, first)).toEqual(["table-layout: fixed", "width: 100%", "min-width: 0"]);
+    expect(decl(`${box} > table`, first)).toEqual(["width: calc(100% + var(--col-held, 0px))"]);
+    expect(decl(`${box} table :is(th, td)`, first)).toEqual(["min-width: 0"]);
+    expect(decl(`${box} table :is(th, td), ${box} table :is(th, td) *`, first)).toEqual(["white-space: normal", "overflow-wrap: anywhere"]);
+    // and only there: no other band touches the table's layout
+    expect(find(`${box} table`)).toHaveLength(1);
+  });
+
+  it("on paper the whole grid is held to the page: fixed layout, the box's width, cells that wrap, nothing sticky", () => {
+    const print = (w: string[]) => w.length === 1 && w[0] === "@media print";
+    expect(decl("[data-col-window] table", print)).toEqual(["table-layout: fixed", "width: 100%", "min-width: 0"]);
+    expect(decl("[data-col-window] > table", print)).toEqual(["width: calc(100% + var(--col-held, 0px))"]);
+    expect(decl("[data-col-window] table :is(th, td)", print)).toEqual(["position: static", "min-width: 0"]);
+    expect(decl("[data-col-window] table :is(th, td), [data-col-window] table :is(th, td) *", print)).toEqual(["white-space: normal", "overflow-wrap: anywhere"]);
   });
 });

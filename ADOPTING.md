@@ -104,6 +104,7 @@ import { TableBox, StackCell, stackSize } from "@sequel/foundation/ui";
 
 - **The stack width** is the narrowest box at which the table fits with its longest real values: 30 / 40 / 45 / 61 / 76 rem. In the family page box, 45 is a table from a 768px window, 61 from 1024, 76 from 1280. A row that must stay on one line at desktop takes 76 and keeps its `whitespace-nowrap`; as a table it is exactly the table it was (no padding is added).
 - **Labels** are the column headings, in the heading's words. The row's name is `kind="headline"` and takes none.
+- **A card shows every cell**, one the table hid with a display utility (`hidden lg:table-cell`) included. Hiding a cell or a column with CSS is never an access control: a value a role must not see is not rendered. (An engineering note, not an owner ruling.)
 - **Other rows:** `ShowMoreTbody` needs nothing (it marks its own control row); an empty-state row or a group heading takes `data-stack-row="plain"`; a `<td colSpan>` editor or history row takes `data-stack-row="detail"`.
 - **A table that sorts** draws a Sort by control for the card mode from the header's own URL parameter or remembered state, inside the `TableBox`, shown under the same width (`className="hidden @max-[61rem]:block"`).
 - Put the `TableBox` where a block fills the row: it takes its width from its parent.
@@ -139,7 +140,9 @@ const days = useColumnWindow({ count: 7, defaultStart: todayIndex });
 - `preset="wide"` (8rem a column: chips, controls) or `"narrow"` (4rem: a number, a button, a small select). `held` is the width of the columns that always show (the row header plus any pinned column) when it is not the preset's 11rem / 12rem.
 - Remove the sticky first column, the `min-w-*` on the table and the scroller: nothing scrolls, so nothing needs holding.
 - A server page that knows the start can write the marks itself with `columnWindowAttrs(count, start)`; only the Previous / Next row is a client component.
-- A page that prints the whole axis needs nothing: print shows every column.
+- A page that prints the whole axis needs nothing: print shows every column, held to the paper's width with wrapping cells. More than about 7 `wide` columns want landscape.
+- A preset shows at most 9 `wide` or 19 `narrow` columns at once, however wide the box; a longer axis always windows (a console line says so in development).
+- From two columns up the grid's own markup has to wrap inside the preset's column width (`table-fixed`, no `whitespace-nowrap` chip wider than the column); the fit check catches it when it does not. Only the narrowest band (one column) overrides a cell's minimums for you.
 
 **4. Wire the two checks.** In the unit suite, beside the positioning check:
 

@@ -18,7 +18,10 @@ export type StackSize = (typeof STACK_SIZES)[number];
  * Column-window presets, in rem. `column` is the least width a windowed
  * column is given; `held` the room kept for the columns that always show (the
  * row header, a pinned total) unless the box passes its own; `bands` the
- * largest column count the theme writes a band for.
+ * largest column count the theme writes a band for, which is also the most
+ * columns the preset ever shows at once: the last band has no upper edge, so
+ * a box wider than the bands keeps windowing at that count and a long axis
+ * can never overflow it. An axis longer than `bands` never shows whole.
  */
 export const COLUMN_PRESETS = {
   /** Day columns that hold chips or controls. */
@@ -91,4 +94,16 @@ export function columnWindowStatus(labels: readonly string[], start: number, vis
   const to = Math.min(count, from + Math.max(1, Math.floor(visible))) - 1;
   const range = to > from ? `${labels[from]} to ${labels[to]}` : labels[from];
   return `Showing ${range} of ${count} ${axis}`;
+}
+
+/**
+ * A sentence for the console when an axis is longer than its preset can ever
+ * show whole (more than `bands` columns), else null. Nothing overflows: the
+ * grid windows at every width. It is said so a 14-column `wide` grid that was
+ * meant to be whole at desktop is noticed while it is built.
+ */
+export function columnCeilingNote(preset: ColumnPreset, count: number): string | null {
+  const { bands } = COLUMN_PRESETS[preset];
+  if (!(count > bands)) return null;
+  return `ColumnWindowBox: a "${preset}" axis of ${count} columns never shows whole (the preset shows at most ${bands} at once); it windows at every width.`;
 }

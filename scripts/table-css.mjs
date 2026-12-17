@@ -23,8 +23,9 @@ export const STACK_SIZES = [30, 40, 45, 61, 76];
  * Column-window presets: `column` is the least width a windowed column is
  * given, `held` the room kept for the columns that always show (the row
  * header, a pinned total) unless the box says otherwise, both in rem. `bands`
- * is the largest column count a band is written for: in a box whose windowed
- * share is wider than `(bands + 1) * column`, every column shows.
+ * is the largest column count a band is written for, and the most columns the
+ * preset ever shows at once: the last band has no upper edge, so a wider box
+ * keeps windowing at that count.
  */
 export const COLUMN_PRESETS = {
   wide: { column: 8, held: 11, bands: 9 },
@@ -78,15 +79,32 @@ function stackBlock(size) {
 }`;
 }
 
-function columnBand(name, { column }, k) {
-  const from = k === 1 ? "" : `(min-width: ${rem(k * column)}) and `;
+function columnBand(name, { column, bands }, k) {
+  const from = k === 1 ? "" : `(min-width: ${rem(k * column)})`;
+  // The last band has no upper edge: a box wider than the bands were written
+  // for keeps windowing at the last count, so a long axis can never overflow
+  // it unseen. (An axis longer than \`bands\` columns therefore never shows whole.)
+  const to = k === bands ? "" : `(not (min-width: ${rem((k + 1) * column)}))`;
+  const query = [from, to].filter(Boolean).join(" and ");
   const reach = tally(k);
-  return `  @container seq-cols ${from}(not (min-width: ${rem((k + 1) * column)})) {
+  // Band 1 is the box too narrow for the held columns plus one full column (a
+  // 320px window): the grid gives up its minimums there instead of running
+  // past the box. Fixed layout, cells that may shrink, and everything in a
+  // cell may wrap anywhere, a chip's own nowrap included.
+  const squeeze =
+    k === 1
+      ? `
+      & table { table-layout: fixed; width: 100%; min-width: 0; }
+      & > table { width: calc(100% + var(--col-held, 0px)); }
+      & table :is(th, td) { min-width: 0; }
+      & table :is(th, td), & table :is(th, td) * { white-space: normal; overflow-wrap: anywhere; }`
+      : "";
+  return `  @container seq-cols ${query} {
     [data-col-window="${name}"] {
       & [data-col-controls] { --col-visible: ${k}; }
       &[data-col-count*="${tally(k + 1)}"] [data-col-controls] { display: flex; }
       &[data-col-tail*="${reach}"] :is([data-col-offset="-"], [data-col-offset*="${reach}"]),
-      &:not([data-col-tail*="${reach}"]) [data-col-rest*="${reach}"] { display: none; }
+      &:not([data-col-tail*="${reach}"]) [data-col-rest*="${reach}"] { display: none; }${squeeze}
     }
   }`;
 }
@@ -135,6 +153,24 @@ ${held}
 }
 @media screen {
 ${bands}
+}
+@media print {
+  [data-col-window] table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 0;
+  }
+  [data-col-window] > table {
+    width: calc(100% + var(--col-held, 0px));
+  }
+  [data-col-window] table :is(th, td) {
+    position: static;
+    min-width: 0;
+  }
+  [data-col-window] table :is(th, td), [data-col-window] table :is(th, td) * {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 ${TABLE_CSS_END}`;
 }

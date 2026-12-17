@@ -103,6 +103,7 @@ export {
   stepStart,
   columnWindowAttrs,
   columnWindowStatus,
+  columnCeilingNote,
   readVisibleColumns,
 } from "./column-window";
 export type { StackSize, ColumnPreset, ColumnBoxAttrs, ColumnCellAttrs } from "./column-window";

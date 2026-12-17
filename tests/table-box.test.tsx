@@ -308,6 +308,21 @@ describe("a windowed grid", () => {
     vi.unstubAllGlobals();
   });
 
+  it("outside production, says once when an axis is longer than its preset ever shows whole; never in production", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const Box = ({ count }: { count: number }) => <ColumnWindowBox preset="wide" window={{ count, start: 0 }} />;
+    render(<Box count={7} />);
+    expect(warn).not.toHaveBeenCalled();
+    render(<Box count={15} />);
+    render(<Box count={15} />);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('a "wide" axis of 15 columns never shows whole');
+    vi.stubEnv("NODE_ENV", "production");
+    render(<Box count={16} />);
+    expect(warn).toHaveBeenCalledTimes(1);
+    vi.unstubAllEnvs();
+  });
+
   it("its buttons are the small outline Button, spelled out so the file needs no next/link", () => {
     expect(buttonClasses({ variant: "outline", size: "sm" }).startsWith(`${COLUMN_STEP_BUTTON_CLASS} `)).toBe(true);
     // and off, they take the disabled Button's colours, under aria-disabled
