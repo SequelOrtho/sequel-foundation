@@ -206,6 +206,58 @@ export function formatUnpositionedScrollers(hits) {
 }
 
 /**
+ * The no-sideways-scroll rule (DESIGN-CONVENTIONS §3 "No table scrolls
+ * sideways", v0.51.0), as a source check: every class string in `files` with
+ * a class from HORIZONTAL_SCROLL_CLASSES, under any variant prefix or `!`,
+ * positioned or not. A record table stacks (`TableBox`) and a true grid
+ * windows its columns (`ColumnWindowBox`), so a sideways scroller is an
+ * exception someone wrote down.
+ *
+ * `allow` takes `path` or `path:line` keys with a written reason each (an
+ * empty reason throws): a box that is not a table (a copyable address on one
+ * line, a code sample), or a grid a named owner decision holds as a scroller.
+ *
+ * It does not flag `overflow-y-*` alone, `overflow-hidden` or
+ * `overflow-x-hidden`: none of them scrolls sideways. Like the check above it
+ * reads class strings in source, one hit per string; it does not see a class
+ * built at run time or an `overflow-x: auto` written in a stylesheet.
+ */
+export function findHorizontalScrollers(files, options = {}) {
+  const allow = options.allow ?? {};
+  for (const [key, reason] of Object.entries(allow)) {
+    if (!String(reason).trim()) throw new Error(`sideways-scroller allow-list entry "${key}" needs a reason`);
+  }
+  const pattern = new RegExp(`(?<![\\w-])(?:[\\w-]+:)*!?(${HORIZONTAL_SCROLL_CLASSES.map(escapeRe).join("|")})(?![\\w-])`, "g");
+  const hits = [];
+  for (const { path, source } of files) {
+    const { literals, comments } = scan(source);
+    const seen = new Set();
+    for (const m of source.matchAll(pattern)) {
+      if (inside(comments, m.index)) continue;
+      const lit = inside(literals, m.index);
+      if (!lit) continue;
+      const key = `${lit[0]}:${lit[1]}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const line = lineOf(source, m.index);
+      if (path in allow || `${path}:${line}` in allow) continue;
+      hits.push({ path, line, scroller: m[0], classes: source.slice(lit[0] + 1, lit[1] - 1) });
+    }
+  }
+  return hits;
+}
+
+/** A readable report: one line per hit, with the two ways out. */
+export function formatHorizontalScrollers(hits) {
+  if (hits.length === 0) return "no sideways scrollers";
+  const lines = [
+    `${hits.length} sideways scroller(s) — no table scrolls sideways (DESIGN-CONVENTIONS §3). Stack a record table (TableBox), window a grid's columns (ColumnWindowBox), or list the line in \`allow\` with the reason it stays:`,
+  ];
+  for (const h of hits) lines.push(`- ${h.path}:${h.line}  "${h.classes}"`);
+  return lines.join("\n");
+}
+
+/**
  * The `.tsx` / `.jsx` / `.ts` / `.js` / `.mjs` files under `dirs` (relative to
  * `root`), as `{ path, source }` with `path` relative to `root` — the input
  * findUnpositionedScrollers takes. Skips node_modules, .next and dot folders.

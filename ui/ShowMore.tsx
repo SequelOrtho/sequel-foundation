@@ -122,6 +122,8 @@ export function ShowMoreControls({ remaining, total, expanded, step, showMore, s
 
 // Server-table adapter: <table><thead>…</thead><ShowMoreTbody rows={trs} colSpan={n} /></table>.
 // The controls live in a final spanning row so no table restructuring is needed.
+// That row carries `data-stack-row="plain"` (v0.51.0): in a stacking table
+// (`TableBox`) drawn as cards it is a plain full-width line, not one more card.
 export function ShowMoreTbody({
   rows,
   colSpan,
@@ -140,7 +142,7 @@ export function ShowMoreTbody({
     <tbody className={className} data-showmore="">
       {sm.visible}
       {sm.expandable && (
-        <tr className="border-t border-zinc-100 dark:border-zinc-800">
+        <tr data-stack-row="plain" className="border-t border-zinc-100 dark:border-zinc-800">
           <td colSpan={colSpan} className="py-2">
             <ShowMoreControls {...sm} />
           </td>

@@ -1,5 +1,6 @@
-// The no-sideways-scroll rule (DESIGN-CONVENTIONS §3 "A table people manage
-// from fits its box"), as a browser check each hub runs from its own
+// The no-sideways-scroll rule (DESIGN-CONVENTIONS §3 "No table scrolls
+// sideways"; "A table people manage from fits its box" until v0.51.0), as a
+// browser check each hub runs from its own
 // Playwright suite, at each width the layout changes at:
 //
 //   for (const width of FIT_WIDTHS) {
@@ -18,6 +19,14 @@
 
 /** The widths a fitted table is checked at: a phone, a tablet, and both sides of `lg`. */
 export const FIT_WIDTHS = [390, 768, 1024, 1280];
+
+/**
+ * Two narrower windows worth a look for a table that stacks or a grid that
+ * windows: 320 is a 1280px window at 400% zoom (WCAG 1.4.10 Reflow), 360 a
+ * small phone. Not in FIT_WIDTHS, whose four widths every caller already loops
+ * over: add these where the table is built for them.
+ */
+export const FIT_WIDTHS_NARROW = [320, 360];
 
 /** What fitsItsBox answers for a box that fits. */
 export const FITS = { inside: true, box: true, page: true, overflowing: [] };

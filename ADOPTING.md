@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.50.0"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.51.0"
 ```
 
 ```ts
@@ -50,7 +50,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/brand/theme.css` | Brand tokens with dark mode (incl. dark native `<select>` option lists), per-entity brands via `<html data-entity>`, RYG status colors, a text-safe brand color with the guide color kept as `--brand-bright`, focus ring, Windows High Contrast rules, print rules |
 | `…/brand/entities` + `…/brand/EntityLogo` | The three entities' brand facts (names, how to write them, official colors, fonts, logo rules) and the theme-aware logo component; logos + favicons under `…/brand/assets/` |
 | `…/theme` | Light / Dark / Browser theme with a no-flash pre-hydration script |
-| `…/ui` | Button (incl. the accent assign/hand-off variant — Sequel chartreuse, FVO yellow, ON lime; since v0.48.0 an app whose owner wants its main buttons in the entity's dark blue sets `data-main-button="navy"` on every `<html>` it renders, `app/global-error.tsx` included, and leaves its buttons on the default variant), `IconButton` (glyph-only controls with a real hit area + focus ring + required label), Callout, Field + `RequiredMark` / `RequiredLegend` / `FieldError` + `checkRequired` (required-field convention), badges, toasts (with next-step action links, and `toastUndo` for reversible actions), `HomeLink` (the header brand link home, with the family-standard departure toast), the save-surface kit (`useSaveRunner` / `useFormDirty` / `useDraftSave` / `SectionSaveBar` + `SaveStateIndicator` + `useUnsavedGuard` — dirty-disabled, save-in-place, per-section saves, tab-close warning; since v0.50.0 a long form's commit row follows the user while there is something to save — wrap the row in `FloatingSaveBar active={dirty || saving || !!error}` as the LAST child of the form (or pass `float` to `SectionSaveBar`), with no `overflow` other than visible/clip on any ancestor (a development console warning names one that breaks it); nothing in the layout changes; since v0.39.3 `useFormDirty` measures changes against the form as the server sent it (`serverSnapshot`), so a value picked while the page was still loading is saved), ShowMore, Breadcrumbs, `TileIcon` + `AreaTile` (every hub tile — admin, landing and section grids alike — carries a glyph from the shared set, muted with `TILE_ICON_MUTED_CLASS` on a locked tile; area hubs render `AreaTileGrid` of `AreaTile`s), `Tabs` + `pickTab` (URL-backed tabs — the page resolves `?tab=` through a strict allow-list and the bar renders links, default tab as the bare URL), ExportBar, `NavProgress` + `LinkPendingHint` (route-transition pending feedback), `BackToTop`, `MultiSelectFilter` + `passesMulti` (list filters take several values: OR within, AND across), `AdaptiveSelect` + `SearchCombobox` (the dropdown rule — native up to 12 options, fuzzy-searchable beyond, picked automatically), `NoAccessNotice` / `NotFoundNotice` / `PageErrorNotice` (render them from `app/forbidden.tsx`, `app/not-found.tsx`, `app/error.tsx` + `app/global-error.tsx`; page gates call `forbidden()` with `experimental.authInterrupts` — DESIGN-CONVENTIONS §4), `INPUT_CLASS` (the pickers' box for hand-rolled text inputs, so they never take a tinted card's ground), `useFitInViewport` (popovers stay on screen — the ref on any menu/popover panel keeps it inside the window), `useBrandColors` (themed palette for chart/SVG code); `SkipLink` + `titleTemplate`, `Dialog`, `useConfirmStep`, `RygStatus`, `useChartTheme` (v0.29.0); `FILE_INPUT_CLASS` (file pickers look like a button), and disabled buttons that look disabled in dark mode (`BUTTON_DISABLED_CLASS`, applied by `buttonClasses`) (v0.30.0); `UnreadBadge` (v0.31.0) puts a bell's unread count in the tab title and on the tab's icon — mount it beside the bell; `useRememberedState` (v0.32.0) keeps a list's filters, search and sort for the tab, so coming back from an item never resets them `FrozenTableHeaders` (once in the layout: table header rows follow the page as it scrolls). `UnsavedLeaveGuard` (v0.42.0) beside an editor that keeps a draft: give it `dirty`, `busy`, the save and the router's push/replace, and wait for its `release()` before the editor navigates by itself (DESIGN-CONVENTIONS §3 "Unsaved edits ask before you leave"). `tonedClass(base, tone, { border })` (v0.44.0) colours a status label by what it means: `success` green, `danger` red, `warning` amber, `neutral` untouched; pass `border: true` when the label has a box of its own, and check it in a component test with `statusToneProblems` (DESIGN-CONVENTIONS §2 "A status reads in its colour"). `firstNameOf` (v0.44.0; also `@sequel/foundation/first-name`): the first name for a greeting, never a credential or a surname ("John Smith, MD" and "Smith, John" both give John; no usable name gives null); since v0.46.0 initials are greeted ("Smith, TJ"), dotted credentials are credentials ("Jordan Avery, M.Ed.") and a name all in capitals comes back in normal case ("AVERY, JORDAN" gives Jordan). `greetingNameOf` (v0.46.0, same subpath): the words after "Good Morning, ", which are "Dr. Anderson" for a physician credential written first ("MD Anderson"; `firstNameOf` gives null for it) and otherwise `firstNameOf`; use it for a greeting line, and `firstNameOf` where only a first name will do. `LandingBand` + `LandingCardGrid` + `LandingCard` inside `Landing` (v0.45.0): the landing page, a branded band with a greeting over one large card per destination (since v0.47.0 a card takes up to two marks, `mark` and `marks`, and `waiting` as one line or a list of lines); the rules (`greetingFor`, `dateInWords`, `landingWeek`, `landingShortcuts`) are also at `@sequel/foundation/landing` for your loader. See "Adding the landing page" below (DESIGN-CONVENTIONS §5 "A landing page greets and shows the doors"). |
+| `…/ui` | Button (incl. the accent assign/hand-off variant — Sequel chartreuse, FVO yellow, ON lime; since v0.48.0 an app whose owner wants its main buttons in the entity's dark blue sets `data-main-button="navy"` on every `<html>` it renders, `app/global-error.tsx` included, and leaves its buttons on the default variant), `IconButton` (glyph-only controls with a real hit area + focus ring + required label), Callout, Field + `RequiredMark` / `RequiredLegend` / `FieldError` + `checkRequired` (required-field convention), badges, toasts (with next-step action links, and `toastUndo` for reversible actions), `HomeLink` (the header brand link home, with the family-standard departure toast), the save-surface kit (`useSaveRunner` / `useFormDirty` / `useDraftSave` / `SectionSaveBar` + `SaveStateIndicator` + `useUnsavedGuard` — dirty-disabled, save-in-place, per-section saves, tab-close warning; since v0.50.0 a long form's commit row follows the user while there is something to save — wrap the row in `FloatingSaveBar active={dirty || saving || !!error}` as the LAST child of the form (or pass `float` to `SectionSaveBar`), with no `overflow` other than visible/clip on any ancestor (a development console warning names one that breaks it); nothing in the layout changes; since v0.39.3 `useFormDirty` measures changes against the form as the server sent it (`serverSnapshot`), so a value picked while the page was still loading is saved), ShowMore, Breadcrumbs, `TileIcon` + `AreaTile` (every hub tile — admin, landing and section grids alike — carries a glyph from the shared set, muted with `TILE_ICON_MUTED_CLASS` on a locked tile; area hubs render `AreaTileGrid` of `AreaTile`s), `Tabs` + `pickTab` (URL-backed tabs — the page resolves `?tab=` through a strict allow-list and the bar renders links, default tab as the bare URL), ExportBar, `NavProgress` + `LinkPendingHint` (route-transition pending feedback), `BackToTop`, `MultiSelectFilter` + `passesMulti` (list filters take several values: OR within, AND across), `AdaptiveSelect` + `SearchCombobox` (the dropdown rule — native up to 12 options, fuzzy-searchable beyond, picked automatically), `NoAccessNotice` / `NotFoundNotice` / `PageErrorNotice` (render them from `app/forbidden.tsx`, `app/not-found.tsx`, `app/error.tsx` + `app/global-error.tsx`; page gates call `forbidden()` with `experimental.authInterrupts` — DESIGN-CONVENTIONS §4), `INPUT_CLASS` (the pickers' box for hand-rolled text inputs, so they never take a tinted card's ground), `useFitInViewport` (popovers stay on screen — the ref on any menu/popover panel keeps it inside the window), `useBrandColors` (themed palette for chart/SVG code); `SkipLink` + `titleTemplate`, `Dialog`, `useConfirmStep`, `RygStatus`, `useChartTheme` (v0.29.0); `FILE_INPUT_CLASS` (file pickers look like a button), and disabled buttons that look disabled in dark mode (`BUTTON_DISABLED_CLASS`, applied by `buttonClasses`) (v0.30.0); `UnreadBadge` (v0.31.0) puts a bell's unread count in the tab title and on the tab's icon — mount it beside the bell; `useRememberedState` (v0.32.0) keeps a list's filters, search and sort for the tab, so coming back from an item never resets them `FrozenTableHeaders` (once in the layout: table header rows follow the page as it scrolls). `UnsavedLeaveGuard` (v0.42.0) beside an editor that keeps a draft: give it `dirty`, `busy`, the save and the router's push/replace, and wait for its `release()` before the editor navigates by itself (DESIGN-CONVENTIONS §3 "Unsaved edits ask before you leave"). `tonedClass(base, tone, { border })` (v0.44.0) colours a status label by what it means: `success` green, `danger` red, `warning` amber, `neutral` untouched; pass `border: true` when the label has a box of its own, and check it in a component test with `statusToneProblems` (DESIGN-CONVENTIONS §2 "A status reads in its colour"). `firstNameOf` (v0.44.0; also `@sequel/foundation/first-name`): the first name for a greeting, never a credential or a surname ("John Smith, MD" and "Smith, John" both give John; no usable name gives null); since v0.46.0 initials are greeted ("Smith, TJ"), dotted credentials are credentials ("Jordan Avery, M.Ed.") and a name all in capitals comes back in normal case ("AVERY, JORDAN" gives Jordan). `greetingNameOf` (v0.46.0, same subpath): the words after "Good Morning, ", which are "Dr. Anderson" for a physician credential written first ("MD Anderson"; `firstNameOf` gives null for it) and otherwise `firstNameOf`; use it for a greeting line, and `firstNameOf` where only a first name will do. `LandingBand` + `LandingCardGrid` + `LandingCard` inside `Landing` (v0.45.0): the landing page, a branded band with a greeting over one large card per destination (since v0.47.0 a card takes up to two marks, `mark` and `marks`, and `waiting` as one line or a list of lines); the rules (`greetingFor`, `dateInWords`, `landingWeek`, `landingShortcuts`) are also at `@sequel/foundation/landing` for your loader. See "Adding the landing page" below (DESIGN-CONVENTIONS §5 "A landing page greets and shows the doors"). **Tables that never scroll sideways** (v0.51.0): `TableBox` + `StackCell` for a record table that stacks into labelled cards under its box's stack width, `ColumnWindowBox` + `useColumnWindow` + `ColumnWindowControls` for a grid that shows a window of its columns with Previous / Next; see "Adopting no-sideways-scroll tables" below. |
 | `…/brand/palette` | The brand palette as JavaScript, per entity — for charts and exporters, which can't take a Tailwind class. Kept in sync with `theme.css` by a test that parses the CSS |
 | `…/llm` | Claude client seam (hard timeout budget + retries), per-task model configuration with fallback, locked to the approved models (v0.34.0: `withModelFallback` refuses any model outside `APPROVED_MODELS` before the call, with a 503 the screen shows as written, and never tries an unapproved fallback; env vars choose only among approved models), streaming that survives serverless timeouts and narrates progress stages, deterministic input gate (size cap + secret/PII redaction), output-contract parsing (`parseLlmJson` — never raw `JSON.parse` on model text), identity-aware rate-limit core (your app supplies the one-method store), per-request trace records (your app supplies the sink), golden-set runner (your app supplies the cases) |
 | `…/assistant` (+ `/server`, `/panel`) | Ask the Hub: the header button and side panel where a signed-in person asks a question and Claude answers from read-only tools with links into the hub. The foundation gives the conversation parser, the step loop (step budget, last-step no tools, nothing logged), the request reader, the rate budget, the off switch and `AskHubPanel`; your hub writes its tools (each through its page's own access rule), its prompt and its help text, and a route in the order 404 off → 401 → 413/422 → 429 → `streamJob(runAssistantStep)`; every step is held to the family `APPROVED_MODELS`, and a hub may pass a narrower `allowedModels`; a tool that leaves fields out by rule returns `withheld(fields, howToSee?)`, and `AskHubPanel` shows a standing `privacyNote` under the question box saying details are left out on purpose (on by default; a hub may pass its own sentence, or `false` to hide it) ; a hub may give the assistant its own name with `AskHubPanel name="Ask the …"` (the button, heading, privacy line and error lines follow) — AI-CRAFT §2.6 (v0.33.0; lock, `allowedModels`, `withheld` and `privacyNote` v0.34.0; `name` v0.37.0) Since v0.43.0 a hub may let it offer wording for a form: name the tool in `offerTools`, answer with `offerResult(…)`, pass `offers` through the step route's answer, and have the form take it with `onAssistantOffer(kind, handler)` (AI-CRAFT §2.6 "An offer is added by a click"; the assistant still saves nothing). |
@@ -58,8 +58,8 @@ transpilePackages: ["@sequel/foundation"],
 | `…/access` | The no-role sign-in policy for apps on Microsoft sign-in: the family "no role yet" message, the 403 page body with a **Request access** button, the access-request log (your app supplies the one store), and the once-a-day email to every System Administrator (your app supplies its mail sender). Wiring: DESIGN-CONVENTIONS §4 "No role, no entry" |
 | `…/session` | One sign-out flow for every hub: the header Sign Out button, the `/auth/sign-out` route, the proxy's answer when a session has ended (back to the same page after signing in, a clean 401 for background fetches), and a "You've been signed out" dialog for other open tabs. On Auth.js, wrap the proxy as `export default bypassOnSignOut(auth(…))` or Sign Out silently fails on Netlify. Wiring: DESIGN-CONVENTIONS §4 "Signing out and ended sessions" Pass `idleTimeoutSeconds` to `SessionWatch` for the two-minute warning before an idle sign-out (v0.29.0). |
 | `…/testing/a11y` | The shared rules for a CI accessibility + dead-link check: which WCAG tags axe scans, what fails the build, readable reports, same-origin link collection, and a light/dark theme pin for Playwright. Your app's Playwright test brings `@axe-core/playwright` |
-| `…/testing/scrollers` | One unit test keeps every `overflow-x-auto` wrapper `relative`, so screen-reader-only text can't widen the page on a phone: `expect(findUnpositionedScrollers(collectSourceFiles(process.cwd(), ["app", "components"]), { vertical: true })).toEqual([])` — `vertical: true` checks `overflow-y-auto` lists too; a list known to hold nothing absolute goes in `allow` with a reason (v0.30.0) |
-| `…/testing/fit` | One browser check keeps a list people manage from scrolling sideways: `expect(await page.getByTestId("my-table").evaluate(fitsItsBox)).toEqual(FITS)` at each of `FIT_WIDTHS` (DESIGN-CONVENTIONS §3 "A table people manage from fits its box"). |
+| `…/testing/scrollers` | One unit test fails on any sideways scroller that is not on a reasoned allow-list: `expect(findHorizontalScrollers(collectSourceFiles(process.cwd(), ["app", "components"]), { allow: ALLOW })).toEqual([])` (v0.51.0, "Adopting no-sideways-scroll tables" below). And one keeps every scrolling wrapper that remains `relative`, so screen-reader-only text can't widen the page on a phone: `expect(findUnpositionedScrollers(collectSourceFiles(process.cwd(), ["app", "components"]), { vertical: true })).toEqual([])` — `vertical: true` checks `overflow-y-auto` lists too; a list known to hold nothing absolute goes in `allow` with a reason (v0.30.0) |
+| `…/testing/fit` | One browser check per table keeps it inside its box: `expect(await page.getByTestId("my-table").evaluate(fitsItsBox)).toEqual(FITS)` at each of `FIT_WIDTHS` (DESIGN-CONVENTIONS §3 "No table scrolls sideways"); `FIT_WIDTHS_NARROW` adds 320 and 360 (v0.51.0). |
 | `…/testing/browser` | One line in `playwright.config.ts` lets the browser checks start in a Claude Code cloud session, whose Chromium is not the build the pinned Playwright asks for: `use: { ...devices["Desktop Chrome"], launchOptions: chromiumLaunchOptions(chromium.executablePath()) }` — CI and laptops keep the pinned build (v0.41.0) |
 | `…/testing/fonts` | One unit test keeps `next/font/google` out for good: `const hits = findGoogleFontImports(collectSourceFiles(process.cwd(), ["app", "components", "lib"])); expect(hits, formatGoogleFontImports(hits)).toEqual([])` — catches static, dynamic and `require` imports in any quote style (v0.36.0) |
 | `…/testing/model-lock` | One unit test keeps every Anthropic SDK call inside the model lock: `expect(findUnlockedModelCalls(collectSourceFiles(process.cwd(), ["app", "lib", "scripts", "netlify"]), { lockWrappers: ["tracedModelCall"] })).toEqual([])` — each `messages.create` / `parse` / `stream` / `toolRunner` / `batches.create` must sit inside a `withModelFallback` callback (or a wrapper named in `lockWrappers` whose own definition hands its callback to `withModelFallback(primary, call)`) and use that callback's `model`, with no later spread, second `model` key or reassignment that could replace it; `.mts` Netlify functions are scanned; a reviewed exception goes in `allow` with a reason (v0.34.0) |
@@ -73,6 +73,103 @@ transpilePackages: ["@sequel/foundation"],
 | `review-gate/` (not an import) | The review gate: a commit status, `independent-review`, on every pull request, green only when a finished independent review covers the exact head — so a pull request can't merge unreviewed without it showing. Add it by copying `review-gate/caller.yml` to your `.github/workflows/review-gate.yml`, then paste the working rules into your `CLAUDE.md` — [docs/REVIEW-GATE.md](docs/REVIEW-GATE.md) (v0.38.0) |
 
 The full subpath reference and consumption details are in the [README](README.md).
+
+## Adopting no-sideways-scroll tables
+
+No table in a hub scrolls sideways (DESIGN-CONVENTIONS §3 "No table scrolls sideways", v0.51.0; owner, 2026-12-17). Nothing changes for a hub at the pin bump: every piece is opt-in, table by table. The rules are in `brand/theme.css`, which the hub already imports; there is nothing to mount.
+
+**1. Sort each table.** It already fits with wrapping cells: remove its `overflow-x-auto` wrapper, its `min-w-*` and the `whitespace-nowrap` on free text, and stop. Its rows are records people read whole and act on: stack it (step 2). Its columns are like items with a row header (days, periods, roles, scenarios): window it (step 3).
+
+**2. A record table.** Wrap it, mark the table, and label the cells. The page stays a server component.
+
+```tsx
+import { TableBox, StackCell, stackSize } from "@sequel/foundation/ui";
+
+<TableBox data-testid="users-table">
+  <table data-stack={stackSize(61)} className="w-full text-sm">
+    <thead>…as before…</thead>
+    <tbody>
+      {users.map((u) => (
+        <tr key={u.id}>
+          <StackCell kind="headline" className="px-3 py-2">{u.name}</StackCell>
+          <StackCell label="Email" wrap className="px-3 py-2">{u.email}</StackCell>
+          <StackCell label="Status" className="px-3 py-2"><StatusPill status={u.status} /></StackCell>
+          <StackCell kind="actions" className="px-3 py-2">…the same fixed-width slots…</StackCell>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</TableBox>
+```
+
+- **The stack width** is the narrowest box at which the table fits with its longest real values: 30 / 40 / 45 / 61 / 76 rem. In the family page box, 45 is a table from a 768px window, 61 from 1024, 76 from 1280. A row that must stay on one line at desktop takes 76 and keeps its `whitespace-nowrap`; as a table it is exactly the table it was (no padding is added).
+- **Labels** are the column headings, in the heading's words. The row's name is `kind="headline"` and takes none.
+- **A card shows every cell**, one the table hid with a display utility (`hidden lg:table-cell`) included. Hiding a cell or a column with CSS is never an access control: a value a role must not see is not rendered. (An engineering note, not an owner ruling.)
+- **Other rows:** `ShowMoreTbody` needs nothing (it marks its own control row); an empty-state row or a group heading takes `data-stack-row="plain"`; a `<td colSpan>` editor or history row takes `data-stack-row="detail"`.
+- **A table that sorts** draws a Sort by control for the card mode from the header's own URL parameter or remembered state, inside the `TableBox`, shown under the same width (`className="hidden @max-[61rem]:block"`).
+- Put the `TableBox` where a block fills the row: it takes its width from its parent.
+
+**3. A grid.** Every column stays in the DOM; mark every cell of a column and let the theme decide how many show.
+
+```tsx
+"use client";
+import { ColumnWindowBox, ColumnWindowControls, useColumnWindow } from "@sequel/foundation/ui";
+
+const days = useColumnWindow({ count: 7, defaultStart: todayIndex });
+<ColumnWindowBox preset="wide" window={days} data-testid="week-grid">
+  <ColumnWindowControls window={days} axis="days" labels={dayLabels} />
+  <table className="w-full table-fixed text-sm">
+    <thead>
+      <tr>
+        <th className="w-44">Provider</th>
+        {dayLabels.map((d, i) => <th key={d} {...days.col(i)}>{d}</th>)}
+      </tr>
+    </thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr key={r.id}>
+          <th scope="row" className="w-44">{r.name}</th>
+          {r.days.map((cell, i) => <td key={i} {...days.col(i)}>…</td>)}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</ColumnWindowBox>
+```
+
+- `preset="wide"` (8rem a column: chips, controls) or `"narrow"` (4rem: a number, a button, a small select). `held` is the width of the columns that always show (the row header plus any pinned column) when it is not the preset's 11rem / 12rem.
+- Remove the sticky first column, the `min-w-*` on the table and the scroller: nothing scrolls, so nothing needs holding.
+- A server page that knows the start can write the marks itself with `columnWindowAttrs(count, start)`; only the Previous / Next row is a client component.
+- A page that prints the whole axis needs nothing: print shows every column, held to the paper's width with wrapping cells. More than about 7 `wide` columns want landscape.
+- Up to 10 `wide` or 20 `narrow` columns show whole where they fit. A longer axis always windows, at 9 / 19 columns in any wider box (a console line says so in development).
+- From two columns up the grid's own markup has to wrap inside the preset's column width (`table-fixed`, no `whitespace-nowrap` chip wider than the column); the fit check catches it when it does not. Only the narrowest band (one column) overrides a cell's minimums for you.
+
+**4. Wire the two checks.** In the unit suite, beside the positioning check:
+
+```ts
+import { collectSourceFiles, findHorizontalScrollers, formatHorizontalScrollers } from "@sequel/foundation/testing/scrollers";
+
+const ALLOW = {
+  "app/me/CalendarFeed.tsx:105": "a calendar address kept on one line to copy; not a table",
+};
+it("no table scrolls sideways", () => {
+  const hits = findHorizontalScrollers(collectSourceFiles(process.cwd(), ["app", "components"]), { allow: ALLOW });
+  expect(hits, formatHorizontalScrollers(hits)).toEqual([]);
+});
+```
+
+In the browser suite, for each converted table, seeded with realistic long values (a 40-character address, a long name, an id: a table with no rows fits trivially):
+
+```ts
+import { FITS, FIT_WIDTHS, fitsItsBox } from "@sequel/foundation/testing/fit";
+
+for (const width of FIT_WIDTHS) { // 390 / 768 / 1024 / 1280
+  await page.setViewportSize({ width, height: 800 });
+  expect(await page.getByTestId("users-table").evaluate(fitsItsBox)).toEqual(FITS);
+}
+```
+
+Run it on the `TableBox` / `ColumnWindowBox`, again with a row's editor open, and for a grid again after pressing Next. Replace any test that asserted a scroller (a scroll cue, a sticky-column focus reveal, "scrolls at 768") with this check; a hub ruling that chose sideways scroll is rewritten in the hub's own `CLAUDE.md`, with the owner's words, in the same pull request.
 
 ## Adding the landing page
 
@@ -158,7 +255,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.50.0`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.51.0`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links

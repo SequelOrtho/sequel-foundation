@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import {
   collectSourceFiles,
+  findHorizontalScrollers,
   findUnpositionedScrollers,
+  formatHorizontalScrollers,
   formatUnpositionedScrollers,
 } from "../testing/scrollers.mjs";
 
@@ -122,5 +124,84 @@ describe("the foundation's own components", () => {
     expect(files.some((x) => x.path === join("ui", "MultiSelectFilter.tsx"))).toBe(true);
     const found = findUnpositionedScrollers(files, { vertical: true });
     expect(found, formatUnpositionedScrollers(found)).toEqual([]);
+  });
+});
+
+// "No table scrolls sideways" (DESIGN-CONVENTIONS §3, v0.51.0): a sideways
+// scroller is an exception with a written reason, positioned or not.
+describe("findHorizontalScrollers", () => {
+  const sideways = (source: string, opts?: Parameters<typeof findHorizontalScrollers>[1]) => findHorizontalScrollers(f(source), opts);
+
+  it("flags a sideways scroller even when it is positioned", () => {
+    expect(sideways(`<div className="relative overflow-x-auto rounded-md border">`)).toEqual([
+      { path: "app/page.tsx", line: 1, scroller: "overflow-x-auto", classes: "relative overflow-x-auto rounded-md border" },
+    ]);
+    // the positioning check is content with the same line
+    expect(hits(`<div className="relative overflow-x-auto rounded-md border">`)).toEqual([]);
+  });
+
+  it("flags each horizontal overflow utility: -x-auto, -x-scroll, -auto, -scroll", () => {
+    for (const cls of ["overflow-x-auto", "overflow-x-scroll", "overflow-auto", "overflow-scroll"]) {
+      expect(sideways(`<div className="relative ${cls}">`).map((h) => h.scroller), cls).toEqual([cls]);
+    }
+  });
+
+  it("flags it under any variant prefix and with the important mark", () => {
+    for (const cls of ["sm:overflow-x-auto", "md:max-lg:overflow-auto", "print:overflow-scroll", "[&>div]:overflow-x-auto", "!overflow-x-auto", "lg:!overflow-x-scroll", "overflow-x-auto!"]) {
+      expect(sideways(`<div className="p-2 ${cls}">`), cls).toHaveLength(1);
+    }
+    expect(sideways(`<div className="p-2 lg:!overflow-x-scroll">`)[0].scroller).toBe("lg:!overflow-x-scroll");
+  });
+
+  it("does not flag what cannot scroll sideways", () => {
+    for (const cls of ["overflow-y-auto", "overflow-y-scroll", "overflow-hidden", "overflow-x-hidden", "overflow-x-clip", "overflow-visible", "md:overflow-y-auto", "overflow-x-autoplay", "no-overflow-x-auto"]) {
+      expect(sideways(`<div className="relative max-h-72 ${cls}">`), cls).toEqual([]);
+    }
+  });
+
+  it("flags a vertical scroller only for the sideways class beside it", () => {
+    expect(sideways(`<ul className="overflow-y-auto overflow-x-auto">`).map((h) => h.scroller)).toEqual(["overflow-x-auto"]);
+  });
+
+  it("reads class constants, cn() arguments and template literals, once per string", () => {
+    expect(sideways(`const SCROLL = "relative overflow-x-auto";`).map((h) => h.line)).toEqual([1]);
+    expect(sideways(`<div className={cn("relative", wide && "overflow-x-auto")}>`)).toHaveLength(1);
+    expect(sideways("<div className={`relative ${wide ? \"overflow-x-auto\" : \"\"}`}>")).toHaveLength(1);
+    expect(sideways(`<div className="overflow-auto sm:overflow-x-auto">`)).toHaveLength(1);
+  });
+
+  it("ignores comments and prose outside a string", () => {
+    const src = [`// the old overflow-x-auto wrapper is gone`, `/* overflow-x-auto */`, `<p>overflow-x-auto is a class</p>`, `<div className="relative">`].join("\n");
+    expect(sideways(src)).toEqual([]);
+  });
+
+  it("takes an allow-list by path or path:line, each with a written reason", () => {
+    const src = `<pre className="relative overflow-x-auto">\n<div className="relative overflow-x-auto p-1">`;
+    expect(sideways(src, { allow: { "app/page.tsx:1": "a calendar address shown on one line to copy; not a table" } }).map((h) => h.line)).toEqual([2]);
+    expect(sideways(src, { allow: { "app/page.tsx": "code samples only" } })).toEqual([]);
+    // an entry for another line or file excuses nothing
+    expect(sideways(src, { allow: { "app/page.tsx:7": "stale", "app/other.tsx": "elsewhere" } })).toHaveLength(2);
+    expect(() => sideways(src, { allow: { "app/page.tsx": "  " } })).toThrow(/needs a reason/);
+  });
+
+  it("formats a report that names the ways out", () => {
+    expect(formatHorizontalScrollers([])).toBe("no sideways scrollers");
+    const report = formatHorizontalScrollers(sideways(`<div className="relative overflow-x-auto">`));
+    expect(report).toContain("app/page.tsx:1");
+    expect(report).toContain("TableBox");
+    expect(report).toContain("ColumnWindowBox");
+    expect(report).toContain("allow");
+  });
+
+  it("leaves the positioning check's answers as they were", () => {
+    const src = `<div className="overflow-x-auto rounded">\n<div className="relative overflow-x-auto">\n<ul className="overflow-y-auto">`;
+    expect(hits(src)).toEqual([{ path: "app/page.tsx", line: 1, scroller: "overflow-x-auto", classes: "overflow-x-auto rounded" }]);
+    expect(hits(src, { vertical: true }).map((h) => h.line)).toEqual([1, 3]);
+  });
+
+  it("the foundation's own components have no sideways scroller", () => {
+    const files = collectSourceFiles(join(__dirname, ".."), ["ui", "session", "access", "undo", "theme", "brand", "alerts", "assistant"]);
+    const found = findHorizontalScrollers(files);
+    expect(found, formatHorizontalScrollers(found)).toEqual([]);
   });
 });
