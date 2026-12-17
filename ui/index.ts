@@ -86,6 +86,26 @@ export type { BackToTopState } from "./back-to-top-state";
 // page"): mounted once in the root layout; the styling is in brand/theme.css.
 export { FrozenTableHeaders } from "./FrozenTableHeaders";
 export { FROZEN_KEEP_PX, frozenOffset, focusClearance } from "./frozen-header";
+// No table scrolls sideways (DESIGN-CONVENTIONS §3, v0.51.0): a record table
+// stacks into labelled cards under its box's stack width (TableBox +
+// StackCell, server-safe), and a true grid shows a window of its column axis
+// with Previous / Next (ColumnWindowBox + useColumnWindow +
+// ColumnWindowControls). The rules are in brand/theme.css.
+export { TableBox, StackCell, ColumnWindowBox, stackSize } from "./TableBox";
+export { useColumnWindow, ColumnWindowControls } from "./ColumnWindow";
+export type { ColumnWindow } from "./ColumnWindow";
+export {
+  STACK_SIZES,
+  COLUMN_PRESETS,
+  columnTally,
+  clampStart,
+  effectiveStart,
+  stepStart,
+  columnWindowAttrs,
+  columnWindowStatus,
+  readVisibleColumns,
+} from "./column-window";
+export type { StackSize, ColumnPreset, ColumnBoxAttrs, ColumnCellAttrs } from "./column-window";
 export { Breadcrumbs } from "./Breadcrumbs";
 // Tile iconography (DESIGN-CONVENTIONS §5): the shared line-glyph set every
 // hub tile carries beside its title, and the area tile + grid for hub pages.

@@ -84,8 +84,8 @@ function flatten(nodes: Node[], parent: string, out: { selector: string; props: 
   }
 }
 
-/** Compile `classes` and return one flattened rule per utility rule. */
-export async function compileClasses(classes: string[]): Promise<CompiledRule[]> {
+/** The stylesheet an app gets: Tailwind plus the foundation theme, with `classes` in use. */
+export async function compileThemeCss(classes: string[] = []): Promise<string> {
   const compiler = await compile(`@import "tailwindcss";\n@import "${THEME}";`, {
     base: TW_DIR,
     async loadStylesheet(id: string, base: string) {
@@ -93,7 +93,36 @@ export async function compileClasses(classes: string[]): Promise<CompiledRule[]>
       return { path, base: dirname(path), content: readFileSync(path, "utf8") };
     },
   });
-  const css = compiler.build([...new Set(classes)]);
+  return compiler.build([...new Set(classes)]);
+}
+
+/** Every rule of `css`, nesting and at-rule wrappers flattened away, with the at-rules it sits in. */
+export function flattenCss(css: string): { selector: string; decls: string[]; within: string[] }[] {
+  const out: { selector: string; decls: string[]; within: string[] }[] = [];
+  const walk = (nodes: Node[], parent: string, within: string[]) => {
+    for (const n of nodes) {
+      if (n.prelude.startsWith("@")) {
+        if (/^@(property|keyframes|font-face)/.test(n.prelude)) continue;
+        walk(n.children, parent, [...within, n.prelude]);
+        continue;
+      }
+      const selector = parent
+        ? n.prelude
+            .split(/,\s*(?![^()]*\))/)
+            .map((part) => (part.includes("&") ? part.trim().replaceAll("&", parent) : `${parent} ${part.trim()}`))
+            .join(", ")
+        : n.prelude;
+      if (n.decls.length) out.push({ selector, decls: n.decls, within });
+      walk(n.children, selector, within);
+    }
+  };
+  walk(parse(css), "", []);
+  return out;
+}
+
+/** Compile `classes` and return one flattened rule per utility rule. */
+export async function compileClasses(classes: string[]): Promise<CompiledRule[]> {
+  const css = await compileThemeCss(classes);
   const flat: { selector: string; props: string[]; decls: string[] }[] = [];
   flatten(parse(css), "", flat);
   const rules: CompiledRule[] = [];

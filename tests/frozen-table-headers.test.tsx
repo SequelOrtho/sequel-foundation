@@ -128,6 +128,41 @@ describe("FrozenTableHeaders", () => {
     expect(head.hasAttribute("data-frozen")).toBe(false);
   });
 
+  // A stacking table (ui/TableBox.tsx, v0.51.0): under its box's stack width
+  // the theme sets `display: none` on the header row, which is what a header
+  // "not drawn" is here (offsetParent null). At or above it, it is a table
+  // like any other. One mechanism in both: no second sticky header.
+  it("skips a stacked table's header and freezes the same table once it is drawn as a table", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<div data-table-box=""><table data-stack="45"><thead><tr><th>Name</th><th>Email</th></tr></thead><tbody><tr><td data-stack-cell="headline">Jordan</td><td data-stack-cell=""><span data-cell-label="">Email</span>j@x.org</td></tr></tbody></table></div>`;
+    document.body.append(host);
+    const t = host.querySelector("table")!;
+    const head = t.tHead!;
+    heights.set(head, 40);
+    render(<FrozenTableHeaders />);
+
+    // stacked: the cards have scrolled above the window, the header row is not drawn
+    hidden.add(head);
+    place(t, -300);
+    scroll();
+    expect(head.hasAttribute("data-frozen")).toBe(false);
+    expect(head.style.getPropertyValue("--frozen-offset")).toBe("");
+
+    // the box widens past the stack width (a resize): the header row is drawn again
+    hidden.delete(head);
+    window.dispatchEvent(new Event("resize"));
+    flush();
+    expect(head.hasAttribute("data-frozen")).toBe(true);
+    expect(head.style.getPropertyValue("--frozen-offset")).toBe("300px");
+
+    // and narrows again while frozen: it lets go
+    hidden.add(head);
+    window.dispatchEvent(new Event("resize"));
+    flush();
+    expect(head.hasAttribute("data-frozen")).toBe(false);
+    expect(head.style.getPropertyValue("--frozen-offset")).toBe("");
+  });
+
   it("marks a header cell that is itself sticky, so a held first column keeps its hold, and unmarks it on release", () => {
     const { t, head, cells } = table();
     cells[0].style.position = "sticky";
