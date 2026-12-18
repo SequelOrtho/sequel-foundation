@@ -116,7 +116,10 @@ function cardColumnsBlock(size) {
 // rules applies, and the table prints as the table it is at its stack width
 // and wider, whatever the page's width, with nothing here to keep in step
 // with the card rules. The page's own container-query utilities that read the
-// same box (`@max-[45rem]:…`) stop applying too, which is what a table wants.
+// same box (`@max-[45rem]:…`) are no longer measured against it: with no size
+// container above the box they stop applying, which is what a table wants;
+// inside another `@container` element they would follow that element's width,
+// so a marked box is never put inside one (docs/DESIGN-CONVENTIONS.md §3).
 // Screen is untouched: the declaration is inside `@media print`.
 const PRINT_TABLE_CSS = `@media print {
   [data-table-box][data-print="table"] {
