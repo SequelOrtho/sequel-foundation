@@ -15,6 +15,15 @@ export const STACK_SIZES = [30, 40, 45, 61, 76] as const;
 export type StackSize = (typeof STACK_SIZES)[number];
 
 /**
+ * Cards in columns (v0.52.0): a stacking table marked `data-card-columns`
+ * lays each card's cells out `across` to a line while its box is at least
+ * `from` rem wide and still under the table's stack width. A table whose
+ * stack width is `from` or less is never drawn that way: by `from` it is
+ * already a table.
+ */
+export const CARD_COLUMNS = { from: 36, across: 3 } as const;
+
+/**
  * Column-window presets, in rem. `column` is the least width a windowed
  * column is given; `held` the room kept for the columns that always show (the
  * row header, a pinned total) unless the box passes its own; `bands` the

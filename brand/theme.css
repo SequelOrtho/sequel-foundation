@@ -442,6 +442,11 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
  *    `data-stack-cell="headline|actions"` and `data-stack-row="plain|detail"`
  *    are the variants. Print follows the paper's width the same way, so
  *    nothing is clipped in either mode.
+ *    Two opt-ins per table (v0.52.0): `data-card-columns` on the table lays
+ *    a card's cells three across from 36rem of box (`data-card-span` on a
+ *    cell: the whole card); `data-print="table"` on the box prints the table
+ *    as a table at any page width, by taking the box's container away on
+ *    paper, which every card rule here is written inside.
  *
  * 2. A true grid windows its column axis. `<ColumnWindowBox>` is the size
  *    container; every column stays in the DOM and each windowed cell says how
@@ -658,6 +663,69 @@ thead[data-frozen] > tr > :is([data-sticky-column], [data-frozen-sticky]) {
       &[data-stack-row="detail"] { margin-top: -1px; border-top-left-radius: 0; border-top-right-radius: 0; }
       &:has(+ tr[data-stack-row="detail"]) { border-bottom-right-radius: 0; border-bottom-left-radius: 0; }
     }
+  }
+}
+@container seq-table (min-width: 36rem) and (not (min-width: 40rem)) {
+  table[data-stack="40"][data-card-columns] > tbody > tr:not([data-stack-row]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+  table[data-stack="40"][data-card-columns] > tbody > tr:not([data-stack-row]) > :is([data-stack-cell="headline"], [data-card-span]) {
+    grid-column: 1 / -1;
+  }
+  table[data-stack="40"][data-card-columns] > tbody > tr:not([data-stack-row]) > [data-stack-cell="actions"] {
+    align-self: end;
+  }
+}
+@container seq-table (min-width: 36rem) and (not (min-width: 45rem)) {
+  table[data-stack="45"][data-card-columns] > tbody > tr:not([data-stack-row]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+  table[data-stack="45"][data-card-columns] > tbody > tr:not([data-stack-row]) > :is([data-stack-cell="headline"], [data-card-span]) {
+    grid-column: 1 / -1;
+  }
+  table[data-stack="45"][data-card-columns] > tbody > tr:not([data-stack-row]) > [data-stack-cell="actions"] {
+    align-self: end;
+  }
+}
+@container seq-table (min-width: 36rem) and (not (min-width: 61rem)) {
+  table[data-stack="61"][data-card-columns] > tbody > tr:not([data-stack-row]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+  table[data-stack="61"][data-card-columns] > tbody > tr:not([data-stack-row]) > :is([data-stack-cell="headline"], [data-card-span]) {
+    grid-column: 1 / -1;
+  }
+  table[data-stack="61"][data-card-columns] > tbody > tr:not([data-stack-row]) > [data-stack-cell="actions"] {
+    align-self: end;
+  }
+}
+@container seq-table (min-width: 36rem) and (not (min-width: 76rem)) {
+  table[data-stack="76"][data-card-columns] > tbody > tr:not([data-stack-row]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+  table[data-stack="76"][data-card-columns] > tbody > tr:not([data-stack-row]) > :is([data-stack-cell="headline"], [data-card-span]) {
+    grid-column: 1 / -1;
+  }
+  table[data-stack="76"][data-card-columns] > tbody > tr:not([data-stack-row]) > [data-stack-cell="actions"] {
+    align-self: end;
+  }
+}
+@media print {
+  [data-table-box][data-print="table"] {
+    container-type: normal;
+  }
+  [data-table-box][data-print="table"] table[data-stack] > :is(tbody, tfoot) > tr {
+    break-inside: avoid;
+  }
+  [data-print-keep-with-next] {
+    break-after: avoid;
   }
 }
 [data-col-window] {
