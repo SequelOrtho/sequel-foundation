@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUTTON_DISABLED_CLASS, buttonClasses } from "../ui/Button";
 import { COLUMN_STEP_BUTTON_CLASS, COLUMN_STEP_OFF_CLASS, ColumnWindowControls, useColumnWindow } from "../ui/ColumnWindow";
 import { ShowMoreTbody } from "../ui/ShowMore";
-import { ColumnWindowBox, StackCell, TableBox, stackSize } from "../ui/TableBox";
+import { ColumnWindowBox, StackCell, TableBox, stackAttrs, stackSize } from "../ui/TableBox";
 import { STACK_SIZES } from "../ui/column-window";
 
 // The markup of "No table scrolls sideways" (DESIGN-CONVENTIONS §3, v0.51.0).
@@ -97,6 +97,34 @@ describe("TableBox and StackCell", () => {
 
   it("stackSize writes one of the documented widths", () => {
     expect(STACK_SIZES.map(stackSize)).toEqual(["30", "40", "45", "61", "76"]);
+  });
+
+  it("print=\"table\" marks the box for the theme's print rule, and an unmarked box carries nothing", () => {
+    expect(renderToStaticMarkup(<TableBox print="table" className="mt-2" />)).toBe('<div class="mt-2" data-print="table" data-table-box=""></div>');
+    expect(renderToStaticMarkup(<TableBox />)).toBe('<div data-table-box=""></div>');
+    // the attribute written by hand (the Missed Punch Hub's markup before the prop) is the same mark
+    expect(renderToStaticMarkup(<TableBox data-print="table" />)).toBe('<div data-print="table" data-table-box=""></div>');
+  });
+
+  it("stackAttrs writes the table's marks, and span marks a cell that takes the whole card", () => {
+    expect(stackAttrs(61)).toEqual({ "data-stack": "61" });
+    expect(stackAttrs(61, { cardColumns: false })).toEqual({ "data-stack": "61" });
+    expect(stackAttrs(61, { cardColumns: true })).toEqual({ "data-stack": "61", "data-card-columns": "" });
+    const html = renderToStaticMarkup(
+      <table {...stackAttrs(45, { cardColumns: true })}>
+        <tbody>
+          <tr>
+            <StackCell label="Note" span>
+              Late
+            </StackCell>
+            <StackCell label="Site">Oakview</StackCell>
+          </tr>
+        </tbody>
+      </table>,
+    );
+    expect(html).toBe(
+      '<table data-stack="45" data-card-columns=""><tbody><tr><td data-stack-cell="" data-card-span=""><span data-cell-label="">Note</span>Late</td><td data-stack-cell=""><span data-cell-label="">Site</span>Oakview</td></tr></tbody></table>',
+    );
   });
 
   it("are server-safe: no hook, no client marker, and they render to a string", () => {

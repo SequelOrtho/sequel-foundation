@@ -91,11 +91,16 @@ export { FROZEN_KEEP_PX, frozenOffset, focusClearance } from "./frozen-header";
 // StackCell, server-safe), and a true grid shows a window of its column axis
 // with Previous / Next (ColumnWindowBox + useColumnWindow +
 // ColumnWindowControls). The rules are in brand/theme.css.
-export { TableBox, StackCell, ColumnWindowBox, stackSize } from "./TableBox";
+// Since v0.52.0 a stacking table can opt in to two more things: its cards'
+// cells three across on a wide box (`stackAttrs(61, { cardColumns: true })`,
+// `<StackCell span>`), and printing as a table (`<TableBox print="table">`).
+export { TableBox, StackCell, ColumnWindowBox, stackSize, stackAttrs } from "./TableBox";
+export type { StackAttrs } from "./TableBox";
 export { useColumnWindow, ColumnWindowControls } from "./ColumnWindow";
 export type { ColumnWindow } from "./ColumnWindow";
 export {
   STACK_SIZES,
+  CARD_COLUMNS,
   COLUMN_PRESETS,
   columnTally,
   clampStart,

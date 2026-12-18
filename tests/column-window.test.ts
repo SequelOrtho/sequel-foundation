@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   COLUMN_PRESETS,
   STACK_SIZES,
+  CARD_COLUMNS,
   clampStart,
   columnCeilingNote,
   columnTally,
@@ -130,6 +131,7 @@ describe("one set of numbers", () => {
   it("the generated theme rules and the components use the same sizes and presets", () => {
     expect(generator.STACK_SIZES).toEqual([...STACK_SIZES]);
     expect(generator.COLUMN_PRESETS).toEqual(COLUMN_PRESETS);
+    expect(generator.CARD_COLUMNS).toEqual(CARD_COLUMNS);
     expect(generator.tally(4)).toBe(columnTally(4));
   });
 

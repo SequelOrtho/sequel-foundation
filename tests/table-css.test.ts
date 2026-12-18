@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { COLUMN_PRESETS, STACK_SIZES, columnTally } from "../ui/column-window";
+import { CARD_COLUMNS, COLUMN_PRESETS, STACK_SIZES, columnTally } from "../ui/column-window";
 import { TABLE_CSS_END, TABLE_CSS_START, tableCss, withTableCss } from "../scripts/table-css.mjs";
 import { compileThemeCss, flattenCss } from "./_tailwind";
 
@@ -95,6 +96,111 @@ describe("a stacking table", () => {
       '[data-col-window="narrow"]',
       "[data-col-controls]",
     ]);
+  });
+});
+
+// v0.52.0: two opt-ins lifted from the Missed Punch Hub. What they do in a
+// layout is recorded in CLAUDE.md ("Lessons learned (Dec 2026, print as a
+// table and cards in columns: v0.52.0)"); here, what the rules say.
+describe("cards in columns (data-card-columns)", () => {
+  const sizes = STACK_SIZES.filter((s) => s > CARD_COLUMNS.from);
+  const band = (size: number) => `@container seq-table (min-width: ${CARD_COLUMNS.from}rem) and (not (min-width: ${size}rem))`;
+  const row = (size: number) => `table[data-stack="${size}"][data-card-columns] > tbody > tr:not([data-stack-row])`;
+
+  it("every stack width wider than 36rem gets a band, and no narrower one does (its table is a table by then)", () => {
+    expect(sizes).toEqual([40, 45, 61, 76]);
+    const written = [...block.matchAll(/@container seq-table \(min-width: (\d+)rem\) and \(not \(min-width: (\d+)rem\)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(written).toEqual(sizes.map((s) => [CARD_COLUMNS.from, s]));
+    expect(block).not.toContain('table[data-stack="30"][data-card-columns]');
+  });
+
+  it.each(sizes.map((s) => [s]))("stack %s: three equal columns from 36rem up to the stack width; the row's name and a marked cell take the whole card", (size) => {
+    const inBand = (w: string[]) => w.length === 1 && w[0] === band(size);
+    expect(decl(row(size), inBand)).toEqual(["display: grid", `grid-template-columns: repeat(${CARD_COLUMNS.across}, minmax(0, 1fr))`, "column-gap: 1.5rem"]);
+    expect(decl(`${row(size)} > :is([data-stack-cell="headline"], [data-card-span])`, inBand)).toEqual(["grid-column: 1 / -1"]);
+    expect(decl(`${row(size)} > [data-stack-cell="actions"]`, inBand)).toEqual(["align-self: end"]);
+    // and nowhere else: outside its band the mark changes nothing
+    expect(find(row(size))).toHaveLength(1);
+  });
+
+  it("only a marked table and only its ordinary rows: every rule asks for the attribute and leaves plain and detail rows alone", () => {
+    const marked = rules.filter((r) => r.selector.includes("data-card-"));
+    expect(marked).toHaveLength(sizes.length * 3);
+    for (const r of marked) {
+      expect(r.selector).toMatch(/^table\[data-stack="\d+"\]\[data-card-columns\] > tbody > tr:not\(\[data-stack-row\]\)/);
+      expect(r.within).toHaveLength(1);
+      expect(r.within[0]).toMatch(/^@container seq-table \(min-width: 36rem\) and/);
+    }
+  });
+
+  it("every stack width gets the same rules: the bands differ only in their number", () => {
+    const bands = sizes.map((size) => {
+      const at = block.indexOf(band(size));
+      return block.slice(at, block.indexOf("\n}\n", at)).replaceAll(String(size), "N");
+    });
+    expect(bands[0].length).toBeGreaterThan(300);
+    expect(new Set(bands).size).toBe(1);
+  });
+});
+
+describe("print as a table (data-print=\"table\")", () => {
+  const print = (w: string[]) => w.length === 1 && w[0] === "@media print";
+  const marked = '[data-table-box][data-print="table"]';
+
+  it("on paper the marked box stops being a size container, so no card rule can find it; on screen nothing says so", () => {
+    expect(decl(marked, print)).toEqual(["container-type: normal"]);
+    expect(find(marked)).toHaveLength(1);
+    // it outranks the rule that makes every box a container ([data-table-box], one attribute)
+    expect(decl("[data-table-box]")).toEqual(["container: seq-table / inline-size"]);
+  });
+
+  it("every rule that draws a table as cards lives inside a seq-table container query: switching the container off is switching all of them off", () => {
+    // The wrong version: a card declaration written outside the query (in a
+    // media query, or loose) would survive on paper for a marked box, and
+    // nothing in the print rule would hand it back.
+    const cardish = rules.filter((r) => /data-stack|data-card-/.test(r.selector) && !/^\[data-stack-wrap\]$/.test(r.selector));
+    expect(cardish.length).toBeGreaterThan(STACK_SIZES.length * 10);
+    const outside = cardish.filter((r) => !(r.within.length === 1 && r.within[0].startsWith("@container seq-table ")));
+    // the one rule outside a query is the print rule's own, and it adds a page-break hint only
+    expect(outside.map((r) => [r.within.join(" "), r.selector, r.decls])).toEqual([["@media print", `${marked} table[data-stack] > :is(tbody, tfoot) > tr`, ["break-inside: avoid"]]]);
+    // the label is hidden by default and shown only by a card rule, so it is not drawn on paper either
+    const labels = rules.filter((r) => r.selector.includes("[data-cell-label]") && r.decls.some((d) => d.startsWith("display") && d !== "display: none"));
+    for (const r of labels) expect(r.within[0]).toMatch(/^@container seq-table /);
+    // and nothing but the print rule touches the box's containment
+    expect(rules.filter((r) => r.decls.some((d) => /^container(-type|-name)?:/.test(d)) && r.selector.includes("data-table-box")).map((r) => r.selector)).toEqual(["[data-table-box]", marked]);
+  });
+
+  it("a row is kept whole across a page break where the browser allows, as a card is", () => {
+    expect(decl(`${marked} table[data-stack] > :is(tbody, tfoot) > tr`, print)).toEqual(["break-inside: avoid"]);
+  });
+
+  it("a wrap cell still breaks anywhere on paper: its rule is outside every query", () => {
+    expect(decl("[data-stack-wrap]", (w) => w.length === 0)).toEqual(["white-space: normal", "overflow-wrap: anywhere"]);
+  });
+
+  it("data-print-keep-with-next keeps a heading with what follows it, on paper only, marked box or not", () => {
+    expect(decl("[data-print-keep-with-next]", print)).toEqual(["break-after: avoid"]);
+    expect(find("[data-print-keep-with-next]")).toHaveLength(1);
+  });
+
+  it("reach an app's stylesheet: Tailwind passes the card bands and the print rule through", async () => {
+    const css = await compileThemeCss(["w-full"]);
+    for (const size of STACK_SIZES.filter((s) => s > CARD_COLUMNS.from)) expect(css).toContain(`@container seq-table (min-width: 36rem) and (not (min-width: ${size}rem))`);
+    expect(css).toMatch(/\[data-table-box\]\[data-print="table"\] \{\s*container-type: normal;/);
+  });
+});
+
+describe("an unmarked table (v0.52.0 adds, it changes nothing)", () => {
+  it("with the two additions taken out, the generated block is v0.51.0's, byte for byte", () => {
+    const from = block.indexOf(`@container seq-table (min-width: ${CARD_COLUMNS.from}rem)`);
+    const to = block.indexOf("[data-col-window] {");
+    expect(from).toBeGreaterThan(0);
+    expect(to).toBeGreaterThan(from);
+    const without = block.slice(0, from) + block.slice(to);
+    expect(without).toHaveLength(22219);
+    expect(createHash("sha256").update(without).digest("hex")).toBe("d08651b3f62039d7aaa3b25d3fa444dd9bb26663de58f5be9c715f0a6e138a4b");
+    // and every added rule asks for a mark an existing table does not carry
+    for (const r of flattenCss(block.slice(from, to))) expect(r.selector).toMatch(/data-card-columns|data-print/);
   });
 });
 

@@ -20,6 +20,14 @@ import { fileURLToPath } from "node:url";
 export const STACK_SIZES = [30, 40, 45, 61, 76];
 
 /**
+ * Cards in columns (v0.52.0): a stacking table marked `data-card-columns` lays
+ * each card's cells out this many across, from this box width in rem up to the
+ * table's own stack width. A stack width at or under `from` gets no rule: its
+ * table is already a table there.
+ */
+export const CARD_COLUMNS = { from: 36, across: 3 };
+
+/**
  * Column-window presets: `column` is the least width a windowed column is
  * given, `held` the room kept for the columns that always show (the row
  * header, a pinned total) unless the box says otherwise, both in rem. `bands`
@@ -78,6 +86,49 @@ function stackBlock(size) {
   }
 }`;
 }
+
+// A marked table's cards on a box of CARD_COLUMNS.from rem or more: a grid of
+// equal columns sharing the card's own width. The row's name and any cell
+// marked `data-card-span` take the whole card; the actions cell is one of the
+// columns, at the foot of its line. Only ordinary rows: a plain row (an empty
+// state, Show More's control) and a detail row stay one block.
+function cardColumnsBlock(size) {
+  const row = `table[data-stack="${size}"][data-card-columns] > tbody > tr:not([data-stack-row])`;
+  return `@container seq-table (min-width: ${rem(CARD_COLUMNS.from)}) and (not (min-width: ${rem(size)})) {
+  ${row} {
+    display: grid;
+    grid-template-columns: repeat(${CARD_COLUMNS.across}, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+  ${row} > :is([data-stack-cell="headline"], [data-card-span]) {
+    grid-column: 1 / -1;
+  }
+  ${row} > [data-stack-cell="actions"] {
+    align-self: end;
+  }
+}`;
+}
+
+// Print as a table (v0.52.0). Every rule that turns a table into cards, the
+// card columns above included, sits inside a `@container seq-table` query
+// (tests/table-css.test.ts holds that). So a box marked `data-print="table"`
+// stops being a size container on paper: no query finds it, none of those
+// rules applies, and the table prints as the table it is at its stack width
+// and wider, whatever the page's width, with nothing here to keep in step
+// with the card rules. The page's own container-query utilities that read the
+// same box (`@max-[45rem]:…`) stop applying too, which is what a table wants.
+// Screen is untouched: the declaration is inside `@media print`.
+const PRINT_TABLE_CSS = `@media print {
+  [data-table-box][data-print="table"] {
+    container-type: normal;
+  }
+  [data-table-box][data-print="table"] table[data-stack] > :is(tbody, tfoot) > tr {
+    break-inside: avoid;
+  }
+  [data-print-keep-with-next] {
+    break-after: avoid;
+  }
+}`;
 
 const hideOutside = (reach) =>
   `&[data-col-tail*="${reach}"] :is([data-col-offset="-"], [data-col-offset*="${reach}"]),
@@ -149,6 +200,8 @@ export function tableCss() {
   overflow-wrap: anywhere;
 }
 ${STACK_SIZES.map(stackBlock).join("\n")}
+${STACK_SIZES.filter((size) => size > CARD_COLUMNS.from).map(cardColumnsBlock).join("\n")}
+${PRINT_TABLE_CSS}
 [data-col-window] {
   container: seq-cols / inline-size;
   padding-inline-end: var(--col-held, 0px);
