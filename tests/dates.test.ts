@@ -462,6 +462,49 @@ describe("text with no zone is a picked day, in every helper and every machine z
     expect(calendarShortDate("2026-02-31T12:00:00")).toBe("");
   });
 
+  // Third review round: no text without a zone at its end is ever handed to
+  // the engine, so no near-miss shape can name different days on two machines.
+  it("text of any other shape with no zone at its end cannot be read, on any machine", () => {
+    for (const bad of [
+      "2026-12-18t12:00",
+      "2026-12-18  12:00",
+      "2026-12-18 12:00:00 ",
+      " 2026-12-18",
+      "12/18/2026",
+      "12/18/2026 12:00",
+      "Dec 18, 2026",
+      "December 18, 2026 12:00:00",
+      "2026-12-18T12",
+      "soon",
+    ]) {
+      expect(dayKey(bad)).toBe("");
+      expect(shortDate(bad)).toBe("");
+      expect(calendarDayKey(bad)).toBe("");
+      expect(stampDayKey(bad)).toBe("");
+      expect(pickedDayKey(bad)).toBeNull();
+      expect(isCalendarDate(bad)).toBe(false);
+      expect(zoneParts(bad)).toBeNull();
+      expect(pastDue(bad, new Date("2027-06-01T18:00:00Z"))).toBe(false);
+      expect(dueOrPastDue(bad, new Date("2027-06-01T18:00:00Z"))).toBe(false);
+    }
+  });
+
+  it("text that ends with its zone is still an instant, in every spelling of the zone", () => {
+    // All of these are 8:15 p.m. Central on 17 December 2026.
+    for (const zoned of [
+      "2026-12-18T02:15:00Z",
+      "2026-12-18T02:15:00.000z",
+      "2026-12-17T20:15:00-06:00",
+      "2026-12-17T20:15:00-0600",
+      "2026-12-18 02:15:00+00",
+      "Fri, 18 Dec 2026 02:15:00 GMT",
+    ]) {
+      expect(dayKey(zoned)).toBe("2026-12-17");
+      expect(dayKey(zoned, "Pacific/Auckland")).toBe("2026-12-18");
+      expect(pickedDayKey(zoned)).toBeNull();
+    }
+  });
+
   it("a date-time with a space and no zone is its written day on every machine, like the T form", () => {
     for (const text of ["2026-12-18 00:30:00", "2026-12-18 23:59", "2026-12-18 12:00:00.000"]) {
       expect(dayKey(text)).toBe("2026-12-18");

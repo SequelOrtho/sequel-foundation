@@ -63,8 +63,10 @@ export const CENTRAL_TIME_ZONE = "America/Chicago";
  *    calendar ("2026-02-31"), or whose time is not a time of day ("T99:99",
  *    "T24:00"), cannot be read: no day, never overdue.
  *
- * Any other text (a date in words, "12/18/2026") is not for these helpers:
- * the engine reads it in the machine's zone, if at all.
+ * Any other text that does not end with its zone (a date in words,
+ * "12/18/2026", "2026-12-18t12:00", text with a stray space) cannot be read:
+ * it is never handed to the engine, which would place it in the machine's
+ * zone. So no text reads as different days on a server and in a browser.
  */
 export type DateLike = Date | string | number;
 
@@ -87,6 +89,10 @@ const keyOf = (year: number, month: number, day: number) => `${String(year).padS
 const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
 // A date-time with no "Z" and no offset: the day, then a time nobody can place.
 // "T" or a space may separate them ("2026-12-18 00:30:00", as a database prints it).
+// Text that carries its zone ends with "Z", "GMT" / "UTC" (as `toUTCString` writes it)
+// or an offset after a time ("…:00-06:00", "…:00+0530", "…:00+00"); a bare
+// "-18" at the end of a day is not an offset.
+const ZONED_TEXT_END = /(?:\d[zZ]|\d GMT|\d UTC|:\d{2}(?:[.,]\d+)?[+-]\d{2}(?::?\d{2})?)$/;
 const ZONELESS_TIME_TEXT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?$/;
 
 /**
@@ -106,14 +112,20 @@ export function parseCalendarDay(text: string): Date | null {
 
 /**
  * Text with no zone names a day and no moment: that day ("YYYY-MM-DD"), ""
- * when it is not a day on the calendar, and null for anything else (a Date,
- * a number, text with its zone, text of another shape).
+ * when it is not a day on the calendar or is text of any other shape with no
+ * zone at its end, and null for what is not zone-less text (a Date, a number,
+ * text that ends with its zone).
  */
 function zonelessDay(d: DateLike): string | null {
   if (typeof d !== "string") return null;
   if (DAY_TEXT.test(d)) return parseCalendarDay(d) ? d : "";
   const m = ZONELESS_TIME_TEXT.exec(d);
-  if (!m) return null;
+  // Any other text that does not END with its zone ("Z" or an offset) is
+  // unreadable: the engine would place it in the machine's zone, and the same
+  // text would then name different days on a server and in a browser. One
+  // rule for every near-miss ("…t12:00", two spaces, a trailing space, a date
+  // in words), so no shape is left to be found one at a time.
+  if (!m) return ZONED_TEXT_END.test(d) ? null : "";
   // The time is not used, but text whose time is not a time of day ("T99:99",
   // "T24:00") is not a date-time: unreadable, never a guess and never the engine's.
   const timeOfDay = Number(m[2]) <= 23 && Number(m[3]) <= 59 && (m[4] === undefined || Number(m[4]) <= 59);
