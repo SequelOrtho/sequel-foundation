@@ -497,14 +497,8 @@ describe("text with no zone is a picked day, in every helper and every machine z
       "2026-12-17T20:15:00-06:00",
       "2026-12-17T20:15:00-0600",
       "2026-12-18 02:15:00+00",
-      "Fri, 18 Dec 2026 02:15:00 GMT",
-      "Fri, 18 Dec 2026 02:15:00 UTC",
-      // An email-header date, and what Date.prototype.toString() writes (review round 4, F8).
-      "Fri, 18 Dec 2026 02:15:00 +0000",
-      "Thu, 17 Dec 2026 20:15:00 -0600",
-      "Fri Dec 18 2026 02:15:00 GMT+0000 (Coordinated Universal Time)",
-      "Thu Dec 17 2026 20:15:00 GMT-0600 (Central Standard Time)",
-      "Thu Dec 17 2026 20:15:00 GMT-0600",
+      "2026-12-17 20:15:00.5-06",
+      "2026-12-18T07:45:00+05:30",
     ]) {
       expect(dayKey(zoned)).toBe("2026-12-17");
       expect(dayKey(zoned, "Pacific/Auckland")).toBe("2026-12-18");
@@ -524,7 +518,16 @@ describe("text with no zone is a picked day, in every helper and every machine z
       "2026-12-18T24:00:00Z", // not a time of day
       "2026-12-18T12:00:00+99:00", // not an offset
       "2026-12-18T02:15:00Z ", // a stray space
-      "Fri, 18 Dec 2026 02:15:00 CST", // a zone by its letters is not one the engine can be trusted with
+      // What toUTCString(), an email header and toString() write: unreadable on purpose (review round 5).
+      "Fri, 18 Dec 2026 02:15:00 GMT",
+      "Fri, 18 Dec 2026 02:15:00 +0000",
+      "Fri Dec 18 2026 02:15:00 GMT+0000 (Coordinated Universal Time)",
+      "Fri, 18 Dec 2026 02:15:00 CST",
+      // The impossible values the engine would roll over in those shapes.
+      "Fri, 31 Feb 2026 02:15:00 GMT",
+      "Fri, 18 Dec 2026 24:00:00 GMT",
+      "Fri, 18 Dec 2026 02:15:00 +9999",
+      "Fri Feb 31 2026 02:15:00 GMT+0000",
     ]) {
       expect(dayKey(bad), bad).toBe("");
       expect(shortDate(bad), bad).toBe("");
@@ -536,11 +539,11 @@ describe("text with no zone is a picked day, in every helper and every machine z
     }
   });
 
-  it("a Date written out and read back is the same moment", () => {
+  it("a Date is handed over as itself or as toISOString(): its other written forms are unreadable", () => {
     const at = new Date("2026-12-18T02:15:00Z");
-    for (const written of [String(at), at.toString(), at.toUTCString(), at.toISOString()]) {
-      expect(dayTimeKey(written), written).toBe(dayTimeKey(at));
-    }
+    expect(dayTimeKey(at.toISOString())).toBe(dayTimeKey(at));
+    expect(dayTimeKey(JSON.parse(JSON.stringify(at)))).toBe(dayTimeKey(at));
+    for (const written of [String(at), at.toUTCString(), at.toLocaleString("en-US")]) expect(dayTimeKey(written), written).toBe("");
   });
 
   it("a date-time with a space and no zone is its written day on every machine, like the T form", () => {

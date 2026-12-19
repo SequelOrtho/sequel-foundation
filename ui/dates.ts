@@ -63,17 +63,18 @@ export const CENTRAL_TIME_ZONE = "America/Chicago";
  *    calendar ("2026-02-31"), or whose time is not a time of day ("T99:99",
  *    "T24:00"), cannot be read: no day, never overdue.
  *
- * Text that carries its zone is an instant in four whole shapes only: ISO
- * ("2026-12-18T02:15:00Z", "…-06:00", "…+0530", a space for the "T"), what
- * `toUTCString()` writes ("Fri, 18 Dec 2026 02:15:00 GMT"), an email-header
- * date ("Fri, 18 Dec 2026 02:15:00 +0000") and what `toString()` writes
- * ("Fri Dec 18 2026 02:15:00 GMT+0000 (…)").
+ * Text that carries its zone is an instant in one whole shape only, ISO:
+ * "2026-12-18T02:15:00Z", "…-06:00", "…+0530" (a space may stand for the
+ * "T"); it is what `toISOString()`, JSON and a database write.
  *
- * Any other text (a date in words, "12/18/2026", "2026-12-18t12:00", text
- * with a stray space, text that only ends like a zone such as "1Z") cannot be
- * read: it is never handed to the engine, which would place it in the
- * machine's zone or guess a date from it. So no text reads as different days
- * on a server and in a browser.
+ * Any other text cannot be read: a date in words, "12/18/2026",
+ * "2026-12-18t12:00", text with a stray space, text that only ends like a
+ * zone ("1Z"), and what `toString()`, `toUTCString()` or an email header
+ * write ("Fri, 18 Dec 2026 02:15:00 GMT"). Hand those over as a Date or as
+ * `toISOString()`. No text is ever handed to the engine to parse, which
+ * would place it in the machine's zone, roll an impossible day over or read
+ * it differently from one engine to the next. So no text reads as different
+ * days on a server and in a browser.
  */
 export type DateLike = Date | string | number;
 
@@ -96,38 +97,32 @@ const keyOf = (year: number, month: number, day: number) => `${String(year).padS
 const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
 // A date-time with no "Z" and no offset: the day, then a time nobody can place.
 // "T" or a space may separate them ("2026-12-18 00:30:00", as a database prints it).
-// Text that carries its zone is an instant only in one of four whole shapes;
-// text that merely ENDS like one ("1Z", "soon 5Z") is unreadable, never handed
-// to the engine to guess a date from.
-//  1. ISO: day, "T" or a space, time, then "Z" or an offset ("-06:00", "+0530", "+00").
+// Text that carries its zone is an instant in ONE whole shape only, ISO: a
+// day, "T" or a space, a time, then "Z" or an offset ("-06:00", "+0530",
+// "+00"). Every field is range-checked here and the text is rebuilt before
+// the engine sees it, so the engine never parses free text: text that only
+// ends like a zone ("1Z"), and what `toString()`, `toUTCString()` or an email
+// header write, are unreadable on purpose (the engine reads those leniently,
+// rolling "31 Feb" over, and each engine in its own way).
 const ISO_ZONED_TEXT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(?:[zZ]|([+-])(\d{2})(?::?(\d{2}))?)$/;
-//  2. `toUTCString()`: "Fri, 18 Dec 2026 02:15:00 GMT" (or "UTC").
-//  3. An email-header date (RFC 2822): "Fri, 18 Dec 2026 02:15:00 +0000".
-//  4. `toString()`: "Fri Dec 18 2026 02:15:00 GMT+0000 (Coordinated Universal Time)".
-const WRITTEN_ZONED_TEXT = [
-  /^[A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})$/,
-  /^[A-Za-z]{3} [A-Za-z]{3} \d{2} \d{4} \d{2}:\d{2}:\d{2} GMT[+-]\d{4}(?: \([^()]*\))?$/,
-];
 
 /**
- * Text that carries its zone, as the moment it names; an unreadable Date when
- * it is not one of the four shapes above, or its day or time is not real. ISO
- * text is rebuilt in the one spelling every engine reads the same way (a "T",
- * "Z" or "+hh:mm"), so a lower-case "z", a space or a short offset never
- * depends on the engine.
+ * ISO text that carries its zone, as the moment it names; an unreadable Date
+ * for any other text, or when its day, time or offset is not real. The text
+ * is rebuilt in the one spelling every engine reads the same way (a "T", "Z"
+ * or "+hh:mm"), so a lower-case "z", a space or a short offset never depends
+ * on the engine.
  */
 function zonedInstant(text: string): Date {
   const m = ISO_ZONED_TEXT.exec(text);
-  if (m) {
-    const [hour, minute, second, offHour, offMinute] = [m[2], m[3], m[4] ?? "00", m[7], m[8] ?? "00"];
-    const real = parseCalendarDay(m[1]) && Number(hour) <= 23 && Number(minute) <= 59 && Number(second) <= 59;
-    const offsetReal = m[6] === undefined || (Number(offHour) <= 23 && Number(offMinute) <= 59);
-    if (!real || !offsetReal) return new Date(NaN);
-    const fraction = m[5] ? `.${m[5].slice(0, 3).padEnd(3, "0")}` : "";
-    const zone = m[6] === undefined ? "Z" : `${m[6]}${offHour}:${offMinute}`;
-    return new Date(`${m[1]}T${hour}:${minute}:${second}${fraction}${zone}`);
-  }
-  return WRITTEN_ZONED_TEXT.some((shape) => shape.test(text)) ? new Date(text) : new Date(NaN);
+  if (!m) return new Date(NaN);
+  const [hour, minute, second, offHour, offMinute] = [m[2], m[3], m[4] ?? "00", m[7], m[8] ?? "00"];
+  const real = parseCalendarDay(m[1]) && Number(hour) <= 23 && Number(minute) <= 59 && Number(second) <= 59;
+  const offsetReal = m[6] === undefined || (Number(offHour) <= 23 && Number(offMinute) <= 59);
+  if (!real || !offsetReal) return new Date(NaN);
+  const fraction = m[5] ? `.${m[5].slice(0, 3).padEnd(3, "0")}` : "";
+  const zone = m[6] === undefined ? "Z" : `${m[6]}${offHour}:${offMinute}`;
+  return new Date(`${m[1]}T${hour}:${minute}:${second}${fraction}${zone}`);
 }
 const ZONELESS_TIME_TEXT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?$/;
 
@@ -156,8 +151,8 @@ function zonelessDay(d: DateLike): string | null {
   if (typeof d !== "string") return null;
   if (DAY_TEXT.test(d)) return parseCalendarDay(d) ? d : "";
   const m = ZONELESS_TIME_TEXT.exec(d);
-  // Any other text is an instant only when the whole of it is one of the
-  // zoned shapes (`zonedInstant`); everything else is unreadable: the engine
+  // Any other text is an instant only when the whole of it is ISO text with
+  // its zone (`zonedInstant`); everything else is unreadable: the engine
   // would place it in the machine's zone, or guess a date from text that only
   // ends like a zone ("1Z"). One rule for every near-miss ("…t12:00", two
   // spaces, a trailing space, a date in words), so no shape is left to be
