@@ -22,10 +22,11 @@ name: Review gate
 
 on:
   pull_request_target:
-    # Only pull requests into the default branch: this event runs the workflow
-    # file of the pull request's BASE branch. In a repository whose default
-    # branch is not main, this line names that branch (the one edit a copy of
-    # this file may need).
+    # Only pull requests into the default branch. This event runs the workflow
+    # file of the repository's default branch (since 2025-12-08 always the
+    # default branch, whatever the pull request's base), never the pull
+    # request's own copy. In a repository whose default branch is not main,
+    # this line names that branch (the one edit a copy of this file may need).
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
   issue_comment:
