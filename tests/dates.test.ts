@@ -9,6 +9,7 @@ import {
   calendarShortDate,
   CENTRAL_TIME_ZONE,
   clockFor,
+  dateCacheSizesForTests,
   dateTimeWords,
   dayKey,
   dayStart,
@@ -24,6 +25,7 @@ import {
   monthKey,
   parseCalendarDay,
   pastDue,
+  pickedDayKey,
   shortDate,
   sinceAnchor,
   stampDayKey,
@@ -346,6 +348,143 @@ describe("the instant a day begins", () => {
       expect(dayKey(s, "America/Santiago")).toBe(key);
       expect(dayKey(new Date(s.getTime() - 1), "America/Santiago")).toBe(addCalendarDays(key, -1));
     }
+  });
+});
+
+// Independent review of v0.53.0, F1 and F2. Text with no zone names a day and
+// no moment. Before the fix the engine read "2026-12-18" as UTC midnight (the
+// 17th in Central) and "2026-12-17T12:00:00" in the machine's own zone.
+describe("text with no zone is a picked day, in every helper and every machine zone", () => {
+  const realTz = process.env.TZ;
+  afterEach(() => {
+    if (realTz === undefined) delete process.env.TZ;
+    else process.env.TZ = realTz;
+  });
+  const MACHINES = ["UTC", "America/Chicago", "Pacific/Auckland", "Pacific/Pago_Pago"];
+
+  it.each(MACHINES)("the instant helpers answer that day, never the day before, with the machine in %s", (tz) => {
+    process.env.TZ = tz;
+    for (const zone of [undefined, "UTC", AUCKLAND, "America/Los_Angeles"]) {
+      expect(dayKey("2026-12-18", zone)).toBe("2026-12-18");
+      expect(monthKey("2027-01-01", zone)).toBe("2027-01");
+      expect(yearOf("2027-01-01", zone)).toBe(2027);
+      expect(shortDate("2026-12-18", zone)).toBe("12/18/2026");
+      expect(longDate("2026-12-18", zone)).toBe("December 18, 2026");
+      expect(zoneParts("2026-12-18", zone)).toEqual({ year: 2026, month: 12, day: 18, hour: 0, minute: 0, second: 0 });
+      expect(stampDayKey("2026-12-18", zone)).toBe("2026-12-18");
+      expect(stampLongDate("2026-12-18", zone)).toBe("December 18, 2026");
+    }
+  });
+
+  it.each(MACHINES)("a helper that also gives a time of day gives the day alone, with the machine in %s", (tz) => {
+    process.env.TZ = tz;
+    expect(dayTimeKey("2026-12-18")).toBe("2026-12-18");
+    expect(dayTimeSecondsKey("2026-12-18")).toBe("2026-12-18");
+    expect(dateTimeWords("2026-12-18")).toBe("Dec 18, 2026");
+    expect(dayTimeKey("2026-12-17T12:00:00")).toBe("2026-12-17");
+    expect(dateTimeWords("2026-12-17T12:00:00", AUCKLAND)).toBe("Dec 17, 2026");
+  });
+
+  it.each(MACHINES)("a date-time with no Z and no offset is its date part, with the machine in %s", (tz) => {
+    process.env.TZ = tz;
+    for (const text of ["2026-12-17T12:00", "2026-12-17T12:00:00", "2026-12-17T12:00:00.000", "2026-12-17T00:00:00", "2026-12-17T23:59:59", "2026-12-17T13:00:00", "2026-12-17T11:00:00"]) {
+      expect(dayKey(text)).toBe("2026-12-17");
+      expect(dayKey(text, AUCKLAND)).toBe("2026-12-17");
+      expect(shortDate(text)).toBe("12/17/2026");
+      expect(longDate(text)).toBe("December 17, 2026");
+      expect(calendarDayKey(text)).toBe("2026-12-17");
+      expect(calendarShortDate(text)).toBe("12/17/2026");
+      expect(calendarLongDate(text)).toBe("December 17, 2026");
+      expect(isCalendarDate(text)).toBe(true);
+      expect(stampDayKey(text)).toBe("2026-12-17");
+      expect(stampMonthKey(text)).toBe("2026-12");
+      expect(stampYear(text)).toBe(2026);
+      expect(pastDue(text, utc("2026-12-18T05:59:59Z"))).toBe(false);
+      expect(pastDue(text, utc("2026-12-18T06:00:00Z"))).toBe(true);
+      expect(dayStartOf(text).toISOString()).toBe("2026-12-17T06:00:00.000Z");
+    }
+  });
+
+  it.each(MACHINES)("text that carries its zone is still an instant, with the machine in %s", (tz) => {
+    process.env.TZ = tz;
+    expect(dayKey("2026-12-18T02:15:00Z")).toBe("2026-12-17");
+    expect(dayKey("2026-12-18T02:15:00+00:00")).toBe("2026-12-17");
+    expect(dayKey("2026-12-17T23:15:00-06:00")).toBe("2026-12-17");
+    expect(dayKey("2026-12-18T00:00:00.000Z")).toBe("2026-12-17"); // an instant helper reads an instant
+    expect(dayTimeKey("2026-12-18T02:15:00Z")).toBe("2026-12-17 20:15");
+    expect(dateTimeWords("2026-12-18T02:15:00Z")).toBe("Dec 17, 2026, 8:15 PM CST");
+  });
+
+  it.each(MACHINES)("pickedDayKey: text with no zone, or exactly UTC midnight however it is held, with the machine in %s", (tz) => {
+    process.env.TZ = tz;
+    expect(pickedDayKey("2026-07-14")).toBe("2026-07-14");
+    expect(pickedDayKey("2026-12-17T12:00:00")).toBe("2026-12-17");
+    expect(pickedDayKey(new Date("2026-07-14"))).toBe("2026-07-14");
+    expect(pickedDayKey(Date.UTC(2026, 6, 14))).toBe("2026-07-14");
+    expect(pickedDayKey("2026-07-14T00:00:00.000Z")).toBe("2026-07-14");
+    expect(pickedDayKey("2026-12-18T02:15:00Z")).toBeNull();
+    expect(pickedDayKey(utc("2026-12-18T02:15:00Z"))).toBeNull();
+    expect(pickedDayKey(utc("2026-12-18T02:15:00Z").getTime())).toBeNull();
+    expect(pickedDayKey(new Date(Number.NaN))).toBeNull();
+    expect(pickedDayKey("soon")).toBeNull();
+  });
+
+  it("text of that shape that is not a day on the calendar cannot be read, and is never rolled over", () => {
+    for (const bad of ["2026-02-31", "2026-02-31T12:00:00", "2026-13-01T08:00"]) {
+      expect(dayKey(bad)).toBe("");
+      expect(shortDate(bad)).toBe("");
+      expect(longDate(bad)).toBe("");
+      expect(dateTimeWords(bad)).toBe("");
+      expect(zoneParts(bad)).toBeNull();
+      expect(yearOf(bad)).toBeNaN();
+      expect(isCalendarDate(bad)).toBe(false);
+      expect(pickedDayKey(bad)).toBeNull();
+      expect(stampDayKey(bad)).toBe("");
+    }
+    expect(dayTimeKey("2026-02-31T12:00:00")).toBe("");
+    expect(calendarDayKey("2026-02-31T12:00:00")).toBe("");
+    expect(calendarShortDate("2026-02-31T12:00:00")).toBe("");
+  });
+});
+
+// Independent review of v0.53.0, F3: a zone name can come from a viewer.
+describe("the zone caches stay bounded", () => {
+  it("an unknown zone name is never remembered", () => {
+    expect(isValidTimeZone("America/Chicago")).toBe(true);
+    const before = dateCacheSizesForTests();
+    for (let i = 0; i < 2000; i++) {
+      expect(isValidTimeZone(`Mars/Crater_${i}`)).toBe(false);
+      expect(dayKey("2027-01-01T03:00:00.000Z", `Nowhere/Place${i}`)).toBe("2026-12-31"); // Central
+    }
+    const after = dateCacheSizesForTests();
+    expect(after.zones).toBe(before.zones);
+    expect(after.formatters).toBe(before.formatters);
+  });
+
+  it("known zones, spelled every which way, stop being remembered at the cap and still answer", () => {
+    const spellings = new Set<string>();
+    const names = ["America/Chicago", "America/Los_Angeles", "Pacific/Auckland", "Europe/London", "Asia/Kolkata", "America/New_York"];
+    for (const name of names) {
+      // Zone names match in any letter case: 2^n spellings of each are all "valid".
+      for (let mask = 0; mask < 256; mask++) {
+        let i = 0;
+        spellings.add(name.replace(/[A-Za-z]/g, (c) => (i < 8 && (mask >> i++) & 1 ? c.toUpperCase() : c.toLowerCase())));
+      }
+    }
+    const valid = [...spellings].filter((tz) => isValidTimeZone(tz));
+    const { zonesMax, formattersMax } = dateCacheSizesForTests();
+    expect(valid.length).toBeGreaterThan(zonesMax); // the runtime accepts them, or this test proves nothing
+    expect(valid.length * 3).toBeGreaterThan(formattersMax);
+    for (const tz of valid) {
+      // 10:30 UTC on 1 January is 1 January in all six zones.
+      expect(dayKey("2027-01-01T10:30:00.000Z", tz)).toBe("2027-01-01");
+      expect(shortDate("2027-01-01T10:30:00.000Z", tz)).toBe("1/1/2027");
+      expect(longDate("2027-01-01T10:30:00.000Z", tz)).toBe("January 1, 2027");
+    }
+    const sizes = dateCacheSizesForTests();
+    expect(sizes.zones).toBeLessThanOrEqual(zonesMax);
+    expect(sizes.formatters).toBeLessThanOrEqual(formattersMax);
+    expect(dayKey("2027-01-01T03:00:00.000Z")).toBe("2026-12-31"); // Central still answers past the cap
   });
 });
 

@@ -20,6 +20,16 @@
 // by `isCalendarDate`: exactly UTC midnight is a picked day, anything else an
 // instant. The `stamp*` helpers read such a field.
 //
+// TEXT WITH NO ZONE is a picked day, in every helper here. "2026-12-18" and
+// a date-time written with no "Z" and no offset ("2026-12-18T12:00:00", a
+// picked day dressed up with a time) say which day and not which moment: the
+// engine would read the first as UTC midnight (the evening before in Central)
+// and the second in the machine's own zone (one day on the server, another on
+// a device). So such text is read as the day it names, its time of day
+// ignored, and is never handed to `new Date`. Text that carries its zone
+// ("…Z", "…-06:00") is an instant. `pickedDayKey` is the one rule for "is
+// this value a picked day": text with no zone, or exactly UTC midnight.
+//
 // "Now" is always an instant. Compared with a calendar date it is first read
 // in the zone (`dayKey`, `wallClock`), so a deadline turns at the zone's
 // midnight, not at 6 or 7 p.m. Central the evening before.
@@ -37,7 +47,23 @@
 /** The family's zone: every hub is worked in Central time. */
 export const CENTRAL_TIME_ZONE = "America/Chicago";
 
-/** A Date, an ISO timestamp or "YYYY-MM-DD" string, or epoch milliseconds. */
+/**
+ * A Date, epoch milliseconds, or ISO text. Text is read by what it says:
+ *
+ *  - with its zone ("2026-12-18T02:15:00Z", "…-06:00"): an INSTANT;
+ *  - with no zone ("2026-12-18", or "2026-12-18T12:00" / "…T12:00:00" /
+ *    "…T12:00:00.000"): a PICKED DAY, the day it names, in every helper. An
+ *    instant helper handed such text answers that day and never the day
+ *    before: `dayKey("2026-12-18")` is "2026-12-18" in any zone, `shortDate`
+ *    "12/18/2026", and the helpers that also give a time of day give the day
+ *    alone (`dayTimeKey("2026-12-18")` is "2026-12-18", `dateTimeWords`
+ *    "Dec 18, 2026"): no time is invented and a written one is not trusted.
+ *    Text of that shape that is not a day on the calendar ("2026-02-31")
+ *    cannot be read.
+ *
+ * Any other text (a date in words, "12/18/2026") is not for these helpers:
+ * the engine reads it in the machine's zone, if at all.
+ */
 export type DateLike = Date | string | number;
 
 export interface ZoneParts {
@@ -53,14 +79,60 @@ export interface ZoneParts {
 
 const DAY_MS = 86_400_000;
 const pad2 = (n: number) => String(n).padStart(2, "0");
-const asDate = (d: DateLike): Date => (d instanceof Date ? d : new Date(d));
 const readable = (d: Date) => !Number.isNaN(d.getTime());
+const keyOf = (year: number, month: number, day: number) => `${String(year).padStart(4, "0")}-${pad2(month)}-${pad2(day)}`;
+
+const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
+// A date-time with no "Z" and no offset: the day, then a time nobody can place.
+const ZONELESS_TIME_TEXT = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?$/;
+
+/**
+ * "YYYY-MM-DD" as a calendar date (a Date at UTC midnight), or null when the
+ * text is not a day on the calendar: "2026-02-31" is refused, where the
+ * engine would roll it over to 3 March.
+ */
+export function parseCalendarDay(text: string): Date | null {
+  const m = DAY_TEXT.exec(text);
+  if (!m) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const at = new Date(Date.UTC(year, month - 1, day));
+  at.setUTCFullYear(year); // years 0 to 99 are not the 1900s
+  const real = at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
+  return real ? at : null;
+}
+
+/**
+ * Text with no zone names a day and no moment: that day ("YYYY-MM-DD"), ""
+ * when it is not a day on the calendar, and null for anything else (a Date,
+ * a number, text with its zone, text of another shape).
+ */
+function zonelessDay(d: DateLike): string | null {
+  if (typeof d !== "string") return null;
+  const day = DAY_TEXT.test(d) ? d : ZONELESS_TIME_TEXT.exec(d)?.[1];
+  if (day === undefined) return null;
+  return parseCalendarDay(day) ? day : "";
+}
+
+// Text with no zone never reaches `new Date`: it becomes its day at UTC
+// midnight (a calendar date), or an unreadable date.
+const asDate = (d: DateLike): Date => {
+  if (d instanceof Date) return d;
+  const day = zonelessDay(d);
+  if (day === null) return new Date(d);
+  return (day && parseCalendarDay(day)) || new Date(Number.NaN);
+};
 
 // ---------------------------------------------------------------------------
 // The zone
 // ---------------------------------------------------------------------------
 
-const validity = new Map<string, boolean>();
+// Only zones the runtime knows are remembered, and only so many: the name can
+// come from a viewer (a cookie), an unknown name is never kept, and a known
+// one can be spelled in any letter case, so both caches stop growing at a cap
+// and answer without remembering past it.
+const ZONE_CACHE_MAX = 128;
+const FORMATTER_CACHE_MAX = 512;
+const knownZones = new Set<string>();
 // IANA names only ("America/Chicago", "UTC"). A fixed offset ("-06:00") is
 // refused: an offset never changes, so it would silently ignore daylight time.
 const IANA_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/;
@@ -68,17 +140,14 @@ const IANA_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/;
 /** True for a zone name the runtime's tz database knows ("America/Chicago"). */
 export function isValidTimeZone(tz: unknown): tz is string {
   if (typeof tz !== "string" || tz.length > 64 || !IANA_NAME.test(tz)) return false;
-  const cached = validity.get(tz);
-  if (cached !== undefined) return cached;
-  let ok = false;
+  if (knownZones.has(tz)) return true;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    ok = true;
   } catch {
-    ok = false;
+    return false;
   }
-  validity.set(tz, ok);
-  return ok;
+  if (knownZones.size < ZONE_CACHE_MAX) knownZones.add(tz);
+  return true;
 }
 
 /** The zone a helper reads in: `tz` when the runtime knows it, else Central. */
@@ -92,9 +161,14 @@ function formatter(kind: string, tz: string, options: Intl.DateTimeFormatOptions
   let f = formatters.get(key);
   if (!f) {
     f = new Intl.DateTimeFormat("en-US", { ...options, timeZone: tz });
-    formatters.set(key, f);
+    if (formatters.size < FORMATTER_CACHE_MAX) formatters.set(key, f);
   }
   return f;
+}
+
+/** FOR TESTS ONLY: how many entries the zone and formatter caches hold, and their caps. Nothing in a hub reads this. */
+export function dateCacheSizesForTests(): { zones: number; zonesMax: number; formatters: number; formattersMax: number } {
+  return { zones: knownZones.size, zonesMax: ZONE_CACHE_MAX, formatters: formatters.size, formattersMax: FORMATTER_CACHE_MAX };
 }
 
 const CLOCK: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
@@ -105,9 +179,16 @@ const tidy = (s: string) => s.replace(/[\u202f\u00a0]/g, " ");
 
 /**
  * An INSTANT's wall-clock parts in the zone, whatever the machine's zone.
- * Null for a date that cannot be read.
+ * Null for a date that cannot be read. Text with no zone is a picked day (see
+ * `DateLike`): its own year, month and day in any zone, at 00:00:00, since a
+ * day has no time of its own.
  */
 export function zoneParts(at: DateLike, timeZone?: string): ZoneParts | null {
+  const picked = zonelessDay(at);
+  if (picked !== null) {
+    const c = parseCalendarDay(picked);
+    return c ? { year: c.getUTCFullYear(), month: c.getUTCMonth() + 1, day: c.getUTCDate(), hour: 0, minute: 0, second: 0 } : null;
+  }
   const d = asDate(at);
   if (!readable(d)) return null;
   const out: Record<string, number> = {};
@@ -115,13 +196,11 @@ export function zoneParts(at: DateLike, timeZone?: string): ZoneParts | null {
   return { year: out.year, month: out.month, day: out.day, hour: out.hour % 24, minute: out.minute, second: out.second };
 }
 
-const keyOf = (year: number, month: number, day: number) => `${String(year).padStart(4, "0")}-${pad2(month)}-${pad2(day)}`;
-
 // ---------------------------------------------------------------------------
 // An INSTANT's day, month and year in the zone
 // ---------------------------------------------------------------------------
 
-/** An INSTANT's day in the zone, "YYYY-MM-DD": two of these compare as plain strings. "" for a date that cannot be read. */
+/** An INSTANT's day in the zone, "YYYY-MM-DD": two of these compare as plain strings. "" for a date that cannot be read. Text with no zone is its own day, in any zone (see `DateLike`). */
 export function dayKey(at: DateLike, timeZone?: string): string {
   const p = zoneParts(at, timeZone);
   return p ? keyOf(p.year, p.month, p.day) : "";
@@ -137,14 +216,18 @@ export function yearOf(at: DateLike, timeZone?: string): number {
   return zoneParts(at, timeZone)?.year ?? Number.NaN;
 }
 
-/** An INSTANT's day and time in the zone, "YYYY-MM-DD HH:MM" (24-hour). */
+/** An INSTANT's day and time in the zone, "YYYY-MM-DD HH:MM" (24-hour). Text with no zone is a picked day and gives the day alone, "YYYY-MM-DD": no time is invented. */
 export function dayTimeKey(at: DateLike, timeZone?: string): string {
+  const picked = zonelessDay(at);
+  if (picked !== null) return picked;
   const p = zoneParts(at, timeZone);
   return p ? `${keyOf(p.year, p.month, p.day)} ${pad2(p.hour)}:${pad2(p.minute)}` : "";
 }
 
-/** The same with seconds, "YYYY-MM-DD HH:MM:SS" (an audit trail). */
+/** The same with seconds, "YYYY-MM-DD HH:MM:SS" (an audit trail). Text with no zone gives the day alone, as `dayTimeKey` does. */
 export function dayTimeSecondsKey(at: DateLike, timeZone?: string): string {
+  const picked = zonelessDay(at);
+  if (picked !== null) return picked;
   const p = zoneParts(at, timeZone);
   return p ? `${dayTimeKey(at, timeZone)}:${pad2(p.second)}` : "";
 }
@@ -167,27 +250,28 @@ export function todayInputValue(now: Date = new Date(), timeZone?: string): stri
 // A CALENDAR DATE, through no zone
 // ---------------------------------------------------------------------------
 
-const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/** A picked day, kept at exactly UTC midnight. Anything else is an instant. */
+/**
+ * A picked day: kept at exactly UTC midnight, or written as text with no zone
+ * ("2026-12-18", "2026-12-18T12:00:00"). Anything else is an instant.
+ */
 export function isCalendarDate(d: DateLike): boolean {
+  const picked = zonelessDay(d);
+  if (picked !== null) return picked !== "";
   const at = asDate(d);
   return readable(at) && at.getTime() % DAY_MS === 0;
 }
 
 /**
- * "YYYY-MM-DD" as a calendar date (a Date at UTC midnight), or null when the
- * text is not a day on the calendar: "2026-02-31" is refused, where the
- * engine would roll it over to 3 March.
+ * The ONE rule for "is this value a picked day, and which": its day,
+ * "YYYY-MM-DD", when the value is text with no zone ("2026-12-18", or
+ * "2026-12-18T12:00:00" with no "Z" and no offset, whose date part is the
+ * day) or sits at exactly UTC midnight (a Date, epoch milliseconds, or text
+ * with its zone); null for an instant and for a date that cannot be read.
+ * The answer is the same on a server and on every device. The `stamp*`
+ * helpers and `ApprovedBadge` read a field that may hold either kind with it.
  */
-export function parseCalendarDay(text: string): Date | null {
-  const m = DAY_TEXT.exec(text);
-  if (!m) return null;
-  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const at = new Date(Date.UTC(year, month - 1, day));
-  at.setUTCFullYear(year); // years 0 to 99 are not the 1900s
-  const real = at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
-  return real ? at : null;
+export function pickedDayKey(d: DateLike): string | null {
+  return isCalendarDate(d) ? calendarDayKey(d) : null;
 }
 
 /** True for "YYYY-MM-DD" text that names a day on the calendar. */
@@ -197,11 +281,14 @@ export function isCalendarDay(text: unknown): text is string {
 
 /**
  * A CALENDAR DATE as "YYYY-MM-DD": its own day, through no zone. Takes the
- * date box's own text, an ISO timestamp, or a Date kept at UTC midnight (or
- * noon). "" for a date that cannot be read.
+ * date box's own text, a date-time with no zone (its date part), an ISO
+ * timestamp, or a Date kept at UTC midnight (or noon). "" for a date that
+ * cannot be read.
  */
 export function calendarDayKey(d: DateLike): string {
   if (typeof d === "string" && DAY_TEXT.test(d)) return d;
+  const picked = zonelessDay(d);
+  if (picked !== null) return picked;
   const at = asDate(d);
   return readable(at) ? keyOf(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate()) : "";
 }
@@ -370,7 +457,7 @@ export function dayStartOf(day: DateLike, timeZone?: string): Date {
 
 /** A field that holds either kind: a picked day as written, an instant's day in the zone. */
 export function stampDayKey(d: DateLike, timeZone?: string): string {
-  return isCalendarDate(d) ? calendarDayKey(d) : dayKey(d, timeZone);
+  return pickedDayKey(d) ?? dayKey(d, timeZone);
 }
 
 /** The month, "YYYY-MM", of a field that holds either kind. */
@@ -396,31 +483,32 @@ const inWords = (kind: string, options: Intl.DateTimeFormatOptions, d: DateLike,
   const at = asDate(d);
   return readable(at) ? tidy(formatter(kind, tz, options).format(at)) : "";
 };
-const calendarInstant = (d: DateLike): DateLike => (typeof d === "string" && DAY_TEXT.test(d) ? `${d}T00:00:00.000Z` : d);
+const DAY_WORDS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
 
-/** An INSTANT as a letter writes a date: "December 18, 2026", its day in the zone. */
+/** An INSTANT as a letter writes a date: "December 18, 2026", its day in the zone. Text with no zone is its own day (see `DateLike`). */
 export function longDate(at: DateLike, timeZone?: string): string {
-  return inWords("long", LONG, at, zoneOrCentral(timeZone));
+  return inWords("long", LONG, at, zonelessDay(at) !== null ? "UTC" : zoneOrCentral(timeZone));
 }
 
-/** An INSTANT's day in the zone in figures, "12/18/2026" (US order, whatever the device's language). */
+/** An INSTANT's day in the zone in figures, "12/18/2026" (US order, whatever the device's language). Text with no zone is its own day (see `DateLike`). */
 export function shortDate(at: DateLike, timeZone?: string): string {
-  return inWords("short", SHORT, at, zoneOrCentral(timeZone));
+  return inWords("short", SHORT, at, zonelessDay(at) !== null ? "UTC" : zoneOrCentral(timeZone));
 }
 
-/** An INSTANT as a date and time with the zone named: "Dec 31, 2026, 7:30 PM CST". */
+/** An INSTANT as a date and time with the zone named: "Dec 31, 2026, 7:30 PM CST". Text with no zone is a picked day and gives the day alone, "Dec 18, 2026": no time or zone is invented. */
 export function dateTimeWords(at: DateLike, timeZone?: string): string {
+  if (zonelessDay(at) !== null) return inWords("day-words", DAY_WORDS, at, "UTC");
   return inWords("words", WORDS, at, zoneOrCentral(timeZone));
 }
 
 /** A CALENDAR DATE as a letter writes it, its own day: "December 18, 2026". */
 export function calendarLongDate(d: DateLike): string {
-  return inWords("long", LONG, calendarInstant(d), "UTC");
+  return inWords("long", LONG, d, "UTC");
 }
 
 /** A CALENDAR DATE in figures, its own day: "12/18/2026". */
 export function calendarShortDate(d: DateLike): string {
-  return inWords("short", SHORT, calendarInstant(d), "UTC");
+  return inWords("short", SHORT, d, "UTC");
 }
 
 /** A field that holds either kind, as a letter writes it. */

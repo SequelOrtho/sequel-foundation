@@ -22,10 +22,15 @@
 // hydration mismatch), and two people in two zones read two dates. Pass
 // `timeZone` to show another zone's day (a hub whose owner ruled that moments
 // follow the viewer's zone); hand it a value the server and the browser agree
-// on. A picked day handed over as its own text, "YYYY-MM-DD", is a calendar
-// date and is shown as written, through no zone.
+// on. A picked day is a calendar date and is shown as written, through no zone,
+// however it arrives (`pickedDayKey`, the date module's one rule): its own
+// text, "YYYY-MM-DD"; a date-time with no "Z" and no offset
+// ("2026-12-17T12:00:00": its date part, never parsed in the machine's zone,
+// which gave the server one day and a far-east browser another); or a value
+// at exactly UTC midnight (`new Date("2026-07-14")`). Anything else is an
+// instant.
 
-import { calendarShortDate, isCalendarDay, shortDate } from "./dates";
+import { calendarShortDate, pickedDayKey, shortDate } from "./dates";
 
 export function CheckCircle() {
   return (
@@ -43,13 +48,14 @@ export function ApprovedBadge({
   label = "Approved",
   timeZone,
 }: {
-  /** The moment of approval (a Date, an ISO timestamp, epoch ms), or a picked day as "YYYY-MM-DD". */
+  /** The moment of approval (a Date, an ISO timestamp with its zone, epoch ms), or a picked day: "YYYY-MM-DD", a date-time with no zone, or a value at exactly UTC midnight. */
   approvedAt: string | number | Date;
   label?: string;
   /** IANA zone the moment's day is read in. Default Central (America/Chicago). */
   timeZone?: string;
 }) {
-  const day = isCalendarDay(approvedAt) ? calendarShortDate(approvedAt) : shortDate(approvedAt, timeZone);
+  const picked = pickedDayKey(approvedAt);
+  const day = picked ? calendarShortDate(picked) : shortDate(approvedAt, timeZone);
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-600 bg-emerald-100 px-2 py-px text-[11px] dark:border-emerald-500 dark:bg-emerald-900/40 font-medium text-emerald-800 dark:text-emerald-300">
       <CheckCircle />
