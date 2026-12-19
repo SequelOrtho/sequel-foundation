@@ -15,6 +15,9 @@ sequel-foundation").
   `tests/review-gate.test.ts`. Every rule fails closed: what can't be read is a reason for red.
 - The workflow hubs call: [`.github/workflows/review-gate.yml`](../.github/workflows/review-gate.yml).
 - The file a hub copies: [`review-gate/caller.yml`](../review-gate/caller.yml).
+- This repository's own caller, for its own pull requests (since v0.53.1):
+  [`.github/workflows/review-gate-self.yml`](../.github/workflows/review-gate-self.yml). Below,
+  "The foundation's own pull requests".
 
 ## Adding it to a hub
 
@@ -72,7 +75,53 @@ The caller runs on `pull_request_target` (pull requests into the default branch)
 comments, so the hub's default branch decides which copy runs, and the called workflow checks out
 `sequel-foundation` only, at the commit of the release the hub pinned. No code from the hub or from
 a pull request runs, and the job's token can write commit statuses and nothing else. Never add a
-step, a checkout, an install or a `workflow_dispatch` trigger to the caller.
+step, a checkout, an install or a `workflow_dispatch` trigger to the caller, and never a `cache:` to
+the called workflow's setup step: a cache restored on `pull_request_target` can be one that a pull
+request's own run wrote.
+
+## The foundation's own pull requests
+
+Since v0.53.1 this repository judges its own pull requests with the same gate. The owner's words
+(Mike, 2026-12-19), after the session read the fleet's rulesets: "I noticed that Foundation,
+Zilretta Order, and Continuity don't have independent-review in place (they probably should)";
+asked "Do you want the foundation gated as I've described, with a pre-build pass first?": "Zilretta
+and Continuity are saved and yes on the foundation gated question"; and asked "do you want my
+recommendation on both foundation questions, an empty bypass list and no change for outside
+contributors?": "I will take your recommendations".
+
+How it differs from a hub (engineering choices, shown to the owner as the design, not asked):
+
+- **It runs `main`'s copy, and has no pin to move.** The caller,
+  `.github/workflows/review-gate-self.yml` (shown in the Actions list as "Review gate"), is
+  `review-gate/caller.yml` line for line except its last line, `uses:
+  ./.github/workflows/review-gate.yml`. On `pull_request_target` GitHub loads the caller from the
+  pull request's base branch (`main`; the trigger takes pull requests into `main` only), and on a
+  pull-request comment from the default branch (`main`). A `./` reusable workflow is loaded "from
+  the same commit as the caller workflow", so `job.workflow_sha` is `main`'s commit at the event,
+  and the called job checks out this repository at that commit and runs its
+  `review-gate/review-gate.mjs`. A pull request that changes the gate (the rules, the reusable
+  workflow or this caller) is therefore judged by the rules already on `main`; its own rules take
+  effect on the first event after it merges. A pinned tag was the other choice: each release that
+  changed the gate would have needed a second pull request after its tag existed.
+- **Its review tiers are its own.** The review skill's built-in triage rules are shaped for a hub,
+  so `.sequel-review.json` at the root puts `review-gate/`, the gate's workflows, `access/` and
+  `session/` at tier 3; `graph/`, `notify/`, `llm/`, `assistant/` and `connector/` at tier 2 with
+  the runtime and access lenses; `undo/` at tier 2 with the data lens; and `.claude/skills/` at
+  tier 1. Every other path keeps the skill's defaults (`.github/workflows/` tier 3, `package.json`
+  tier 2, code tier 1, docs tier 0).
+- **A release pull request is reviewed like any other.** Once the ruleset below exists, a release
+  merges only with a record on its exact head; after a merge of `main` into its branch the record
+  needs a `merge-main` delta with the full `to` SHA, or a fresh round, or the status is red.
+  Switch auto-merge off before pushing to an approved pull request and back on only once the new
+  record is green.
+
+**The owner's step, once the caller is on `main`.** The pull request that adds the caller is not
+judged by it (as in "Adding it to a hub", step 3): wait until a later pull request shows an
+`independent-review` status, then create the ruleset: Settings → Rules → Rulesets → New branch
+ruleset; name "main: independent review"; enforcement Active; target the default branch ("Include
+default branch"); require status checks: `independent-review` (from GitHub Actions, as on the hubs);
+bypass list empty. A ruleset with no target branch requires nothing (the Project Hub's #792 merged
+on red that way on 2026-12-19). The session reads rulesets and never changes them.
 
 ## Working with the gate (paste into a hub's `CLAUDE.md`)
 
@@ -129,6 +178,19 @@ gate.
 - **A false record.** The tier and the verdict are the record's own claims, and anyone with write
   access can post a status by hand. The gate catches a review that was forgotten, cut short or
   left stale.
+- **Someone with write access who means to get round it.** Anyone with write access to a
+  repository can add a workflow on their own branch that posts `independent-review: success` on
+  their own commit. Requiring the status to come from GitHub Actions in the ruleset does not stop
+  it, because that workflow also runs as GitHub Actions. The gate stops accidents, not a
+  determined person with write access.
+- **Strangers on a public repository can turn a pull request red or stall it, never green.** This
+  repository is public. Anyone can open a pull request from a fork at the same commit as an open
+  pull request here (a status belongs to the commit, so the gate's red on theirs is red on ours
+  until our next event), or post more than 3000 comments (the gate then stops reading and sets
+  `error`; hiding a comment does not take it out of the count, so delete them and lock the
+  conversation). Neither lets anything merge. No one
+  without write access can post a record that counts. The owner chose to leave outside
+  interaction as it is (his "I will take your recommendations", 2026-12-19, above).
 - **A run that writes nothing.** A run that never learns which commit it is judging (the pull
   request can't be read at all), whose error status can't be posted, whose job is killed, or
   that stops at "Pin the gate to this workflow's own commit" leaves the status from the earlier
@@ -140,7 +202,9 @@ gate.
   code in the gate's job. The protected release tag covers the gate's own code, not these.
 - **Two open pull requests at the same commit** share one status (a status belongs to a commit;
   owner, asked whether that is acceptable: "yes").
-- **A merge while the status is red**, until the hub's branch protection requires it.
+- **A merge while the status is red**, until the repository's ruleset requires it, and while a
+  ruleset of the right name targets no branch: look at what the branch's rules return, not only at
+  the ruleset's name. Auto-merge left on then merges on red.
 
 ## Releasing a change to the gate
 
@@ -151,12 +215,17 @@ pin: one line, by hand, normally in the same pin-bump pull request that moves th
 step 1 that the tag names the release's merge commit. Move it only to a release that has the gate
 (v0.38.0 or later); a release from before it has no workflow to call, and the status would stop
 being set. Keep `review-gate/caller.yml` on the newest release that changed the gate.
+This repository's own pull requests take a change to the gate at the first event after it merges
+(above, "The foundation's own pull requests"), with no pin.
 
 ## Taking it out
 
 - **One hub:** remove any branch-protection requirement on `independent-review` first (or every
   pull request waits forever for a status nothing sets), then delete the hub's
   `.github/workflows/review-gate.yml`. Statuses already posted stay; they are harmless.
+- **This repository's own pull requests:** remove the requirement on `independent-review` from its
+  "main: independent review" ruleset first (the owner's setting), then delete
+  `.github/workflows/review-gate-self.yml`. The hubs are not affected: they call a release tag.
 - **Reverting it here** does not stop hubs that pinned a release: the tag still names a commit
   that has the workflow. Take it out hub by hub as above. A reverted release's tag also stays, so
   the next release takes the next version number, never the reverted one again.

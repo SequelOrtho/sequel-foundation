@@ -1,7 +1,9 @@
 name: Review gate (reusable)
 
 # The family's review gate, called by each hub (docs/REVIEW-GATE.md has the
-# caller to copy: review-gate/caller.yml). It sets the commit status
+# caller to copy: review-gate/caller.yml) and by this repository's own caller
+# for its own pull requests (.github/workflows/review-gate-self.yml, which
+# calls this file by path from main). It sets the commit status
 # `independent-review` on the calling repository's pull request: green only
 # when an independent review record (the PR comment the
 # sequel-hub-independent-review skill posts) covers that exact head commit and
@@ -10,7 +12,8 @@ name: Review gate (reusable)
 # What keeps it safe: the caller runs on `pull_request_target` and PR comments,
 # so the hub's default branch decides which version of this workflow runs, and
 # this job checks out ONLY this repository, at the commit of this workflow
-# file that the hub pinned. It never checks out the calling repository, so it
+# file that the hub pinned (for this repository's own pull requests: main's
+# commit). It never checks out the calling repository, so it
 # runs no pull-request code. NEVER add a checkout of the calling repository or
 # of a pull request's head, an `npm install`, an input, or a secret here: the
 # job holds a token that can write commit statuses on the hub.

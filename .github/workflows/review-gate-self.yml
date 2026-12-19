@@ -1,0 +1,57 @@
+name: Review gate
+
+# Sets the commit status `independent-review` on this repository's own pull
+# requests: green only when an independent review record (the PR comment the
+# sequel-hub-independent-review skill posts) covers that exact commit and
+# shows a finished, passing review. It is review-gate/caller.yml, the file a
+# hub copies, with one difference: the last line calls the reusable workflow
+# in this repository by path (`./`) instead of pinning a release tag.
+#
+# Why `./` and no tag (an engineering choice, docs/REVIEW-GATE.md "The
+# foundation's own pull requests"): both triggers load this file from the
+# default branch (`pull_request_target`: the base branch, which is main;
+# `issue_comment`: the default branch), and GitHub loads a `./` reusable
+# workflow "from the same commit as the caller workflow". So main's copy of
+# this file, of .github/workflows/review-gate.yml and of
+# review-gate/review-gate.mjs judges every pull request, including one that
+# changes any of the three: it is judged by the rules already on main. There is
+# no pin to move at each release.
+#
+# NEVER add a step, a checkout, an install, a `cache:`, an input, a secret, a
+# `pull_request` trigger or a `workflow_dispatch` trigger here, and never point
+# the last line at a tag, a branch or another repository:
+# tests/review-gate-workflow.test.ts holds this file to the hub caller's shape.
+#
+# It blocks the merge button only while the default branch's ruleset requires
+# the `independent-review` status (a repository setting, the owner's; look at
+# Settings → Rules → Rulesets before relying on it).
+
+on:
+  pull_request_target:
+    # Only pull requests into the default branch: this event runs the workflow
+    # file of the pull request's BASE branch.
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions: {}
+
+# One run at a time per pull request; a newer event replaces a waiting one.
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    # Comments on plain issues are not pull requests.
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    # This repository's own reusable workflow, from the same commit as this
+    # file: main's. It checks out this repository at that commit
+    # (job.workflow_sha) and runs review-gate/review-gate.mjs from it.
+    uses: ./.github/workflows/review-gate.yml
