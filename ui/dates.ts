@@ -58,8 +58,10 @@ export const CENTRAL_TIME_ZONE = "America/Chicago";
  *    "12/18/2026", and the helpers that also give a time of day give the day
  *    alone (`dayTimeKey("2026-12-18")` is "2026-12-18", `dateTimeWords`
  *    "Dec 18, 2026"): no time is invented and a written one is not trusted.
- *    Text of that shape that is not a day on the calendar ("2026-02-31")
- *    cannot be read.
+ *    A space may stand where the "T" does ("2026-12-18 00:30:00", as a
+ *    database prints it). Text of that shape that is not a day on the
+ *    calendar ("2026-02-31"), or whose time is not a time of day ("T99:99",
+ *    "T24:00"), cannot be read: no day, never overdue.
  *
  * Any other text (a date in words, "12/18/2026") is not for these helpers:
  * the engine reads it in the machine's zone, if at all.
@@ -84,7 +86,8 @@ const keyOf = (year: number, month: number, day: number) => `${String(year).padS
 
 const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
 // A date-time with no "Z" and no offset: the day, then a time nobody can place.
-const ZONELESS_TIME_TEXT = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?$/;
+// "T" or a space may separate them ("2026-12-18 00:30:00", as a database prints it).
+const ZONELESS_TIME_TEXT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?$/;
 
 /**
  * "YYYY-MM-DD" as a calendar date (a Date at UTC midnight), or null when the
@@ -108,9 +111,13 @@ export function parseCalendarDay(text: string): Date | null {
  */
 function zonelessDay(d: DateLike): string | null {
   if (typeof d !== "string") return null;
-  const day = DAY_TEXT.test(d) ? d : ZONELESS_TIME_TEXT.exec(d)?.[1];
-  if (day === undefined) return null;
-  return parseCalendarDay(day) ? day : "";
+  if (DAY_TEXT.test(d)) return parseCalendarDay(d) ? d : "";
+  const m = ZONELESS_TIME_TEXT.exec(d);
+  if (!m) return null;
+  // The time is not used, but text whose time is not a time of day ("T99:99",
+  // "T24:00") is not a date-time: unreadable, never a guess and never the engine's.
+  const timeOfDay = Number(m[2]) <= 23 && Number(m[3]) <= 59 && (m[4] === undefined || Number(m[4]) <= 59);
+  return timeOfDay && parseCalendarDay(m[1]) ? m[1] : "";
 }
 
 // Text with no zone never reaches `new Date`: it becomes its day at UTC
@@ -286,7 +293,6 @@ export function isCalendarDay(text: unknown): text is string {
  * cannot be read.
  */
 export function calendarDayKey(d: DateLike): string {
-  if (typeof d === "string" && DAY_TEXT.test(d)) return d;
   const picked = zonelessDay(d);
   if (picked !== null) return picked;
   const at = asDate(d);

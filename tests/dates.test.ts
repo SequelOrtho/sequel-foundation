@@ -430,7 +430,23 @@ describe("text with no zone is a picked day, in every helper and every machine z
   });
 
   it("text of that shape that is not a day on the calendar cannot be read, and is never rolled over", () => {
-    for (const bad of ["2026-02-31", "2026-02-31T12:00:00", "2026-13-01T08:00"]) {
+    for (const bad of [
+      "2026-02-31",
+      "2026-02-31T12:00:00",
+      "2026-13-01T08:00",
+      // Second review round: a time that is not a time of day, with "T" or a space.
+      "2026-12-18T99:99",
+      "2026-12-18T24:00",
+      "2026-12-18T12:60",
+      "2026-12-18T12:00:60",
+      "2026-12-18 25:00:00",
+      "2026-02-31 12:00:00",
+    ]) {
+      // An unreadable date is never overdue, has no day and no month.
+      expect(calendarDayKey(bad)).toBe("");
+      expect(calendarMonthKey(bad)).toBe("");
+      expect(pastDue(bad, new Date("2027-06-01T18:00:00Z"))).toBe(false);
+      expect(dueOrPastDue(bad, new Date("2027-06-01T18:00:00Z"))).toBe(false);
       expect(dayKey(bad)).toBe("");
       expect(shortDate(bad)).toBe("");
       expect(longDate(bad)).toBe("");
@@ -444,6 +460,17 @@ describe("text with no zone is a picked day, in every helper and every machine z
     expect(dayTimeKey("2026-02-31T12:00:00")).toBe("");
     expect(calendarDayKey("2026-02-31T12:00:00")).toBe("");
     expect(calendarShortDate("2026-02-31T12:00:00")).toBe("");
+  });
+
+  it("a date-time with a space and no zone is its written day on every machine, like the T form", () => {
+    for (const text of ["2026-12-18 00:30:00", "2026-12-18 23:59", "2026-12-18 12:00:00.000"]) {
+      expect(dayKey(text)).toBe("2026-12-18");
+      expect(shortDate(text)).toBe("12/18/2026");
+      expect(calendarDayKey(text)).toBe("2026-12-18");
+      expect(pickedDayKey(text)).toBe("2026-12-18");
+      expect(pastDue(text, new Date("2026-12-19T05:59:00Z"))).toBe(false); // 11:59 p.m. Central on the 18th
+      expect(pastDue(text, new Date("2026-12-19T06:00:00Z"))).toBe(true); // the 19th has begun in Central
+    }
   });
 });
 
