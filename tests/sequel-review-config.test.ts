@@ -58,6 +58,12 @@ describe("the foundation's review tiers (.sequel-review.json)", () => {
       ".github/workflows/review-gate-self.yml",
       "access/no-role.ts",
       "session/policy.ts",
+      // A pull request that only weakens the tests holding the gate, or lowers
+      // these tiers, gets the full review too.
+      "tests/review-gate.test.ts",
+      "tests/review-gate-workflow.test.ts",
+      "tests/sequel-review-config.test.ts",
+      ".sequel-review.json",
     ]) {
       expect(tree, p).toContain(p);
       expect(tierOf(p), p).toBe(3);

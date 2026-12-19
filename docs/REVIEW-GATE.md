@@ -95,8 +95,10 @@ How it differs from a hub (engineering choices, shown to the owner as the design
   `.github/workflows/review-gate-self.yml` (shown in the Actions list as "Review gate"), is
   `review-gate/caller.yml` line for line except its last line, `uses:
   ./.github/workflows/review-gate.yml`. On `pull_request_target` GitHub loads the caller from the
-  pull request's base branch (`main`; the trigger takes pull requests into `main` only), and on a
-  pull-request comment from the default branch (`main`). A `./` reusable workflow is loaded "from
+  repository's default branch, `main` (since 2025-12-08 the workflow file, `GITHUB_REF` and
+  `GITHUB_SHA` always come from the default branch, whatever the pull request's base; the trigger
+  takes pull requests into `main` only in any case), and on a pull-request comment from the
+  default branch too. A `./` reusable workflow is loaded "from
   the same commit as the caller workflow", so `job.workflow_sha` is `main`'s commit at the event,
   and the called job checks out this repository at that commit and runs its
   `review-gate/review-gate.mjs`. A pull request that changes the gate (the rules, the reusable
@@ -104,16 +106,20 @@ How it differs from a hub (engineering choices, shown to the owner as the design
   effect on the first event after it merges. A pinned tag was the other choice: each release that
   changed the gate would have needed a second pull request after its tag existed.
 - **Its review tiers are its own.** The review skill's built-in triage rules are shaped for a hub,
-  so `.sequel-review.json` at the root puts `review-gate/`, the gate's workflows, `access/` and
-  `session/` at tier 3; `graph/`, `notify/`, `llm/`, `assistant/` and `connector/` at tier 2 with
+  so `.sequel-review.json` at the root puts `review-gate/`, the gate's workflows, `access/`,
+  `session/`, the three tests that hold the gate and its tiers (`tests/review-gate.test.ts`,
+  `tests/review-gate-workflow.test.ts`, `tests/sequel-review-config.test.ts`) and the file itself
+  at tier 3; `graph/`, `notify/`, `llm/`, `assistant/` and `connector/` at tier 2 with
   the runtime and access lenses; `undo/` at tier 2 with the data lens; and `.claude/skills/` at
   tier 1. Every other path keeps the skill's defaults (`.github/workflows/` tier 3, `package.json`
   tier 2, code tier 1, docs tier 0).
 - **A release pull request is reviewed like any other.** Once the ruleset below exists, a release
   merges only with a record on its exact head; after a merge of `main` into its branch the record
   needs a `merge-main` delta with the full `to` SHA, or a fresh round, or the status is red.
-  Switch auto-merge off before pushing to an approved pull request and back on only once the new
-  record is green.
+  Auto-merge goes on only once the record is green on the exact head, off before any push, and
+  stays off (merge by hand after green) while the default branch's rules do not list
+  `independent-review` (CLAUDE.md "Releasing", "The auto-merge order"; the session's process
+  rule, not an owner ruling).
 
 **The owner's step, once the caller is on `main`.** The pull request that adds the caller is not
 judged by it (as in "Adding it to a hub", step 3): wait until a later pull request shows an

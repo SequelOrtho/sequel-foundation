@@ -13,6 +13,12 @@
       "why": "the review gate's workflows (pull_request_target, status-write token)"
     },
     {
+      "pattern": "^(tests/(review-gate|review-gate-workflow|sequel-review-config)\\.test\\.ts|\\.sequel-review\\.json)$",
+      "tier": 3,
+      "lenses": ["access", "correctness"],
+      "why": "the tests that hold the gate's rules and workflow shape, and these review tiers: weakening one weakens the gate"
+    },
+    {
       "pattern": "^(access|session)/",
       "tier": 3,
       "lenses": ["access"],

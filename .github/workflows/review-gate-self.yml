@@ -9,8 +9,9 @@ name: Review gate
 #
 # Why `./` and no tag (an engineering choice, docs/REVIEW-GATE.md "The
 # foundation's own pull requests"): both triggers load this file from the
-# default branch (`pull_request_target`: the base branch, which is main;
-# `issue_comment`: the default branch), and GitHub loads a `./` reusable
+# repository's default branch, main (for `pull_request_target`, since
+# 2025-12-08 always the default branch, whatever the pull request's base), and
+# GitHub loads a `./` reusable
 # workflow "from the same commit as the caller workflow". So main's copy of
 # this file, of .github/workflows/review-gate.yml and of
 # review-gate/review-gate.mjs judges every pull request, including one that
@@ -28,8 +29,9 @@ name: Review gate
 
 on:
   pull_request_target:
-    # Only pull requests into the default branch: this event runs the workflow
-    # file of the pull request's BASE branch.
+    # Only pull requests into the default branch. This event runs the
+    # workflow file of the repository's default branch (main), never the
+    # pull request's own copy.
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
   issue_comment:
