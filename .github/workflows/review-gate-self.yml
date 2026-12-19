@@ -4,36 +4,44 @@ name: Review gate
 # requests: green only when an independent review record (the PR comment the
 # sequel-hub-independent-review skill posts) covers that exact commit and
 # shows a finished, passing review. It is review-gate/caller.yml, the file a
-# hub copies, with one difference: the last line calls the reusable workflow
-# in this repository by path (`./`) instead of pinning a release tag.
+# hub copies, with two differences: it runs on pull-request comments only, and
+# its last line calls the reusable workflow in this repository by path (`./`)
+# instead of pinning a release tag.
+#
+# Comments only, because this repository is PUBLIC and GitHub blocks
+# `pull_request_target` on public repositories by default. v0.53.1 shipped this
+# file with that trigger too, and the first gated pull request's run on it
+# (#134, run 50519181339) ended in "Startup failure", with the run page's
+# annotation: "GitHub restricts `pull_request_target` on public repositories by
+# default. To allow the event trigger, configure an Actions policy." Asked
+# whether to allow the trigger in the repository's settings or judge by
+# comments only, the owner (Mike, 2026-12-19) answered "Option 2" (comments
+# only). So a pushed commit has NO status until a comment on the pull request
+# is posted, edited or deleted; the review record (or its merge-main delta) is
+# such a comment, and must be posted after every push. Once the default
+# branch's ruleset requires `independent-review`, a missing status blocks the
+# merge. Never put `pull_request_target` back without that settings change:
+# the run would end in startup failure again.
 #
 # Why `./` and no tag (an engineering choice, docs/REVIEW-GATE.md "The
-# foundation's own pull requests"): both triggers load this file from the
-# repository's default branch, main (for `pull_request_target`, since
-# 2025-12-08 always the default branch, whatever the pull request's base), and
-# GitHub loads a `./` reusable
-# workflow "from the same commit as the caller workflow". So main's copy of
-# this file, of .github/workflows/review-gate.yml and of
-# review-gate/review-gate.mjs judges every pull request, including one that
-# changes any of the three: it is judged by the rules already on main. There is
-# no pin to move at each release.
+# foundation's own pull requests"): `issue_comment` loads this file from the
+# default branch, main, and GitHub loads a `./` reusable workflow "from the
+# same commit as the caller workflow". So main's copy of this file, of
+# .github/workflows/review-gate.yml and of review-gate/review-gate.mjs judges
+# every pull request, including one that changes any of the three (observed:
+# run 50521882363 ran main's copy at 9a0805042). There is no pin to move at
+# each release.
 #
-# NEVER add a step, a checkout, an install, a `cache:`, an input, a secret, a
-# `pull_request` trigger or a `workflow_dispatch` trigger here, and never point
-# the last line at a tag, a branch or another repository:
-# tests/review-gate-workflow.test.ts holds this file to the hub caller's shape.
+# NEVER add a step, a checkout, an install, a `cache:`, an input, a secret or
+# another trigger here, and never point the last line at a tag, a branch or
+# another repository: tests/review-gate-workflow.test.ts holds this file to
+# the hub caller's shape.
 #
 # It blocks the merge button only while the default branch's ruleset requires
 # the `independent-review` status (a repository setting, the owner's; look at
 # Settings → Rules → Rulesets before relying on it).
 
 on:
-  pull_request_target:
-    # Only pull requests into the default branch. This event runs the
-    # workflow file of the repository's default branch (main), never the
-    # pull request's own copy.
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
 
@@ -47,7 +55,7 @@ concurrency:
 jobs:
   gate:
     # Comments on plain issues are not pull requests.
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    if: github.event.issue.pull_request
     permissions:
       contents: read
       pull-requests: read

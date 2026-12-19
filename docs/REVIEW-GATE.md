@@ -15,9 +15,9 @@ sequel-foundation").
   `tests/review-gate.test.ts`. Every rule fails closed: what can't be read is a reason for red.
 - The workflow hubs call: [`.github/workflows/review-gate.yml`](../.github/workflows/review-gate.yml).
 - The file a hub copies: [`review-gate/caller.yml`](../review-gate/caller.yml).
-- This repository's own caller, for its own pull requests (since v0.53.1):
-  [`.github/workflows/review-gate-self.yml`](../.github/workflows/review-gate-self.yml). Below,
-  "The foundation's own pull requests".
+- This repository's own caller, for its own pull requests (since v0.53.1; on comments only since
+  v0.53.2): [`.github/workflows/review-gate-self.yml`](../.github/workflows/review-gate-self.yml).
+  Below, "The foundation's own pull requests".
 
 ## Adding it to a hub
 
@@ -89,22 +89,51 @@ and Continuity are saved and yes on the foundation gated question"; and asked "d
 recommendation on both foundation questions, an empty bypass list and no change for outside
 contributors?": "I will take your recommendations".
 
-How it differs from a hub (engineering choices, shown to the owner as the design, not asked):
+How it differs from a hub:
 
-- **It runs `main`'s copy, and has no pin to move.** The caller,
-  `.github/workflows/review-gate-self.yml` (shown in the Actions list as "Review gate"), is
-  `review-gate/caller.yml` line for line except its last line, `uses:
-  ./.github/workflows/review-gate.yml`. On `pull_request_target` GitHub loads the caller from the
-  repository's default branch, `main` (since 2025-12-08 the workflow file, `GITHUB_REF` and
-  `GITHUB_SHA` always come from the default branch, whatever the pull request's base; the trigger
-  takes pull requests into `main` only in any case), and on a pull-request comment from the
-  default branch too. A `./` reusable workflow is loaded "from
-  the same commit as the caller workflow", so `job.workflow_sha` is `main`'s commit at the event,
-  and the called job checks out this repository at that commit and runs its
-  `review-gate/review-gate.mjs`. A pull request that changes the gate (the rules, the reusable
-  workflow or this caller) is therefore judged by the rules already on `main`; its own rules take
-  effect on the first event after it merges. A pinned tag was the other choice: each release that
-  changed the gate would have needed a second pull request after its tag existed.
+- **It is public, so its status comes from comments only (since v0.53.2).** GitHub blocks
+  `pull_request_target` on public repositories by default ("Securely using pull_request_target":
+  "GitHub provides a default event policy that blocks the `pull_request_target` event in public
+  repositories."; private and internal repositories, which every hub is, are not affected). So
+  the caller has one trigger, a pull-request comment created, edited or deleted. What that means
+  for a session:
+  - **After every push** (a fix, a merge of `main`) the new head has **no** `independent-review`
+    status until a comment on the pull request is posted, edited or deleted. Post the record, or
+    its `merge-main` delta, after every push: that comment runs the gate.
+  - **A missing status is the signal here, not a red one.** Once the ruleset below requires the
+    status, a commit without it cannot merge (fails closed). Until then nothing blocks.
+  - A green status never carries over to a new commit: a status belongs to a commit.
+  - Each run reads the pull request's head when it starts and posts on that commit
+    (`review-gate/review-gate.mjs`, `const head = pr.head.sha`), so a run started by an older
+    comment judges the current head, never an earlier one.
+
+  The owner chose this. Asked "Do you want option 2, judging the foundation's pull requests by the
+  comment trigger only, or option 1, allowing the trigger in the repository's settings?", he
+  answered (Mike, 2026-12-19): "Option 2". Option 1, an Actions policy allowing
+  `pull_request_target`, was declined: no security setting changes.
+
+  *How it was found (2026-12-19).* v0.53.1 shipped the caller with both triggers. On the first
+  gated pull request (#134) the `pull_request_target` run ended in "Startup failure" in 0 seconds,
+  with no job and no referenced workflow (run 50519181339), while the comment trigger ran and
+  succeeded (run 50521882363). The run page's annotation says why: "GitHub restricts
+  `pull_request_target` on public repositories by default. To allow the event trigger, configure
+  an Actions policy." The API does not return that text; read the run page first. #133's review,
+  four reviewers and a coordinator, had judged it would run from pages that do not mention this
+  policy. A workflow that runs only once it is on the default branch is proven by its first real
+  run, not by reading.
+- **It runs `main`'s copy, and has no pin to move** (an engineering choice, shown to the owner as
+  the design, not asked). The caller, `.github/workflows/review-gate-self.yml` (shown in the
+  Actions list as "Review gate"), is `review-gate/caller.yml` line for line except its trigger
+  block, its job filter (a comment on a pull request) and its last line, `uses:
+  ./.github/workflows/review-gate.yml`. A comment's run loads the caller from the default branch,
+  `main`, and a `./` reusable workflow is loaded "from the same commit as the caller workflow",
+  so `job.workflow_sha` is `main`'s commit at the event, and the called job checks out this
+  repository at that commit and runs its `review-gate/review-gate.mjs` (observed: run
+  50521882363 ran `main` at 9a0805042). A pull request that changes the gate (the rules, the
+  reusable workflow or this caller) is therefore judged by the rules already on `main`; its own
+  rules take effect on the first comment after it merges. A pinned tag was the other choice:
+  each release that changed the gate would have needed a second pull request after its tag
+  existed.
 - **Its review tiers are its own.** The review skill's built-in triage rules are shaped for a hub,
   so `.sequel-review.json` at the root puts `review-gate/`, the gate's workflows, `access/`,
   `session/`, the three tests that hold the gate and its tiers (`tests/review-gate.test.ts`,
@@ -115,7 +144,8 @@ How it differs from a hub (engineering choices, shown to the owner as the design
   tier 2, code tier 1, docs tier 0).
 - **A release pull request is reviewed like any other.** Once the ruleset below exists, a release
   merges only with a record on its exact head; after a merge of `main` into its branch the record
-  needs a `merge-main` delta with the full `to` SHA, or a fresh round, or the status is red.
+  needs a `merge-main` delta with the full `to` SHA, or a fresh round; until that comment is
+  posted the new head has no status at all.
   Auto-merge goes on only once the record is green on the exact head, off before any push, and
   stays off (merge by hand after green) while the default branch's rules do not list
   `independent-review` (CLAUDE.md "Releasing", "The auto-merge order"; the session's process
@@ -191,8 +221,8 @@ gate.
   determined person with write access.
 - **Strangers on a public repository can turn a pull request red or stall it, never green.** This
   repository is public. Anyone can open a pull request from a fork at the same commit as an open
-  pull request here (a status belongs to the commit, so the gate's red on theirs is red on ours
-  until our next event), or post more than 3000 comments (the gate then stops reading and sets
+  pull request here and comment on it (a status belongs to the commit, so the gate's red on theirs
+  is red on ours until our next comment), or post more than 3000 comments (the gate then stops reading and sets
   `error`; hiding a comment does not take it out of the count, so delete them and lock the
   conversation). Neither lets anything merge. No one
   without write access can post a record that counts. The owner chose to leave outside
@@ -221,7 +251,7 @@ pin: one line, by hand, normally in the same pin-bump pull request that moves th
 step 1 that the tag names the release's merge commit. Move it only to a release that has the gate
 (v0.38.0 or later); a release from before it has no workflow to call, and the status would stop
 being set. Keep `review-gate/caller.yml` on the newest release that changed the gate.
-This repository's own pull requests take a change to the gate at the first event after it merges
+This repository's own pull requests take a change to the gate at the first comment after it merges
 (above, "The foundation's own pull requests"), with no pin.
 
 ## Taking it out
