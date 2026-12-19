@@ -19,7 +19,9 @@ name: Review gate
 # comments only, the owner (Mike, 2026-12-19) answered "Option 2" (comments
 # only). So a pushed commit has NO status until a comment on the pull request
 # is posted, edited or deleted; the review record (or its merge-main delta) is
-# such a comment, and must be posted after every push. Once the default
+# such a comment, and must be posted after every push. (One edge: a comment's
+# run that was queued before a push and starts after it judges the new head,
+# so a push can also leave a red status. No green carries over.) Once the default
 # branch's ruleset requires `independent-review`, a missing status blocks the
 # merge. Never put `pull_request_target` back without that settings change:
 # the run would end in startup failure again.
