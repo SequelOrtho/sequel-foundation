@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.52.0"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.53.0"
 ```
 
 ```ts
@@ -57,6 +57,8 @@ transpilePackages: ["@sequel/foundation"],
 | `…/connector` (+ `/server`) | The Claude connector: people use the hub's read tools from their own Claude. The foundation gives the OAuth server pieces (signed client ids, PKCE, codes, rotating refresh tokens, reuse detection), the connection rules over your store, the MCP server, the scope that makes `auth()` answer as the connected person, the notices and an optional Claude member check; your hub writes the routes, the consent page, the grant table and the tools. See "Adding the Claude connector" below (AI-CRAFT §2.7, v0.35.0) |
 | `…/access` | The no-role sign-in policy for apps on Microsoft sign-in: the family "no role yet" message, the 403 page body with a **Request access** button, the access-request log (your app supplies the one store), and the once-a-day email to every System Administrator (your app supplies its mail sender). Wiring: DESIGN-CONVENTIONS §4 "No role, no entry" |
 | `…/session` | One sign-out flow for every hub: the header Sign Out button, the `/auth/sign-out` route, the proxy's answer when a session has ended (back to the same page after signing in, a clean 401 for background fetches), and a "You've been signed out" dialog for other open tabs. On Auth.js, wrap the proxy as `export default bypassOnSignOut(auth(…))` or Sign Out silently fails on Netlify. Wiring: DESIGN-CONVENTIONS §4 "Signing out and ended sessions" Pass `idleTimeoutSeconds` to `SessionWatch` for the two-minute warning before an idle sign-out (v0.29.0). |
+| `…/dates` | One set of date helpers for every hub (v0.53.0): an instant's day, month and year in Central time (or a zone you pass last), a picked day read as written, "now" against a due date by either rule (`pastDue`: overdue from the day after; `dueOrPastDue`: overdue on the due date), the instant a day begins with its own daylight-saving offset, and today for a date box. Pure and client-safe. "Adopting the shared date helpers and clock guard" below |
+| `…/testing/clock-guard` | One unit test fails on a date read off the machine's clock, in UTC or with no zone named, outside a reasoned allow-list, and on an allow-list entry that has gone stale (v0.53.0; same section below) |
 | `…/testing/a11y` | The shared rules for a CI accessibility + dead-link check: which WCAG tags axe scans, what fails the build, readable reports, same-origin link collection, and a light/dark theme pin for Playwright. Your app's Playwright test brings `@axe-core/playwright` |
 | `…/testing/scrollers` | One unit test fails on any sideways scroller that is not on a reasoned allow-list: `expect(findHorizontalScrollers(collectSourceFiles(process.cwd(), ["app", "components"]), { allow: ALLOW })).toEqual([])` (v0.51.0, "Adopting no-sideways-scroll tables" below). And one keeps every scrolling wrapper that remains `relative`, so screen-reader-only text can't widen the page on a phone: `expect(findUnpositionedScrollers(collectSourceFiles(process.cwd(), ["app", "components"]), { vertical: true })).toEqual([])` — `vertical: true` checks `overflow-y-auto` lists too; a list known to hold nothing absolute goes in `allow` with a reason (v0.30.0) |
 | `…/testing/fit` | One browser check per table keeps it inside its box: `expect(await page.getByTestId("my-table").evaluate(fitsItsBox)).toEqual(FITS)` at each of `FIT_WIDTHS` (DESIGN-CONVENTIONS §3 "No table scrolls sideways"); `FIT_WIDTHS_NARROW` adds 320 and 360 (v0.51.0). |
@@ -203,6 +205,63 @@ for (const width of FIT_WIDTHS) { // 390 / 768 / 1024 / 1280
 
 Run it on the `TableBox` / `ColumnWindowBox`, again with a row's editor open, and for a grid again after pressing Next. Replace any test that asserted a scroller (a scroll cue, a sticky-column focus reveal, "scrolls at 768") with this check; a hub ruling that chose sideways scroll is rewritten in the hub's own `CLAUDE.md`, with the owner's words, in the same pull request.
 
+## Adopting the shared date helpers and clock guard
+
+Opt-in, hub by hub (v0.53.0; DESIGN-CONVENTIONS §4 "Two kinds of date"). The pin alone changes one thing a person sees: the date in `ApprovedBadge` (step 4). Nothing else moves until a hub imports the helpers.
+
+**The rule.** A hub holds two kinds of date. An **instant** (a `createdAt`, a sign-off, "now") is shown and counted as its day in the hub's zone: Central, unless the hub's owner ruled otherwise (the Missed Punch Hub shows moments in the viewer's zone and passes that zone as the last argument). A **calendar date** (a day picked in a date box) has no zone: it is shown and compared as written. Never read either with `getFullYear()`, `toISOString().slice(0, 10)`, `toLocaleDateString()` or `new Date(y, m, d)`.
+
+**1. Swap the hub's own helper, one function at a time, keeping its tests.** The hub's tests are the proof nothing moved: change the import, leave the assertions. Months are **1 for January** in the shared module.
+
+| A hub has | Shared helper |
+|---|---|
+| Incident `centralDay` / `centralDayKey`, Audit and Outreach `centralDay`, Market Expansion `centralDayOf` / `centralToday`, Scheduler `calendarDateIn` / `centralToday`, Missed Punch `ymdIn` / `todayIn`, Continuity `centralDate` | `dayKey(at)` / `todayKey(now)`; with a zone, `dayKey(at, tz)` |
+| Incident `centralMonthKey`, `centralYearMonth`, Audit `centralYear` | `monthKey(at)`, `yearOf(at)`, `zoneParts(at)` |
+| Incident `centralDateParts` (month 0 for January), Audit `centralParts` (month 1) | `zoneParts(at)` (month 1: an Incident call site subtracts 1, or keeps a two-line wrapper) |
+| Incident / Audit / Outreach `centralDayTime`, Incident `centralDayTimeSeconds` | `dayTimeKey`, `dayTimeSecondsKey` |
+| Incident `centralLongDate`, Market Expansion `centralLongDate` | `longDate` |
+| Market Expansion `centralStamp`, Missed Punch `formatInstant(date, tz)` | `dateTimeWords(at, tz?)` ("Dec 31, 2026, 7:30 PM CST"). Audit's "… 7:30 PM Central" and Missed Punch's `{ year, zone }` options are their own wording: keep those two as they are |
+| Incident `calendarDay`, `calendarMonthKey`, `calendarLongDate`, `isCalendarDate`, `asCalendarDate`, `stampDay` / `stampMonth` / `stampYear` / `stampLongDate` | `calendarDayKey`, `calendarMonthKey`, `calendarLongDate`, `isCalendarDate`, `asCalendarDate`, `stampDayKey` / `stampMonthKey` / `stampYear` / `stampLongDate` |
+| Incident `centralWallClock`, `clockFor`, `sinceAnchor`, `centralToday` (a Date) | `wallClock`, `clockFor`, `sinceAnchor`, `todayAsCalendarDate` |
+| Incident `pastDue` (overdue from the day after) | `pastDue`. A deadline that is overdue ON its due date takes `dueOrPastDue`. Which rule a deadline takes is the hub's ruling, never a default |
+| Incident `centralDayStart(y, m0, d)` (month 0) | `dayStart(y, m0 + 1, d)`, or `dayStartOf("YYYY-MM-DD")` |
+| Incident `todayInputValue` | `todayInputValue` (read it when the form opens) |
+| Market Expansion `addCalendarDays`, Scheduler `addDays` / `daysBetween` / `parseIsoDate` | `addCalendarDays`, `calendarDaysBetween`, `parseCalendarDay` (which answers null for text that is not a day, where `parseIsoDate` gave an invalid Date) |
+| Missed Punch `isValidTimeZone`, `isRealDate` | `isValidTimeZone`, `isCalendarDay` |
+| A zone constant (`CENTRAL_TIME_ZONE`, `HUB_TIME_ZONE`) | `CENTRAL_TIME_ZONE` |
+
+Stay in the hub: anything that is the hub's own rule and not a date reading (Incident's `scorecardYear`, Scheduler's `pinnedToday` hold for the browser check, `mondayOf` and the "HH:MM" clinic-time math, Missed Punch's zone picker, `civilToInstant` and its pay periods, Continuity's copy stamp). A helper whose imports must stay inside its own files (a scheduled function that restates the Central rules) keeps its copy and a test that holds the two together.
+
+Three answers differ from some hubs' own helpers, so check the call sites: an unreadable date gives `""` (or `NaN`, or `null` parts) where a hub's helper threw or printed "Invalid Date"; a zone name the runtime does not know reads as Central; and **text with no zone is a picked day in every helper**. "2026-12-18", and a date-time with no "Z" and no offset ("2026-12-18T12:00:00"), are read as the day they name, in any zone and on any machine: `dayKey("2026-12-18")` is "2026-12-18" (a hub helper built on `new Date(text)` answers the 17th in Central), `shortDate("2026-12-17T12:00:00")` is "12/17/2026", and the helpers that also give a time of day give the day alone (`dayTimeKey("2026-12-18")` is "2026-12-18", `dateTimeWords("2026-12-18")` "Dec 18, 2026"). Text that carries its zone ("…Z", "…-06:00") is an instant, as is every Date and number handed to an instant helper. `pickedDayKey(value)` answers "is this a picked day, and which" for a field that may hold either kind: the day for text with no zone or a value at exactly UTC midnight, null for an instant.
+
+**2. Add the guard test.** One file in the unit suite:
+
+```ts
+import { collectSourceFiles, findClockReads, findStaleClockAllowances, formatClockReads, formatStaleClockAllowances, type ClockAllowance } from "@sequel/foundation/testing/clock-guard";
+
+const ALLOW: ClockAllowance[] = [
+  { path: "lib/admin/area-summary.ts", snippet: "n.toLocaleString()", reason: "formats a number (a count), not a date" },
+  // While the hub still has a helper module of its own, the whole file:
+  { path: "lib/central-date.ts", reason: "the hub's date helper module, where a date is read on purpose" },
+];
+const files = collectSourceFiles(process.cwd(), ["app", "components", "lib", "netlify"]);
+
+it("no date is read off the machine's clock, in UTC or with no zone named", () => {
+  const hits = findClockReads(files, { allow: ALLOW });
+  expect(hits, formatClockReads(hits)).toEqual([]);
+});
+it("every reviewed exception still covers a flagged line and gives a reason", () => {
+  const stale = findStaleClockAllowances(files, ALLOW);
+  expect(stale, formatStaleClockAllowances(stale)).toEqual([]);
+});
+```
+
+Expect a first run to flag every `n.toLocaleString()` on a number and every piece of calendar arithmetic on a stored date: read each line, fix the ones that read an instant, and allow the rest with the reason. A hub with a pattern of its own (the Scheduler's `toIsoDate(new Date())`) adds it as `extraRules: [{ name, pattern }]`. The Incident & Event Hub's `tests/central-clock-guard.test.ts` and the Scheduler Hub's `tests/scheduling/utc-today-guard.test.ts` become this file with their own allow-lists; keep any assertion of theirs the shared check does not make (that the scan read more than N files, a named file among them). The guard reads text: it does not see a date compared with `now` by `<`, or a folder it was not handed.
+
+**3. Test the way the fault happens.** A date test pins its clock or passes the instant in, and covers 6 to 7 p.m. Central the evening before, late evening on the day itself, the first moment of the next Central day, and a month's and a year's turn where they apply. Run the file with `TZ=UTC`, `TZ=America/Chicago` and `TZ=Pacific/Auckland`.
+
+**4. The Approved badge at the pin.** From v0.53.0 `ApprovedBadge` shows the approval's day **in Central time, in US figures** ("10/21/2026"), where it showed the day in the device's zone and language. This reaches every hub that draws the badge, with no code change. At the pin: (a) a hub that hands the badge a **picked day** passes it as its own text, `approvedAt="2026-10-20"`, which is shown as written. The badge also reads the two dressed-up forms as the picked day they are, the same on the server and on every device: a date-time with no zone (`` `${day}T12:00:00` ``, with "T" or a space: its date part) and a value at exactly UTC midnight (`new Date("2026-07-14")`). Two call sites in the fleet pass those forms today, and each passes the text in its own pin-bump pull request all the same, so the call site says what it holds: **scheduler-hub `components/TimeOffStatusBadge.tsx:38`** passes `` `${view.on}T12:00:00` `` and should pass `view.on` (the day text); **sequel-app-template `app/page.tsx:133`** passes `new Date("2026-07-14")` and should pass `"2026-07-14"`. What the badge cannot tell apart is an approval stamped at exactly UTC midnight to the millisecond, which reads as a picked day; (b) a hub whose owner ruled that moments follow the viewer's zone passes `timeZone`, with a value the server and the browser agree on (a cookie the server reads), or the first paint and the page disagree again; (c) a test that expects `new Date(x).toLocaleDateString()` passes only where the machine's day and the Central day agree: expect the text.
+
 ## Adding the landing page
 
 The band and the cards draw what they are handed. Your hub supplies the rest: a loader on the server, the counts, and the list of pages each viewer may open.
@@ -287,7 +346,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.52.0`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.53.0`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links
