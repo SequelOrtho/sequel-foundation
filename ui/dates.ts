@@ -63,10 +63,17 @@ export const CENTRAL_TIME_ZONE = "America/Chicago";
  *    calendar ("2026-02-31"), or whose time is not a time of day ("T99:99",
  *    "T24:00"), cannot be read: no day, never overdue.
  *
- * Any other text that does not end with its zone (a date in words,
- * "12/18/2026", "2026-12-18t12:00", text with a stray space) cannot be read:
- * it is never handed to the engine, which would place it in the machine's
- * zone. So no text reads as different days on a server and in a browser.
+ * Text that carries its zone is an instant in four whole shapes only: ISO
+ * ("2026-12-18T02:15:00Z", "…-06:00", "…+0530", a space for the "T"), what
+ * `toUTCString()` writes ("Fri, 18 Dec 2026 02:15:00 GMT"), an email-header
+ * date ("Fri, 18 Dec 2026 02:15:00 +0000") and what `toString()` writes
+ * ("Fri Dec 18 2026 02:15:00 GMT+0000 (…)").
+ *
+ * Any other text (a date in words, "12/18/2026", "2026-12-18t12:00", text
+ * with a stray space, text that only ends like a zone such as "1Z") cannot be
+ * read: it is never handed to the engine, which would place it in the
+ * machine's zone or guess a date from it. So no text reads as different days
+ * on a server and in a browser.
  */
 export type DateLike = Date | string | number;
 
@@ -89,10 +96,39 @@ const keyOf = (year: number, month: number, day: number) => `${String(year).padS
 const DAY_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
 // A date-time with no "Z" and no offset: the day, then a time nobody can place.
 // "T" or a space may separate them ("2026-12-18 00:30:00", as a database prints it).
-// Text that carries its zone ends with "Z", "GMT" / "UTC" (as `toUTCString` writes it)
-// or an offset after a time ("…:00-06:00", "…:00+0530", "…:00+00"); a bare
-// "-18" at the end of a day is not an offset.
-const ZONED_TEXT_END = /(?:\d[zZ]|\d GMT|\d UTC|:\d{2}(?:[.,]\d+)?[+-]\d{2}(?::?\d{2})?)$/;
+// Text that carries its zone is an instant only in one of four whole shapes;
+// text that merely ENDS like one ("1Z", "soon 5Z") is unreadable, never handed
+// to the engine to guess a date from.
+//  1. ISO: day, "T" or a space, time, then "Z" or an offset ("-06:00", "+0530", "+00").
+const ISO_ZONED_TEXT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(?:[zZ]|([+-])(\d{2})(?::?(\d{2}))?)$/;
+//  2. `toUTCString()`: "Fri, 18 Dec 2026 02:15:00 GMT" (or "UTC").
+//  3. An email-header date (RFC 2822): "Fri, 18 Dec 2026 02:15:00 +0000".
+//  4. `toString()`: "Fri Dec 18 2026 02:15:00 GMT+0000 (Coordinated Universal Time)".
+const WRITTEN_ZONED_TEXT = [
+  /^[A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})$/,
+  /^[A-Za-z]{3} [A-Za-z]{3} \d{2} \d{4} \d{2}:\d{2}:\d{2} GMT[+-]\d{4}(?: \([^()]*\))?$/,
+];
+
+/**
+ * Text that carries its zone, as the moment it names; an unreadable Date when
+ * it is not one of the four shapes above, or its day or time is not real. ISO
+ * text is rebuilt in the one spelling every engine reads the same way (a "T",
+ * "Z" or "+hh:mm"), so a lower-case "z", a space or a short offset never
+ * depends on the engine.
+ */
+function zonedInstant(text: string): Date {
+  const m = ISO_ZONED_TEXT.exec(text);
+  if (m) {
+    const [hour, minute, second, offHour, offMinute] = [m[2], m[3], m[4] ?? "00", m[7], m[8] ?? "00"];
+    const real = parseCalendarDay(m[1]) && Number(hour) <= 23 && Number(minute) <= 59 && Number(second) <= 59;
+    const offsetReal = m[6] === undefined || (Number(offHour) <= 23 && Number(offMinute) <= 59);
+    if (!real || !offsetReal) return new Date(NaN);
+    const fraction = m[5] ? `.${m[5].slice(0, 3).padEnd(3, "0")}` : "";
+    const zone = m[6] === undefined ? "Z" : `${m[6]}${offHour}:${offMinute}`;
+    return new Date(`${m[1]}T${hour}:${minute}:${second}${fraction}${zone}`);
+  }
+  return WRITTEN_ZONED_TEXT.some((shape) => shape.test(text)) ? new Date(text) : new Date(NaN);
+}
 const ZONELESS_TIME_TEXT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?$/;
 
 /**
@@ -120,12 +156,13 @@ function zonelessDay(d: DateLike): string | null {
   if (typeof d !== "string") return null;
   if (DAY_TEXT.test(d)) return parseCalendarDay(d) ? d : "";
   const m = ZONELESS_TIME_TEXT.exec(d);
-  // Any other text that does not END with its zone ("Z" or an offset) is
-  // unreadable: the engine would place it in the machine's zone, and the same
-  // text would then name different days on a server and in a browser. One
-  // rule for every near-miss ("…t12:00", two spaces, a trailing space, a date
-  // in words), so no shape is left to be found one at a time.
-  if (!m) return ZONED_TEXT_END.test(d) ? null : "";
+  // Any other text is an instant only when the whole of it is one of the
+  // zoned shapes (`zonedInstant`); everything else is unreadable: the engine
+  // would place it in the machine's zone, or guess a date from text that only
+  // ends like a zone ("1Z"). One rule for every near-miss ("…t12:00", two
+  // spaces, a trailing space, a date in words), so no shape is left to be
+  // found one at a time.
+  if (!m) return readable(zonedInstant(d)) ? null : "";
   // The time is not used, but text whose time is not a time of day ("T99:99",
   // "T24:00") is not a date-time: unreadable, never a guess and never the engine's.
   const timeOfDay = Number(m[2]) <= 23 && Number(m[3]) <= 59 && (m[4] === undefined || Number(m[4]) <= 59);
@@ -137,7 +174,7 @@ function zonelessDay(d: DateLike): string | null {
 const asDate = (d: DateLike): Date => {
   if (d instanceof Date) return d;
   const day = zonelessDay(d);
-  if (day === null) return new Date(d);
+  if (day === null) return typeof d === "string" ? zonedInstant(d) : new Date(d);
   return (day && parseCalendarDay(day)) || new Date(Number.NaN);
 };
 

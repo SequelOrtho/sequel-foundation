@@ -498,10 +498,48 @@ describe("text with no zone is a picked day, in every helper and every machine z
       "2026-12-17T20:15:00-0600",
       "2026-12-18 02:15:00+00",
       "Fri, 18 Dec 2026 02:15:00 GMT",
+      "Fri, 18 Dec 2026 02:15:00 UTC",
+      // An email-header date, and what Date.prototype.toString() writes (review round 4, F8).
+      "Fri, 18 Dec 2026 02:15:00 +0000",
+      "Thu, 17 Dec 2026 20:15:00 -0600",
+      "Fri Dec 18 2026 02:15:00 GMT+0000 (Coordinated Universal Time)",
+      "Thu Dec 17 2026 20:15:00 GMT-0600 (Central Standard Time)",
+      "Thu Dec 17 2026 20:15:00 GMT-0600",
     ]) {
       expect(dayKey(zoned)).toBe("2026-12-17");
       expect(dayKey(zoned, "Pacific/Auckland")).toBe("2026-12-18");
       expect(pickedDayKey(zoned)).toBeNull();
+    }
+  });
+
+  // Review round 4, F7: the zone at the end is not enough; the whole text must be a date.
+  it("text that only ends like a zone is unreadable, never a date the engine guessed", () => {
+    for (const bad of [
+      "1Z",
+      "soon 5Z",
+      "Dec 18 2026 1Z",
+      "7 GMT",
+      "call at 12:00+06",
+      "2026-02-31T12:00:00Z", // not a day on the calendar
+      "2026-12-18T24:00:00Z", // not a time of day
+      "2026-12-18T12:00:00+99:00", // not an offset
+      "2026-12-18T02:15:00Z ", // a stray space
+      "Fri, 18 Dec 2026 02:15:00 CST", // a zone by its letters is not one the engine can be trusted with
+    ]) {
+      expect(dayKey(bad), bad).toBe("");
+      expect(shortDate(bad), bad).toBe("");
+      expect(zoneParts(bad), bad).toBeNull();
+      expect(calendarDayKey(bad), bad).toBe("");
+      expect(isCalendarDate(bad), bad).toBe(false);
+      expect(pastDue(bad, new Date("2027-06-01T18:00:00Z")), bad).toBe(false);
+      expect(dueOrPastDue(bad, new Date("2027-06-01T18:00:00Z")), bad).toBe(false);
+    }
+  });
+
+  it("a Date written out and read back is the same moment", () => {
+    const at = new Date("2026-12-18T02:15:00Z");
+    for (const written of [String(at), at.toString(), at.toUTCString(), at.toISOString()]) {
+      expect(dayTimeKey(written), written).toBe(dayTimeKey(at));
     }
   });
 
