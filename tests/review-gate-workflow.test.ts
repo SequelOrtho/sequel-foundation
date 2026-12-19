@@ -154,7 +154,10 @@ function selfCallerProblems(yml: string, hubCaller: string): string[] {
   const uses = [...src.matchAll(/^\s*(?:- )?uses:\s*(\S+)\s*$/gm)].map((m) => m[1]);
   if (uses.length !== 1 || uses[0] !== SELF_USES) problems.push(`calls ${JSON.stringify(uses)}, not exactly ${SELF_USES}`);
   if (/@/.test(uses.join(" "))) problems.push("pins a ref");
-  if (!mine.includes(SELF_IF)) problems.push("job filter is not exactly a comment on a pull request");
+  // Exactly one job filter, and it is the required one: the comparison below
+  // leaves the filter out, so a second `if:` must be caught here.
+  const filters = mine.filter((l) => /^\s*if:/.test(l));
+  if (filters.length !== 1 || filters[0] !== SELF_IF) problems.push(`job filter is not exactly a comment on a pull request (${filters.length} if: lines)`);
   const job = src.slice(src.indexOf("\n  gate:"));
   const perms = job.slice(job.indexOf("    permissions:"), job.indexOf("    uses:"));
   if (JSON.stringify(perms.trim().split("\n").map((l) => l.trim())) !== JSON.stringify(["permissions:", "contents: read", "pull-requests: read", "issues: read", "statuses: write"])) problems.push("job permissions are not exactly the gate's four");
@@ -230,6 +233,9 @@ describe("this repository's own caller (.github/workflows/review-gate-self.yml)"
     ["a secret passed on", () => swap(head, `${head}\n    secrets: inherit`), /secret/],
     ["an input passed on", () => swap(head, `${head}\n    with:\n      pr: 1`), /with/],
     ["another job filter", () => swap(SELF_IF, "    if: always()"), /job filter is not exactly/],
+    ["a second job filter above the required one", () => swap(SELF_IF, `    if: always()\n${SELF_IF}`), /job filter is not exactly.*2 if: lines/],
+    ["a second trigger block", () => swap("\npermissions: {}\n", "\npermissions: {}\non:\n  workflow_dispatch:\n"), /trigger other than issue_comment|differs from review-gate/],
+    ["a second uses line", () => swap(head, `${head}\n    uses: ./.github/workflows/ci.yml`), /not exactly/],
     ["no concurrency", () => swap(/\nconcurrency:\n.*\n.*\n/, "\n"), /differs from review-gate\/caller\.yml/],
   ];
 

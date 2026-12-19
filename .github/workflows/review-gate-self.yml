@@ -4,9 +4,10 @@ name: Review gate
 # requests: green only when an independent review record (the PR comment the
 # sequel-hub-independent-review skill posts) covers that exact commit and
 # shows a finished, passing review. It is review-gate/caller.yml, the file a
-# hub copies, with two differences: it runs on pull-request comments only, and
-# its last line calls the reusable workflow in this repository by path (`./`)
-# instead of pinning a release tag.
+# hub copies, with three differences: it runs on pull-request comments only,
+# so its job filter is a comment on a pull request, and its last line calls
+# the reusable workflow in this repository by path (`./`) instead of pinning a
+# release tag.
 #
 # Comments only, because this repository is PUBLIC and GitHub blocks
 # `pull_request_target` on public repositories by default. v0.53.1 shipped this
@@ -28,9 +29,11 @@ name: Review gate
 # default branch, main, and GitHub loads a `./` reusable workflow "from the
 # same commit as the caller workflow". So main's copy of this file, of
 # .github/workflows/review-gate.yml and of review-gate/review-gate.mjs judges
-# every pull request, including one that changes any of the three (observed:
-# run 50521882363 ran main's copy at 9a0805042). There is no pin to move at
-# each release.
+# every pull request, including one that changes any of the three. Observed at
+# 9a0805042: run 50521882363 (a comment on merged #133) loaded main's copy and
+# set nothing; run 50523741645 (a comment on open #134) set a failure status on
+# its head. A counted record and a green status are not yet seen here
+# (docs/REVIEW-GATE.md). There is no pin to move at each release.
 #
 # NEVER add a step, a checkout, an install, a `cache:`, an input, a secret or
 # another trigger here, and never point the last line at a tag, a branch or

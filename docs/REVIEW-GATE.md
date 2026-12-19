@@ -100,8 +100,11 @@ How it differs from a hub:
   - **After every push** (a fix, a merge of `main`) the new head has **no** `independent-review`
     status until a comment on the pull request is posted, edited or deleted. Post the record, or
     its `merge-main` delta, after every push: that comment runs the gate.
-  - **A missing status is the signal here, not a red one.** Once the ruleset below requires the
-    status, a commit without it cannot merge (fails closed). Until then nothing blocks.
+  - **A missing status is the usual signal here, not a red one.** Once the ruleset below requires
+    the status, a commit without it cannot merge (fails closed). Until then nothing blocks. One
+    edge: a comment's run that was queued before a push but starts after it judges the NEW head
+    (it reads the head when it starts), so a push can also leave a red status. Either way no green
+    carries over.
   - A green status never carries over to a new commit: a status belongs to a commit.
   - Each run reads the pull request's head when it starts and posts on that commit
     (`review-gate/review-gate.mjs`, `const head = pr.head.sha`), so a run started by an older
@@ -114,13 +117,22 @@ How it differs from a hub:
 
   *How it was found (2026-12-19).* v0.53.1 shipped the caller with both triggers. On the first
   gated pull request (#134) the `pull_request_target` run ended in "Startup failure" in 0 seconds,
-  with no job and no referenced workflow (run 50519181339), while the comment trigger ran and
-  succeeded (run 50521882363). The run page's annotation says why: "GitHub restricts
+  with no job and no referenced workflow (run 50519181339). The run page's annotation says why: "GitHub restricts
   `pull_request_target` on public repositories by default. To allow the event trigger, configure
   an Actions policy." The API does not return that text; read the run page first. #133's review,
   four reviewers and a coordinator, had judged it would run from pages that do not mention this
   policy. A workflow that runs only once it is on the default branch is proven by its first real
   run, not by reading.
+
+  *What has been seen run, and what not (2026-12-19).* Run 50521882363 (a comment edited on #133,
+  already merged) showed the comment trigger fires and that `main`'s caller and the `./` reusable
+  workflow load at 9a0805042, with the pin and checkout steps passing; it then stopped ("Pull
+  request 133 is closed; nothing to set") and judged nothing. Run 50523741645 (a comment posted on
+  #134, open, at 18:29 UTC) read that pull request and set `independent-review` to failure on its
+  head c1decd0 ("Independent review: no review record on this pull request."), from
+  `github-actions[bot]`, with `GATE_SHA` 9a0805042. **Not yet seen:** a record by someone with write
+  access being counted (the collaborator-permission lookup) and a green status; the first review
+  record posted on an open pull request here will show it.
 - **It runs `main`'s copy, and has no pin to move** (an engineering choice, shown to the owner as
   the design, not asked). The caller, `.github/workflows/review-gate-self.yml` (shown in the
   Actions list as "Review gate"), is `review-gate/caller.yml` line for line except its trigger
@@ -128,8 +140,8 @@ How it differs from a hub:
   ./.github/workflows/review-gate.yml`. A comment's run loads the caller from the default branch,
   `main`, and a `./` reusable workflow is loaded "from the same commit as the caller workflow",
   so `job.workflow_sha` is `main`'s commit at the event, and the called job checks out this
-  repository at that commit and runs its `review-gate/review-gate.mjs` (observed: run
-  50521882363 ran `main` at 9a0805042). A pull request that changes the gate (the rules, the
+  repository at that commit and runs its `review-gate/review-gate.mjs` (observed: runs
+  50521882363 and 50523741645 loaded `main` at 9a0805042; above for what each showed). A pull request that changes the gate (the rules, the
   reusable workflow or this caller) is therefore judged by the rules already on `main`; its own
   rules take effect on the first comment after it merges. A pinned tag was the other choice:
   each release that changed the gate would have needed a second pull request after its tag
