@@ -58,6 +58,11 @@ A shared-behavior change is one PR here + tag, then one pin-bump PR per app, eac
 | `missed-punch-hub` | Missed Punch Hub | Squash. **npm 11 lockfile** — run `pin-foundation.sh` with npm 11 first on PATH (the container ships npm 10, which strips ~48–148 `libc` lines); a correct pin diff is 3 lines. Reference implementation of the in-app alerts inbox (§3). |
 | `sequel-audit-hub` | Audit Hub | Squash. Apex domain is Cloudflare-fronted — validate live via the Netlify deploy permalink. |
 | `sequel-app-template` | new-app starter | Squash. ADOPTING.md points here for canonical layout wiring — keep `app/layout.tsx` current. |
+| `outreach-directory` | Outreach Directory | Squash. Sequel Ortho (`SEQ`). Open to any employee in the tenant by the owner's ruling there, so it has no no-role gate: do not add one in a sweep. |
+| `zilretta-order-hub` | Zilretta Order Hub | Squash. OrthoNebraska (`ON`). **Stores patient information** (patient name and MRN on every order): read that hub's rules on logs, audit rows and URLs before touching anything that prints or records. The hub the dark-blue main button was first asked for (v0.48.0). |
+| `Sequel-Continuity-Hub` | Continuity Hub | Squash. Its build bundles an offline copy (`scripts/build-offline.mjs`, esbuild) and takes the foundation's `ui/` folder by allow-list: a new foundation folder a `ui/` file imports breaks that build (the reason `dates` lives in `ui/dates.ts`, v0.53.0). Its long notes are under `docs/claude/`. |
+
+The last three rows were added on 2026-12-19 (owner, Mike, asked whether the session should add Zilretta, Continuity and Outreach to this table: "Please add them"). Their notes are what the session read in each repository that day (merge commits on `main` are single-parent with `(#N)` titles; each pinned v0.53.0 and runs the review gate's caller), not rollout experience: correct them after the first sweep that reaches them. `inventory-usage-forecaster` exists and was empty on that date; add it when it has code.
 
 `workers-comp-portal` is not in the fleet (owner, 2026-11-17, Mike: it "has been moved to a new organization and IP address restricted (it's being managed by a 3rd party offshore) and can be excluded going forward"). Leave it out of pin sweeps and fleet audits.
 
