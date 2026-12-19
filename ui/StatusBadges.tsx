@@ -13,6 +13,19 @@
 // review found it beside pills that had taken the outline (Scheduler Hub).
 //
 // Decoupled from any domain type: pass the approval timestamp directly.
+//
+// The date is the approval's day in Central time, in US figures ("10/21/2026"),
+// the same text on the server and on every device (v0.53.0; DESIGN-CONVENTIONS
+// §4 "Two kinds of date"). Until then it was `toLocaleDateString()`: the
+// server drew the UTC day and the browser then redrew its own zone's, so an
+// evening approval showed tomorrow's date for a moment on first paint (a
+// hydration mismatch), and two people in two zones read two dates. Pass
+// `timeZone` to show another zone's day (a hub whose owner ruled that moments
+// follow the viewer's zone); hand it a value the server and the browser agree
+// on. A picked day handed over as its own text, "YYYY-MM-DD", is a calendar
+// date and is shown as written, through no zone.
+
+import { calendarShortDate, isCalendarDay, shortDate } from "./dates";
 
 export function CheckCircle() {
   return (
@@ -28,14 +41,19 @@ export function CheckCircle() {
 export function ApprovedBadge({
   approvedAt,
   label = "Approved",
+  timeZone,
 }: {
+  /** The moment of approval (a Date, an ISO timestamp, epoch ms), or a picked day as "YYYY-MM-DD". */
   approvedAt: string | number | Date;
   label?: string;
+  /** IANA zone the moment's day is read in. Default Central (America/Chicago). */
+  timeZone?: string;
 }) {
+  const day = isCalendarDay(approvedAt) ? calendarShortDate(approvedAt) : shortDate(approvedAt, timeZone);
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-600 bg-emerald-100 px-2 py-px text-[11px] dark:border-emerald-500 dark:bg-emerald-900/40 font-medium text-emerald-800 dark:text-emerald-300">
       <CheckCircle />
-      {label} · {new Date(approvedAt).toLocaleDateString()}
+      {day ? `${label} · ${day}` : label}
     </span>
   );
 }
