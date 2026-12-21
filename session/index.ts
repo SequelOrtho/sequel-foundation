@@ -2,7 +2,7 @@
 // handlers import the pure half from "@sequel/foundation/session/policy"
 // (no React); layouts and headers import the components from here.
 export * from "./policy";
-export { announceSignOut, onSessionMessage, isSigningOutHere } from "./channel";
+export { announceSignOut, onSessionMessage, isSigningOutHere, SIGN_OUT_LEAVE_MS } from "./channel";
 export type { SessionMessage } from "./channel";
 export { SignOutForm } from "./SignOutForm";
 export { SessionWatch, authjsSessionCheck } from "./SessionWatch";

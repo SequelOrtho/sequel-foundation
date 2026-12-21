@@ -23,8 +23,8 @@ import { badgeText, forgetBadgedTitles, iconBadgeGeometry, ICON_BADGE_MAX, remem
 // page whose own title starts "(12) " keeps it.
 //
 // One <UnreadBadge> per page (the bell's); with two, the last count set wins.
-// A Sign Out that never leaves the page (the person chose Stay on an
-// unsaved-changes prompt) keeps the count off until their next click or
+// A Sign Out that never leaves the page (the browser's Stop
+// button, or a hub's own "Leave site?" prompt answered with Stay) keeps the count off until their next click or
 // keystroke elsewhere on the page at least ten seconds later; a double-click or
 // typing while the sign-out is still leaving never brings it back.
 //

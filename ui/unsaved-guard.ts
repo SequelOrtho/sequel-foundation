@@ -20,9 +20,13 @@ import { useEffect } from "react";
 
 const dirtyKeys = new Set<string>();
 let installed = false;
+// The person has already said to leave (allowNextUnload): the browser must not ask again.
+let leaveAgreed = false;
 
 function beforeUnload(e: BeforeUnloadEvent) {
-  if (dirtyKeys.size === 0) return;
+  const agreed = leaveAgreed;
+  leaveAgreed = false; // one leave only: a page that is still here afterwards is guarded again
+  if (agreed || dirtyKeys.size === 0) return;
   e.preventDefault();
   // Legacy browsers require returnValue to be set to trigger the prompt.
   e.returnValue = "";
@@ -50,7 +54,18 @@ export function hasUnsavedChanges(): boolean {
   return dirtyKeys.size > 0;
 }
 
+/**
+ * The person has answered an in-app question and agreed to lose the edits
+ * (SignOutForm's "Sign Out Without Saving"): the browser's own prompt is
+ * skipped for the next unload, once. Not on the `ui` barrel: an editor that
+ * leaves by itself saves first, or clears its dirty flag.
+ */
+export function allowNextUnload(): void {
+  leaveAgreed = true;
+}
+
 /** Test-only: drop every registered key. */
 export function resetUnsavedGuard(): void {
   dirtyKeys.clear();
+  leaveAgreed = false;
 }
