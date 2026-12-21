@@ -269,7 +269,20 @@ describe("5. SectionSaveBar float", () => {
   // (origin/main c26ecd5) rendered it in this same jsdom: any added attribute,
   // class or element fails. Captured once from that commit; never regenerate it
   // from this branch.
-  const BEFORE = JSON.parse(readFileSync("tests/fixtures/section-save-bar-markup-v0.49.3.json", "utf8")) as Record<string, string>;
+  //
+  // One difference since, made on purpose and named here so the fixture stays
+  // v0.49.3's own bytes: v0.53.3 moved the refused-save line's colour from the
+  // raw `text-red-700 dark:text-red-400` to the theme's red for words
+  // (tests/field-error-contrast.test.ts). Nothing else may differ.
+  const RAW_ERROR_INK = 'role="alert" class="text-xs text-red-700 dark:text-red-400"';
+  const ERROR_INK = 'role="alert" class="text-xs text-ryg-red-text"';
+  const V0493 = JSON.parse(readFileSync("tests/fixtures/section-save-bar-markup-v0.49.3.json", "utf8")) as Record<string, string>;
+  const BEFORE = Object.fromEntries(Object.entries(V0493).map(([name, html]) => [name, html.replace(RAW_ERROR_INK, ERROR_INK)]));
+  it("the one difference from v0.49.3 is the refused-save line's colour class, once, in the refused set only", () => {
+    for (const [name, html] of Object.entries(V0493)) expect(html.split(RAW_ERROR_INK).length - 1, name).toBe(name === "refused" ? 1 : 0);
+    expect(BEFORE.refused).toContain(ERROR_INK);
+    expect(BEFORE.refused).not.toContain("text-red-700");
+  });
   const SETS: [string, Parameters<typeof SectionSaveBar>[0]][] = [
     ["clean", { dirty: false, runner: runner() }],
     ["dirty", { dirty: true, runner: runner() }],

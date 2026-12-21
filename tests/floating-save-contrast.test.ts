@@ -48,9 +48,9 @@ const utility = (token: string) => token.slice(token.lastIndexOf(":") + 1);
 /** The hex a colour utility paints, per theme and entity (brand tokens follow the palette; palette steps come from Tailwind). */
 function hexOf(token: string, prefix: "text-" | "bg-", theme: ThemeName, entity: (typeof ENTITY_KEYS)[number]): string {
   const name = utility(token).slice(prefix.length);
-  if (name.startsWith("brand-")) {
+  if (name.startsWith("brand-") || name.startsWith("ryg-")) {
     const c = brandColors(theme, entity);
-    const key = { "brand-muted": "muted", "brand-warning": "warning", "brand-danger": "danger" }[name] as keyof typeof c | undefined;
+    const key = { "brand-muted": "muted", "brand-warning": "warning", "brand-danger": "danger", "ryg-red-text": "rygRedText" }[name] as keyof typeof c | undefined;
     if (!key) throw new Error(`floating-save-contrast: no palette key for ${name}`);
     return c[key];
   }
@@ -66,13 +66,13 @@ const markup = [
   // The bar's own refused-save line; the Button is left out (its label sits on its own fill: tests/button-contrast.test.ts).
   renderToStaticMarkup(createElement(SectionSaveBar, { dirty: true, runner: runner({ error: "Save failed." }), float: true })).replace(/<button[\s\S]*?<\/button>/, ""),
 ].join("");
-const inkClasses = [...new Set([...markup.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)).filter((t) => /^(dark:)?text-(brand|red|emerald|amber|zinc)-/.test(t)))];
+const inkClasses = [...new Set([...markup.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)).filter((t) => /^(dark:)?text-(brand|ryg|red|emerald|amber|zinc)-/.test(t)))];
 
 /** Each ink as a group of the class tokens that colour one run of words. */
 const inkGroups = [
   ...new Map(
     [...markup.matchAll(/class="([^"]*)"/g)]
-      .map((m) => m[1].split(/\s+/).filter((t) => /^(dark:)?text-(brand|red|emerald|amber|zinc)-/.test(t)))
+      .map((m) => m[1].split(/\s+/).filter((t) => /^(dark:)?text-(brand|ryg|red|emerald|amber|zinc)-/.test(t)))
       .filter((g) => g.length > 0)
       .map((g) => [g.join(" "), g] as const),
   ).values(),
@@ -80,7 +80,8 @@ const inkGroups = [
 
 describe("the inks the bar draws", () => {
   it("are the save-state chip's three states and the refused-save line", () => {
-    expect(inkClasses.sort()).toEqual(["dark:text-emerald-400", "dark:text-red-400", "text-brand-muted", "text-brand-warning", "text-emerald-700", "text-red-700"]);
+    // The refused-save line is the theme's red for words since v0.53.3: one token for both themes, no raw red.
+    expect(inkClasses.sort()).toEqual(["dark:text-emerald-400", "text-brand-muted", "text-brand-warning", "text-emerald-700", "text-ryg-red-text"]);
     expect(inkGroups).toHaveLength(4);
   });
 });
