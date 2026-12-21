@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SIGN_OUT_LEAVE_MS, SessionWatch, SignOutForm, announceSignOut, isSigningOutHere, onSessionMessage } from "../session";
+import { resetSigningOutForTests } from "../session/channel";
+import { SIGN_OUT_FORM_ATTR } from "../ui/UnreadBadge";
+import { REMEMBERED_VIEW_PREFIX } from "../ui/remembered-view";
+import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
+
+// A Sign Out the person takes back (v0.53.4). The wrong version: the browser's
+// "Leave site?" prompt came after the submit, so staying left the other tabs
+// behind the signed-out screen, this tab's list filters gone, and this tab
+// unable to show the signed-out screen for the rest of its life.
+
+class FakeChannel {
+  static all = new Set<FakeChannel>();
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  constructor(public name: string) {
+    FakeChannel.all.add(this);
+  }
+  postMessage(data: unknown) {
+    for (const c of FakeChannel.all) if (c !== this && c.name === this.name) c.onmessage?.({ data } as MessageEvent);
+  }
+  close() {
+    FakeChannel.all.delete(this);
+  }
+}
+
+const VIEW = `${REMEMBERED_VIEW_PREFIX}list`;
+const submitted = vi.fn();
+const otherTab = vi.fn();
+let stopOtherTab: () => void;
+
+function onSubmit(e: Event) {
+  submitted((e.target as HTMLFormElement).getAttribute("action"));
+  e.preventDefault(); // jsdom can't navigate
+}
+
+beforeEach(() => {
+  FakeChannel.all.clear();
+  vi.stubGlobal("BroadcastChannel", FakeChannel);
+  resetUnsavedGuard();
+  resetSigningOutForTests();
+  submitted.mockClear();
+  otherTab.mockClear();
+  stopOtherTab = onSessionMessage(otherTab);
+  window.sessionStorage.setItem(VIEW, '"open"');
+  document.addEventListener("submit", onSubmit);
+});
+afterEach(() => {
+  cleanup();
+  stopOtherTab();
+  document.removeEventListener("submit", onSubmit);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function Page({ dirty = true }: { dirty?: boolean }) {
+  const [edited, setEdited] = useState(dirty);
+  useUnsavedGuard("test:editor", edited);
+  return (
+    <>
+      <button type="button" onClick={() => setEdited(false)}>
+        Save
+      </button>
+      <SignOutForm />
+      <SessionWatch sessionUrl={null} />
+    </>
+  );
+}
+
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+/** Would the browser ask "Leave site?" if the page were unloaded now? */
+function browserAsks(): boolean {
+  const e = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
+const untouched = () => {
+  expect(submitted).not.toHaveBeenCalled();
+  expect(otherTab).not.toHaveBeenCalled();
+  expect(isSigningOutHere()).toBe(false);
+  expect(window.sessionStorage.getItem(VIEW)).toBe('"open"');
+};
+
+describe("Sign Out with unsaved edits", () => {
+  it("asks first: nothing is sent, announced or cleared while the question is open", () => {
+    render(<Page />);
+    click("Sign Out");
+    expect(screen.getByRole("dialog", { name: "Sign out without saving?" })).toBeTruthy();
+    untouched();
+  });
+
+  it("Keep Editing changes nothing, and the tab still shows the signed-out screen when another tab signs out", async () => {
+    render(<Page />);
+    click("Sign Out");
+    click("Keep Editing");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    untouched();
+    expect(browserAsks()).toBe(true); // closing the tab still warns
+    act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+    expect(await screen.findByRole("alertdialog", { name: "You’ve been signed out" })).toBeTruthy();
+  });
+
+  it("the dialog's close button keeps editing too", () => {
+    render(<Page />);
+    click("Sign Out");
+    click("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    untouched();
+  });
+
+  it("Sign Out Without Saving submits the form once, tells the other tabs, and the browser does not ask again", () => {
+    render(<Page />);
+    click("Sign Out");
+    click("Sign Out Without Saving");
+    expect(submitted.mock.calls).toEqual([["/auth/sign-out"]]);
+    expect(otherTab).toHaveBeenCalledTimes(1);
+    expect(isSigningOutHere()).toBe(true);
+    expect(window.sessionStorage.getItem(VIEW)).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull(); // no signed-out flash in the tab that signs out
+    expect(browserAsks()).toBe(false);
+    // One leave only: a page that is still here is guarded again.
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("marks the confirming button as the sign-out, so it does not wake a hub's paused poll, and Keep Editing is not marked", () => {
+    render(<Page />);
+    click("Sign Out");
+    expect(screen.getByRole("button", { name: "Sign Out Without Saving" }).closest(`[${SIGN_OUT_FORM_ATTR}]`)).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Keep Editing" }).closest(`[${SIGN_OUT_FORM_ATTR}]`)).toBeNull();
+  });
+});
+
+describe("Sign Out with nothing unsaved", () => {
+  it.each([
+    ["never edited", false],
+    ["saved since", true],
+  ])("submits at once (%s)", (_name, dirty) => {
+    render(<Page dirty={dirty} />);
+    if (dirty) click("Save");
+    click("Sign Out");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(submitted).toHaveBeenCalledTimes(1);
+    expect(otherTab).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the mark on the tab that signs out", () => {
+  it("lapses when the page is still here a minute later, so the tab can show the signed-out screen again", () => {
+    vi.useFakeTimers();
+    render(<SessionWatch sessionUrl={null} />);
+    const fromOther = () => act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+    announceSignOut();
+    vi.advanceTimersByTime(SIGN_OUT_LEAVE_MS - 1);
+    expect(isSigningOutHere()).toBe(true);
+    fromOther();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(isSigningOutHere()).toBe(false);
+    fromOther();
+    expect(screen.getByRole("alertdialog", { name: "You’ve been signed out" })).toBeTruthy();
+  });
+});

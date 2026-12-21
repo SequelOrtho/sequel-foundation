@@ -6,14 +6,23 @@ import { SESSION_CHANNEL } from "./policy";
 
 export type SessionMessage = { type: "signed-out" };
 
-let signingOutHere = false;
+//
+// The mark lapses. A sign-out normally replaces the page within seconds; a page
+// still here a minute later is not leaving (the browser's Stop button), and a
+// mark that never cleared would keep this tab from ever showing the signed-out
+// screen again (v0.53.4).
+
+/** How long after Sign Out was sent the page may still be on its way out. */
+export const SIGN_OUT_LEAVE_MS = 60_000;
+
+let signingOutAt: number | null = null;
 
 export function isSigningOutHere(): boolean {
-  return signingOutHere;
+  return signingOutAt !== null && Date.now() - signingOutAt < SIGN_OUT_LEAVE_MS;
 }
 
 export function announceSignOut(): void {
-  signingOutHere = true;
+  signingOutAt = Date.now();
   try {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     channel.postMessage({ type: "signed-out" } satisfies SessionMessage);
@@ -21,6 +30,11 @@ export function announceSignOut(): void {
   } catch {
     // No BroadcastChannel (old browser, test env): other tabs find out on focus.
   }
+}
+
+/** Test-only: forget that this page sent a sign-out. */
+export function resetSigningOutForTests(): void {
+  signingOutAt = null;
 }
 
 export function onSessionMessage(handler: (msg: SessionMessage) => void): () => void {
