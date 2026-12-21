@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Button, buttonClasses } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { SIGN_OUT_FORM_ATTR, clearUnreadBadge } from "../ui/UnreadBadge";
+import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
@@ -46,6 +46,7 @@ export function SignOutForm({
   buttonClassName?: string;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
+  const sentAt = useRef(0);
   const [asking, setAsking] = useState(false);
   return (
     <>
@@ -56,6 +57,7 @@ export function SignOutForm({
         className={className}
         {...{ [SIGN_OUT_FORM_ATTR]: "" }}
         onSubmit={() => {
+          sentAt.current = Date.now();
           clearUnreadBadge({ untilInput: true });
           clearRememberedViews();
           announceSignOut();
@@ -68,6 +70,9 @@ export function SignOutForm({
           onClick={(e) => {
             if (!hasUnsavedChanges()) return;
             e.preventDefault();
+            // Sent moments ago and still leaving (a slow answer): asking again would offer a
+            // Keep Editing that can't stop it. Later than this the page has most likely stayed.
+            if (Date.now() - sentAt.current < SIGN_OUT_RESUME_GRACE_MS) return;
             setAsking(true);
           }}
         >

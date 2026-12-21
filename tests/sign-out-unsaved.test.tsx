@@ -4,7 +4,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_OUT_LEAVE_MS, SessionWatch, SignOutForm, announceSignOut, isSigningOutHere, onSessionMessage } from "../session";
 import { resetSigningOutForTests } from "../session/channel";
-import { SIGN_OUT_FORM_ATTR } from "../ui/UnreadBadge";
+import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, UnreadBadge, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
 import { REMEMBERED_VIEW_PREFIX } from "../ui/remembered-view";
 import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 
@@ -42,6 +42,8 @@ beforeEach(() => {
   vi.stubGlobal("BroadcastChannel", FakeChannel);
   resetUnsavedGuard();
   resetSigningOutForTests();
+  resetUnreadBadgeForTests();
+  document.title = "Events";
   submitted.mockClear();
   otherTab.mockClear();
   stopOtherTab = onSessionMessage(otherTab);
@@ -64,6 +66,7 @@ function Page({ dirty = true }: { dirty?: boolean }) {
       <button type="button" onClick={() => setEdited(false)}>
         Save
       </button>
+      <UnreadBadge count={3} />
       <SignOutForm />
       <SessionWatch sessionUrl={null} />
     </>
@@ -84,6 +87,7 @@ const untouched = () => {
   expect(otherTab).not.toHaveBeenCalled();
   expect(isSigningOutHere()).toBe(false);
   expect(window.sessionStorage.getItem(VIEW)).toBe('"open"');
+  expect(document.title).toBe("(3) Events");
 };
 
 describe("Sign Out with unsaved edits", () => {
@@ -121,10 +125,26 @@ describe("Sign Out with unsaved edits", () => {
     expect(otherTab).toHaveBeenCalledTimes(1);
     expect(isSigningOutHere()).toBe(true);
     expect(window.sessionStorage.getItem(VIEW)).toBeNull();
+    expect(document.title).toBe("Events");
     expect(screen.queryByRole("alertdialog")).toBeNull(); // no signed-out flash in the tab that signs out
     expect(browserAsks()).toBe(false);
     // One leave only: a page that is still here is guarded again.
     expect(browserAsks()).toBe(true);
+  });
+
+  it("a second click while the sign-out is on its way neither asks nor submits again; later, on a page that stayed, it asks", () => {
+    vi.useFakeTimers();
+    render(<Page />);
+    click("Sign Out");
+    click("Sign Out Without Saving");
+    vi.advanceTimersByTime(SIGN_OUT_RESUME_GRACE_MS - 1);
+    click("Sign Out");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(submitted).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    click("Sign Out");
+    expect(screen.getByRole("dialog", { name: "Sign out without saving?" })).toBeTruthy();
+    expect(submitted).toHaveBeenCalledTimes(1);
   });
 
   it("marks the confirming button as the sign-out, so it does not wake a hub's paused poll, and Keep Editing is not marked", () => {

@@ -180,7 +180,7 @@ describe("UnreadBadge", () => {
       );
       await flush();
       const form = document.querySelector("form") as HTMLFormElement;
-      form.addEventListener("submit", (e) => e.preventDefault()); // the person chose Stay
+      form.addEventListener("submit", (e) => e.preventDefault()); // the page stayed (the browser's Stop button)
       fireEvent.submit(form);
       await flush();
       expect(document.title).toBe("Alerts · Missed Punch Hub");
