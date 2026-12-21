@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ENTITY_KEYS } from "../brand/entities";
 import { brandColors } from "../brand/palette";
 
 // RygStatus colours its glyph and word with the RYG text tokens, so they must
@@ -17,12 +18,26 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// The surface is each entity's own (v0.53.3: this read the Sequel surface
+// only; Fox Valley's is a different, darker tint, #f2f4f4). The text tokens are
+// family-wide, so one set of inks is held on every entity's ground.
+const surfaces = (theme: "light" | "dark") => [...new Set(ENTITY_KEYS.map((entity) => brandColors(theme, entity).surface))];
 const GROUNDS = {
-  light: ["#ffffff", "#fafafa", "#f4f4f5", brandColors("light").surface],
-  dark: ["#09090b", "#18181b", "#27272a", brandColors("dark").surface],
+  light: ["#ffffff", "#fafafa", "#f4f4f5", ...surfaces("light")],
+  dark: ["#09090b", "#18181b", "#27272a", ...surfaces("dark")],
 } as const;
 
 describe("RYG text tokens (RygStatus)", () => {
+  it("every entity's surface is among the grounds, and the text tokens are the same for every entity", () => {
+    for (const entity of ENTITY_KEYS) {
+      for (const theme of ["light", "dark"] as const) {
+        const c = brandColors(theme, entity);
+        expect(GROUNDS[theme], `${entity} ${theme}`).toContain(c.surface);
+        expect([c.rygGreenText, c.rygYellowText, c.rygRedText], `${entity} ${theme}`).toEqual([brandColors(theme).rygGreenText, brandColors(theme).rygYellowText, brandColors(theme).rygRedText]);
+      }
+    }
+    expect(GROUNDS.light).toContain("#f2f4f4");
+  });
   it("the 'none' level uses the zinc pair the contrast check holds", async () => {
     const src = (await import("node:fs")).readFileSync(new URL("../ui/RygStatus.tsx", import.meta.url), "utf8");
     expect(src).toContain('none: "text-zinc-600 dark:text-zinc-400"');

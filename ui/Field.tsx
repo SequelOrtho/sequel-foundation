@@ -26,11 +26,19 @@ import { Children, cloneElement, isValidElement, useId, type ReactElement, type 
 // grid row landed ~5px apart (Project Hub, Onboard a Resource, 2026-09-10).
 //
 // Required-field convention (DESIGN-CONVENTIONS §3 "Required fields"): the
-// label carries <RequiredMark/> (a danger-token asterisk, aria-hidden), the
+// label carries <RequiredMark/> (a red asterisk, aria-hidden), the
 // control itself carries `required` / aria-required so assistive tech announces
 // it, and the form opens with <RequiredLegend/> explaining the asterisk.
 // Errors appear on save under the field (<FieldError/>, role="alert") — never
 // on the first keystroke.
+//
+// The red of the error words and of both asterisks is the theme's red for
+// words, `--ryg-red-text` (v0.53.3), not `--brand-danger`: the danger token is
+// a colour for fills, borders and icons, and as 12px words it was under 4.5:1
+// on almost every light ground but white (4.49:1 on zinc-50, 4.41:1 on the
+// Sequel and OrthoNebraska surface, 4.24:1 on Fox Valley's). One class and no `dark:` twin: the token
+// carries its own dark value, and it is not a raw palette step, so the
+// dark-mode contrast rescue leaves it alone (tests/field-error-contrast.test.ts).
 
 const LABELABLE = new Set(["input", "select", "textarea"]);
 
@@ -41,7 +49,7 @@ export const ALL_REQUIRED_LEGEND_TEXT = "All fields are required";
  *  `required` / aria-required is what gets announced. */
 export function RequiredMark({ className = "" }: { className?: string }) {
   return (
-    <span className={`text-brand-danger ${className}`.trim()} aria-hidden="true">
+    <span className={`text-ryg-red-text ${className}`.trim()} aria-hidden="true">
       {" *"}
     </span>
   );
@@ -61,7 +69,7 @@ export function RequiredLegend({
         ALL_REQUIRED_LEGEND_TEXT
       ) : (
         <>
-          <span className="text-brand-danger" aria-hidden="true">
+          <span className="text-ryg-red-text" aria-hidden="true">
             *
           </span>{" "}
           {REQUIRED_LEGEND_TEXT}
@@ -80,7 +88,9 @@ export function fieldHintId(id: string): string {
 }
 
 /** Inline validation message under a control. Give it the id from
- *  fieldErrorId(controlId) and point the control's aria-describedby at it. */
+ *  fieldErrorId(controlId) and point the control's aria-describedby at it.
+ *  `className` is for layout only (`mt-1 block`): a second text colour passed
+ *  there does not reliably win (Tailwind v4 has no class-order precedence). */
 export function FieldError({
   id,
   children,
@@ -91,7 +101,7 @@ export function FieldError({
   className?: string;
 }) {
   return (
-    <span id={id} role="alert" className={`text-xs text-brand-danger ${className}`.trim()}>
+    <span id={id} role="alert" className={`text-xs text-ryg-red-text ${className}`.trim()}>
       {children}
     </span>
   );

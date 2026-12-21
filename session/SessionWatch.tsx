@@ -427,7 +427,10 @@ function ModalShell({ overlayRef, id, title, body, conceal = false, children }: 
 
 // The sentence is read once when the dialog opens; the ticking clock beside it
 // is hidden from screen readers so it doesn't announce every second.
-function ExpiryBody({ until, failed }: { until: number; failed: boolean }) {
+// The failure line is words, so it reads the theme's red for words
+// (`--ryg-red-text`), not the danger fill colour (v0.53.3).
+// Exported for tests/field-error-contrast.test.ts, which reads the ink from this markup.
+export function ExpiryBody({ until, failed }: { until: number; failed: boolean }) {
   const [opened] = useState(() => until - Date.now());
   const [left, setLeft] = useState(opened);
   useEffect(() => {
@@ -441,7 +444,7 @@ function ExpiryBody({ until, failed }: { until: number; failed: boolean }) {
         {formatCountdown(left)}
       </p>
       {/* Kept in the page (empty) so the failure is announced when it appears. */}
-      <p role="status" className={failed ? "mt-2 text-brand-danger" : ""}>
+      <p role="status" className={failed ? "mt-2 text-ryg-red-text" : ""}>
         {failed ? "We couldn’t reach the server to keep you signed in. Try again." : ""}
       </p>
     </>

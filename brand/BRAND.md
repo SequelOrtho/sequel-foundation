@@ -23,7 +23,7 @@ The guide PDFs are not committed (this repo is public); their rules are transcri
 3. Everything else follows: `bg-brand` / `text-brand-navy` / `bg-brand-accent` / `blue-*` / the focus ring / `Button` variants / `useBrandColors()` charts / fonts. Exporters pass the key: `docxBrand(key)`, `headerFill(key)`, deck `defaultBrand: key`.
 4. `app/icon.png` is a byte copy of `brand/assets/<key>/icon.png` (template test enforces it).
 
-**Never hand-pick a hex.** Status colors — RYG, success, warning, danger, the deck critical-row maroon — are family-wide and identical in every entity.
+**Never hand-pick a hex.** Status colors — RYG, success, warning, danger, the deck critical-row maroon — are family-wide and identical in every entity. Red **words** (a field error, a required asterisk, a status that means failure) read `--ryg-red-text` (`text-ryg-red-text`); `--brand-danger` is for fills, borders and icons, and is under 4.5:1 as small text on the light grounds forms sit on (zinc-50, zinc-100, each entity's surface), white aside.
 
 ## Token roles per entity
 
