@@ -238,8 +238,10 @@ export function SectionSaveBar({
         {label}
       </Button>
       <SaveStateIndicator saving={runner.saving} dirty={dirty && !runner.saving} savedAt={runner.savedAt} />
+      {/* Error words read the theme's red for words (v0.53.3; DESIGN-CONVENTIONS §3
+          "Required fields"): one token, no `dark:` twin, as ui/Field.tsx explains. */}
       {runner.error && (
-        <span role="alert" className="text-xs text-red-700 dark:text-red-400">
+        <span role="alert" className="text-xs text-ryg-red-text">
           {runner.error}
         </span>
       )}

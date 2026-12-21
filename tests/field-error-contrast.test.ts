@@ -9,11 +9,12 @@ import { ExpiryBody } from "../session/SessionWatch";
 import { AdaptiveSelect } from "../ui/AdaptiveSelect";
 import { Field, FieldError, RequiredLegend, RequiredMark } from "../ui/Field";
 import { SearchCombobox } from "../ui/SearchCombobox";
+import { SectionSaveBar, type SaveRunner } from "../ui/SectionSave";
 import { contrast, tailwindHex } from "./_contrast";
 import { compareSpecificity, compileClasses, compileThemeCss, flattenCss, specificity, type CompiledRule } from "./_tailwind";
 
-// A field's error words, its required asterisks and the idle dialog's failure
-// line meet 4.5:1 on every ground a form sits on, for every entity in both
+// A field's error words, its required asterisks, the Save row's refused-save
+// line and the idle dialog's failure line meet 4.5:1 on every ground a form sits on, for every entity in both
 // themes. v0.53.3: they were drawn in `--brand-danger` (#e51919 in the light
 // theme), which as words passes on white and little else: 4.49:1 on zinc-50, 4.41:1 on
 // the Sequel and OrthoNebraska surface, 4.24:1 on Fox Valley's. They now read
@@ -66,8 +67,15 @@ const ASTERISKS: Drawn[] = [
   ...drawn("AdaptiveSelect required", createElement(AdaptiveSelect, { label: "Owner", options: OPTIONS, required: true }), isAsterisk, 1),
   ...drawn("SearchCombobox required", createElement(SearchCombobox, { label: "Owner", options: OPTIONS, value: null, onChange: noop, required: true }), isAsterisk, 1),
 ];
+// The Save row's refused-save line: role="alert" error words too. Until v0.53.3
+// it was the raw pair text-red-700 dark:text-red-400 (#c10007 / #ff6467).
+const refused: SaveRunner = { saving: false, savedAt: null, error: "Save failed.", run: async () => true };
+const SAVE_ERROR_LINES: Drawn[] = [
+  ...drawn("SectionSaveBar's refused-save line", createElement(SectionSaveBar, { dirty: true, runner: refused }), isErrorLine, 1),
+  ...drawn("SectionSaveBar's refused-save line, floating", createElement(SectionSaveBar, { dirty: true, runner: refused, float: true }), isErrorLine, 1),
+];
 const FAILURE_LINES: Drawn[] = drawn("the idle dialog's failure line", createElement(ExpiryBody, { until: Date.now() + 60_000, failed: true }), isFailureLine, 1);
-const ALL: Drawn[] = [...ERROR_LINES, ...ASTERISKS, ...FAILURE_LINES];
+const ALL: Drawn[] = [...ERROR_LINES, ...ASTERISKS, ...SAVE_ERROR_LINES, ...FAILURE_LINES];
 
 // ── Which rule paints, from the compiled stylesheet ────────────────────────
 const setsColour = (r: { props: string[] }) => r.props.includes("color");
@@ -95,24 +103,42 @@ const sheet = (classes: string[]): Promise<Flat[]> => {
   return sheets.get(key)!;
 };
 
-/** Does a `:root…` selector select `<html data-entity data-theme>`? Null for a selector that is not about the root alone. */
-function rootMatch(selector: string, entity: EntityKey, theme: ThemeName): boolean | null {
-  const m = /^(?::root|html)((?:\[[^\]]+\])*)$/.exec(selector.trim());
+/**
+ * The page a root rule is matched against. "light" and "dark" are an app as it
+ * runs: a script has stamped `<html data-theme>`. "no-script dark" is the same
+ * app with scripts off on a device set to dark: nothing stamps data-theme, and
+ * `@media (prefers-color-scheme: dark)` is true (theme.css, "No-JS fallback").
+ */
+type PageMode = ThemeName | "no-script dark";
+
+/** Does a `:root…` selector select this page's `<html>`? Null for a selector that is not about the root alone. */
+function rootMatch(selector: string, entity: EntityKey, mode: PageMode): boolean | null {
+  const m = /^(?::root|html)((?:\[[^\]]+\]|:not\(\[[^\]]+\]\))*)$/.exec(selector.trim());
   if (!m) return null;
   // Sequel is the page with no data-entity attribute (theme.css, "Entity brands").
-  const html: Record<string, string | undefined> = { "data-entity": entity === "SEQ" ? undefined : entity, "data-theme": theme };
-  for (const [, name, value] of m[1].matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)) {
-    if (!(name in html)) return false; // data-main-button and the like: not set on this page
-    if (html[name] === undefined || (value !== undefined && html[name] !== value)) return false;
+  const html: Record<string, string | undefined> = { "data-entity": entity === "SEQ" ? undefined : entity, "data-theme": mode === "no-script dark" ? undefined : mode };
+  for (const [, not, name, value] of m[1].matchAll(/(:not\()?\[([\w-]+)(?:="([^"]*)")?\]\)?/g)) {
+    // data-main-button and the like are not set on this page.
+    const has = name in html && html[name] !== undefined && (value === undefined || html[name] === value);
+    if (not ? has : !has) return false;
   }
   return true;
 }
 
+/** Do a rule's at-rules hold on this page? Layers always do; the dark media query only with scripts off on a dark device. */
+function withinApplies(within: string[], mode: PageMode): boolean {
+  return within.every((w) => {
+    if (/^@layer\b/.test(w)) return true;
+    if (/^@media\s*\(prefers-color-scheme:\s*dark\)$/.test(w)) return mode === "no-script dark";
+    return false; // print, reduced motion, @supports: not the page being read
+  });
+}
+
 /** A custom property's value on `<html>`, by specificity then order, with `var()` followed. */
-function rootVar(flat: Flat[], name: string, entity: EntityKey, theme: ThemeName): string {
+function rootVar(flat: Flat[], name: string, entity: EntityKey, theme: PageMode): string {
   let best: { value: string; spec: ReturnType<typeof specificity> } | undefined;
   for (const rule of flat) {
-    if (rule.within.some((w) => /^@media|^@supports/.test(w))) continue;
+    if (!withinApplies(rule.within, theme)) continue;
     for (const part of rule.selector.split(",")) {
       if (rootMatch(part, entity, theme) !== true) continue;
       for (const decl of rule.decls) {
@@ -282,6 +308,52 @@ describe("known limits: grounds a field error is not for", () => {
   });
 });
 
+describe("known limit: scripts off on a device set to dark", () => {
+  // theme.css's no-script fallback darkens the page ground and nothing else:
+  // with no data-theme on <html> no `dark:` utility applies, so cards, inputs
+  // and the surface stay light, and so do the status tokens. Error words then
+  // pass on every light ground and miss on the bare page. Giving the fallback
+  // the dark red instead would turn that round: 7.16:1 on the page and under
+  // 3:1 on white, zinc-50, zinc-100 and each surface, for these words and for
+  // every status word that reads the same token. No red reaches 4.5:1 on both
+  // #0a0a0a and white. Left as it is; measured here so a change to that block
+  // shows.
+  const MODE = "no-script dark" as const;
+  it("the fallback block is read: it sets the page ground, in the dark media query, for a page with no data-theme", async () => {
+    const flat = await sheet([INK]);
+    const block = flat.filter((r) => r.within.some((w) => /prefers-color-scheme:\s*dark/.test(w)) && r.decls.some((d) => /^--background\s*:/.test(d)));
+    expect(block.map((r) => r.selector)).toEqual([":root:not([data-theme])"]);
+    for (const entity of ENTITY_KEYS) {
+      expect(rootVar(flat, "--background", entity, MODE), entity).toBe("#0a0a0a");
+      expect(rootVar(flat, "--background", entity, "light"), entity).toBe("#ffffff");
+      // Not restated there: the surface and the red for words keep their light values.
+      expect(rootVar(flat, "--brand-surface", entity, MODE), entity).toBe(rootVar(flat, "--brand-surface", entity, "light"));
+      expect(rootVar(flat, "--ryg-red-text", entity, MODE), entity).toBe("#b91c1c");
+    }
+  });
+  it("error words keep 4.5:1 on white, zinc-50, zinc-100 and each surface, and are 3.06:1 on the bare page", async () => {
+    const flat = await sheet([INK]);
+    for (const entity of ENTITY_KEYS) {
+      const ink = rootVar(flat, "--ryg-red-text", entity, MODE);
+      for (const ground of ["#ffffff", tailwindHex("zinc-50"), tailwindHex("zinc-100"), rootVar(flat, "--brand-surface", entity, MODE)]) {
+        expect(contrast(ink, ground), `${entity}: ${ink} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast(ink, rootVar(flat, "--background", entity, MODE)).toFixed(2), entity).toBe("3.06");
+    }
+  });
+  it("the dark theme's red in that block would be under 3:1 on every one of those light grounds: why it is not set there", async () => {
+    const flat = await sheet([INK]);
+    for (const entity of ENTITY_KEYS) {
+      const darkRed = rootVar(flat, "--ryg-red-text", entity, "dark");
+      expect(contrast(darkRed, rootVar(flat, "--background", entity, MODE)).toFixed(2), entity).toBe("7.16");
+      for (const ground of ["#ffffff", tailwindHex("zinc-50"), tailwindHex("zinc-100"), rootVar(flat, "--brand-surface", entity, MODE)]) {
+        expect(contrast(darkRed, ground), `${entity}: ${darkRed} on ${ground}`).toBeLessThan(3);
+      }
+      expect(contrast(darkRed, "#ffffff").toFixed(2), entity).toBe("2.77");
+    }
+  });
+});
+
 describe("what it was before v0.53.3", () => {
   const BEFORE = ["text-xs", "text-brand-danger", "mt-1", "block"];
   const was = async (entity: EntityKey, ground: string) => contrast(await inkHex(BEFORE, entity, "light"), ground).toFixed(2);
@@ -293,11 +365,20 @@ describe("what it was before v0.53.3", () => {
     expect(await was("SEQ", brandColors("light", "SEQ").surface)).toBe("4.41");
     expect(await was("FVO", brandColors("light", "FVO").surface)).toBe("4.24");
     expect(await was("ON", brandColors("light", "ON").surface)).toBe("4.41");
+    expect(await was("SEQ", tailwindHex("amber-50"))).toBe("4.52");
+    expect(await was("SEQ", tailwindHex("yellow-50"))).toBe("4.53");
     const danger = await inkHex(BEFORE, "SEQ", "light");
     for (const entity of ENTITY_KEYS) {
       const passed = (await grounds(entity, "light")).filter(([, hex]) => contrast(danger, hex) >= 4.5).map(([name]) => name);
       expect(passed, entity).toEqual(["the page (--background)", "white", "amber-50", "yellow-50"]);
     }
+  });
+  it("the Save row's refused-save line was a raw red pair, not the token: close in colour, outside the rule", async () => {
+    const RAW = ["text-xs", "text-red-700", "dark:text-red-400"];
+    const rules = await compileClasses(RAW);
+    expect(winner(rules, RAW, "light").token).toBe("text-red-700");
+    expect(winner(rules, RAW, "dark").token).toBe("dark:text-red-400");
+    expect([tailwindHex("red-700"), tailwindHex("red-400")]).toEqual(["#c10007", "#ff6467"]);
   });
   it("the dark theme is unchanged: both tokens are the same red there", async () => {
     for (const entity of ENTITY_KEYS) expect(await inkHex(BEFORE, entity, "dark"), entity).toBe(await inkHex([INK], entity, "dark"));
@@ -306,8 +387,9 @@ describe("what it was before v0.53.3", () => {
 
 describe("the danger token is not text ink anywhere the foundation draws", () => {
   // `--brand-danger` is for fills, borders and icons (bg-brand-danger,
-  // border-brand-danger stay). Any text utility on it, under any variant, in
-  // any spelling Tailwind accepts, or as an inline colour, fails here.
+  // border-brand-danger stay). A text utility on it, under any variant, in the
+  // spellings listed below (each one compiled here to show Tailwind paints text
+  // with it), or an inline colour, with or without a fallback, fails here.
   const ROOT = resolve(__dirname, "..");
   // Every top-level source folder: ui/ and session/ are where it was, the rest are held to the same rule.
   const DIRS = readdirSync(ROOT, { withFileTypes: true })
@@ -315,19 +397,33 @@ describe("the danger token is not text ink anywhere the foundation draws", () =>
     .map((e) => e.name);
   const AS_TEXT = [
     /(?<![\w-])text-brand-danger(?![\w-])/, // text-brand-danger, dark:text-brand-danger, text-brand-danger/80
-    /(?<![\w-])text-\(--(color-)?brand-danger\)/, // text-(--brand-danger)
-    /(?<![\w-])text-\[(color:)?(var\()?--(color-)?brand-danger/, // text-[var(--brand-danger)], text-[--brand-danger]
-    /(?<![\w-])color:\s*["'`]?var\(--(color-)?brand-danger\)/, // style={{ color: "var(--brand-danger)" }}
+    /(?<![\w-])text-\((color:)?--(color-)?brand-danger(?![\w-])/, // text-(--brand-danger), text-(color:--brand-danger)
+    /(?<![\w-])text-\[(color:)?(var\()?--(color-)?brand-danger(?![\w-])/, // text-[var(--brand-danger)], text-[color:var(--brand-danger)], text-[--brand-danger]
+    /(?<![\w-])color:\s*["'`]?var\(\s*--(color-)?brand-danger(?![\w-])/, // style={{ color: "var(--brand-danger)" }}, with or without a fallback
   ];
+  // The spellings the guard is known to catch. It reads a class or an inline
+  // colour written out in the source; a class name built from pieces at run
+  // time, or the token reached through another custom property, is not seen.
+  const BAD_CLASSES = ["text-brand-danger", "dark:text-brand-danger", "hover:text-brand-danger/80", "text-(--brand-danger)", "text-(color:--brand-danger)", "text-[var(--brand-danger)]", "text-[color:var(--brand-danger)]", "text-[var(--brand-danger,#e51919)]"];
+  const BAD_INLINE = ['color: "var(--brand-danger)"', 'color: "var(--brand-danger, #e51919)"', "color: var(--color-brand-danger)"];
   const files = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : /\.(ts|tsx)$/.test(e.name) ? [join(dir, e.name)] : []));
 
   it("the patterns catch each spelling and leave fills and borders alone", () => {
-    for (const bad of ["text-brand-danger", "mt-2 dark:text-brand-danger", "hover:text-brand-danger/80", "text-(--brand-danger)", "text-[var(--brand-danger)]", "text-[--color-brand-danger]", 'color: "var(--brand-danger)"']) {
+    for (const bad of [...BAD_CLASSES.map((c) => `mt-2 ${c} block`), ...BAD_INLINE, "text-[--color-brand-danger]"]) {
       expect(AS_TEXT.some((re) => re.test(bad)), bad).toBe(true);
     }
-    for (const fine of ["bg-brand-danger text-white", "aria-invalid:border-brand-danger", "text-brand-danger-ground", "--brand-danger: #e51919", "backgroundColor: var(--brand-danger)"]) {
+    for (const fine of ["bg-brand-danger text-white", "aria-invalid:border-brand-danger", "text-brand-danger-ground", "text-(--brand-danger-ground)", "--brand-danger: #e51919", "backgroundColor: var(--brand-danger)", "color: var(--brand-danger-ground)"]) {
       expect(AS_TEXT.some((re) => re.test(fine)), fine).toBe(false);
+    }
+  });
+
+  it("each class spelling in the list is one Tailwind compiles to the danger token as text colour", async () => {
+    const rules = await compileClasses(BAD_CLASSES);
+    for (const token of BAD_CLASSES) {
+      const own = rules.filter((r) => r.token === token && setsColour(r));
+      expect(own.length, token).toBeGreaterThan(0);
+      expect(own.some((r) => r.decls.some((d) => /^color\s*:.*var\(--brand-danger\b/.test(d))), `${token}: ${own.flatMap((r) => r.decls).join("; ")}`).toBe(true);
     }
   });
 
