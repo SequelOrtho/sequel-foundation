@@ -58,6 +58,8 @@ export interface SplitClaudeMdResult {
 /**
  * Move every long entry out, word for word. Throws when the original cannot
  * be rebuilt, byte for byte, by putting each entry back in place of its
- * index line. Writes nothing.
+ * index line. Writes nothing. An index line is the entry's first words on
+ * one line: a code span whole in it is kept as written, an underscore inside
+ * a word is kept, emphasis marks are dropped.
  */
 export declare function splitClaudeMd(src: string, options?: SplitClaudeMdOptions): SplitClaudeMdResult;

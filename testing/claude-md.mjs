@@ -163,20 +163,56 @@ function slug(heading) {
   return s.split("-").slice(0, 4).join("-") || "notes";
 }
 
-/** The first `chars` characters of an entry as one plain line, cut at a word. */
+/**
+ * The text in pieces: each code span as written (a run of back-quotes up to
+ * the next run of the same length), and the text between them. A run with no
+ * partner is ordinary text.
+ */
+function piecesOf(t) {
+  const out = [];
+  let from = 0;
+  const runs = [...t.matchAll(/`+/g)];
+  for (let i = 0; i < runs.length; i += 1) {
+    if (runs[i].index < from) continue;
+    const close = runs.slice(i + 1).find((r) => r[0].length === runs[i][0].length);
+    if (!close) continue;
+    const end = close.index + close[0].length;
+    out.push({ code: false, text: t.slice(from, runs[i].index) }, { code: true, text: t.slice(runs[i].index, end) });
+    from = end;
+    while (i + 1 < runs.length && runs[i + 1].index < from) i += 1;
+  }
+  out.push({ code: false, text: t.slice(from) });
+  return out;
+}
+
+/** `t` with `change` applied to everything outside its code spans. */
+const outsideCode = (t, change) => piecesOf(t).map((p) => (p.code ? p.text : change(p.text))).join("");
+
+/** A run of underscores with no letter or digit on one side of it: emphasis, not part of a name. One written `\_` is left as written. */
+const EDGE_UNDERSCORES = /(?<![\p{L}\p{N}_\\])_+|(?<![_\\])_+(?![\p{L}\p{N}_])/gu;
+
+/**
+ * The first `chars` characters of an entry as one line, cut at a word. A code
+ * span that is whole in the line is kept as written, and so is an underscore
+ * inside a word (`Sequel_Ortho`, `MAX_RETRIES`): an index line is searched
+ * for the names its entry opens with. Emphasis marks go (asterisks, an
+ * underscore at the edge of a word), and so does a back-quote the cut left
+ * without its partner: either would restyle the rest of the line. The check
+ * reads an index line through plainText, which takes every mark off, so a
+ * line written by the rule before v0.53.6 (every underscore and back-quote
+ * dropped) is still the start of its entry.
+ */
 function titleOf(text, chars) {
   let t = text.startsWith("- ") ? text.slice(2) : text;
-  t = t
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*/g, "")
+  // Underscores first, while a mark beside one still shows it is not inside a word ("**a**_b_").
+  t = outsideCode(t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"), (s) => s.replace(EDGE_UNDERSCORES, "").replace(/\*\*/g, ""))
     .replace(/\s+/g, " ")
     .trim();
   if (t.length > chars) {
     const cut = t.slice(0, chars);
     t = `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : chars).replace(/[ ,;:(—-]+$/, "")}…`;
   }
-  // Marks left unpaired by the cut would restyle the rest of the line.
-  return t.replace(/[`*_]/g, "");
+  return outsideCode(t, (s) => s.replace(EDGE_UNDERSCORES, "").replace(/[`*]/g, ""));
 }
 
 const fileHead = (heading, ref) =>

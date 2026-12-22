@@ -7,13 +7,13 @@ import { CLAUDE_INDEX_HEADING, CLAUDE_MD_LIMIT_BYTES, claudeIndexLines, claudeMd
 
 // A CLAUDE.md the way the hubs write them: sections of bullets, some with
 // sub-lines, some paragraphs, bold openings, links and code marks.
-function seeded(seed: number) {
+function seeded(seed: number, extraWords: string[] = []) {
   let s = seed >>> 0;
   const next = (n: number) => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s % n;
   };
-  const WORDS = ["owner", "ruling", "`lib/x.ts`", "**must**", "[guide](docs/g.md)", "2026-12-08", "_never_", "role", "→", "saved", "*Engineering choice:*", "route", "(Mike)", "access"];
+  const WORDS = ["owner", "ruling", "`lib/x.ts`", "**must**", "[guide](docs/g.md)", "2026-12-08", "_never_", "role", "→", "saved", "*Engineering choice:*", "route", "(Mike)", "access", ...extraWords];
   const words = (n: number) => Array.from({ length: n }, () => WORDS[next(WORDS.length)]).join(" ");
   const out = ["# CLAUDE.md", "", "Guidance.", ""];
   const sections = 2 + next(4);
@@ -132,6 +132,90 @@ describe("splitClaudeMd", () => {
     const src = ["# CLAUDE.md", "", "## Big", "", ...Array.from({ length: 6 }, (_, i) => [`- entry ${i} ${"word ".repeat(8000)}`, ""]).flat()].join("\n");
     const r = splitClaudeMd(src);
     expect(Object.keys(r.files)).toEqual(["big-01", "big-02", "big-03"]);
+  });
+});
+
+describe("an index line keeps the names its entry opens with", () => {
+  const tail = (w: string) => `${w} `.repeat(600);
+  const one = (opening: string, w = "word") => {
+    const src = ["# CLAUDE.md", "", "## Notes", "", `${opening} ${tail(w)}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    expect(r.moved).toBe(1);
+    expect(rebuild(r)).toBe(src);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    return r.entries[0].indexLine;
+  };
+  /** The rule before v0.53.6, applied to a line the new rule wrote: every back-quote, asterisk and underscore dropped. */
+  const oldForm = (line: string) => `${line.slice(0, line.lastIndexOf(" → ")).replace(/[`*_]/g, "")}${line.slice(line.lastIndexOf(" → "))}`;
+
+  it("an underscore inside a name stays: a repository name, a constant, a file name", () => {
+    expect(one("- **Sequel_Ortho pin sweep**: MAX_RETRIES is read from pin_foundation.sh, x__y too.")).toMatch(/^- Sequel_Ortho pin sweep: MAX_RETRIES is read from pin_foundation\.sh, x__y too\. word /);
+    expect(one("Ünïcode_näme and item_2 open a paragraph entry.")).toMatch(/^Ünïcode_näme and item_2 open a paragraph entry\. word /);
+  });
+
+  it("a code span is kept as written, marks inside it included", () => {
+    expect(one("- The glob `**/*.ts`, the helper `_shared.tsx`, ``a`b_c`` and `__init__` are named.")).toMatch(/^- The glob `\*\*\/\*\.ts`, the helper `_shared\.tsx`, ``a`b_c`` and `__init__` are named\. word /);
+    // A link's words stay and its address goes, as before; a code span inside the link is kept.
+    expect(one("- See [`lib/user_role.ts`](lib/user_role.ts) and [the role_map guide](docs/g.md).")).toMatch(/^- See `lib\/user_role\.ts` and the role_map guide\. word /);
+  });
+
+  it("emphasis marks still go: asterisks, and an underscore at the edge of a word", () => {
+    expect(one("- **Bold** *must* _never_ __always__ **a**_b_ _two words_ and _lead.ts, trail_ end.")).toMatch(/^- Bold must never always ab two words and lead\.ts, trail end\. word /);
+    // An underscore written with a backslash is a literal one, and stays as written.
+    expect(one("- An escaped a\\_b stays.")).toMatch(/^- An escaped a\\_b stays\. word /);
+  });
+
+  it("a back-quote the cut left without its partner goes, and the spans before it stay", () => {
+    const line = one(`- First \`user_id\` then \`${"long_name ".repeat(40)}\` closes late.`, "w");
+    const stem = line.slice(0, line.lastIndexOf(" → "));
+    expect(stem).toMatch(/^- First `user_id` then long_name long_name /);
+    expect(stem.endsWith("…")).toBe(true);
+    expect(stem.split("`").length - 1).toBe(2);
+  });
+
+  it("a line written by the rule before v0.53.6 still passes the check beside the new one, and a second run rewrites neither", () => {
+    const src = ["# CLAUDE.md", "", "## Notes", "", `- **Sequel_Ortho** reads \`MAX_RETRIES\` in _every_ hub. ${tail("alpha")}`, "", `- The \`user_id\` column ${tail("beta")}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    expect(r.entries[0].indexLine).toMatch(/^- Sequel_Ortho reads `MAX_RETRIES` in every hub\. alpha /);
+    const before = oldForm(r.entries[0].indexLine);
+    expect(before).toMatch(/^- SequelOrtho reads MAXRETRIES in every hub\. alpha /);
+    // One entry's line in the old form, the other's in the new: both are read as their entry's line.
+    const mixed = r.claudeMd.replace(r.entries[0].indexLine, before);
+    expect(mixed).not.toBe(r.claudeMd);
+    expect(claudeMdIssues(checkout(mixed, r.files))).toEqual([]);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    const again = splitClaudeMd(mixed, { sectionBytes: 100, existing: r.files });
+    expect(again.moved).toBe(0);
+    expect(again.claudeMd).toBe(mixed);
+  });
+
+  it("two entries whose openings differ only by an underscore get lines that tell them apart", () => {
+    const src = ["# CLAUDE.md", "", "## Notes", "", `- The role_map rule: ${tail("alpha")}`, "", `- The rolemap rule: ${tail("beta")}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    expect(r.entries[0].indexLine).toMatch(/^- The role_map rule: alpha /);
+    expect(r.entries[1].indexLine).toMatch(/^- The rolemap rule: beta /);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    expect(rebuild(r)).toBe(src);
+  });
+
+  it("over 300 generated files: every code span in an index line is whole, no emphasis mark is left outside one, and names keep their underscores", () => {
+    let kept = 0;
+    let spans = 0;
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const r = splitClaudeMd(seeded(seed, ["Sequel_Ortho", "MAX_RETRIES", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "*a_b*", "``a`b_c``", "[`role_map`](x_y.md)"]), { sectionBytes: 2000 });
+      for (const e of r.entries) {
+        const stem = e.indexLine.slice(0, e.indexLine.lastIndexOf(" → "));
+        const outside = stem.replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, " ");
+        expect(outside, `seed ${seed}`).not.toMatch(/[`*]/);
+        expect(outside, `seed ${seed}`).not.toMatch(/(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/u);
+        if (/[\p{L}\p{N}]_[\p{L}\p{N}]/u.test(outside)) kept += 1;
+        if (outside !== stem) spans += 1;
+        // The check reads the line as the start of its own entry, whatever marks it kept.
+        expect(plainText(e.text).startsWith(plainText(stem)), `seed ${seed}`).toBe(true);
+      }
+    }
+    expect(kept).toBeGreaterThan(100);
+    expect(spans).toBeGreaterThan(100);
   });
 });
 
