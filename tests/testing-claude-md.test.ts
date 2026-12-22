@@ -136,46 +136,29 @@ describe("splitClaudeMd", () => {
 });
 
 /**
- * Back-quotes in a line that pair with nothing, by CommonMark's rule, written
- * apart from the tool's own pairing: outside a code span a backslash makes
- * the next character a written one; a run of back-quotes pairs with the next
- * run of the same length, and inside the span a backslash is only a backslash.
+ * The index line's words as every release before v0.53.6 wrote them (the
+ * tool's rule, copied here as the reference): a link's words kept, then every
+ * back-quote, asterisk and underscore dropped.
  */
-function unpairedBackquotes(line: string) {
-  let alone = 0;
-  for (let i = 0; i < line.length; ) {
-    if (line[i] === "\\") {
-      if (line[i + 1] === "`") alone += 1;
-      i += 2;
-      continue;
-    }
-    if (line[i] !== "`") {
-      i += 1;
-      continue;
-    }
-    let n = 0;
-    while (line[i + n] === "`") n += 1;
-    let j = i + n;
-    let close = -1;
-    while (j < line.length && close === -1) {
-      if (line[j] !== "`") {
-        j += 1;
-        continue;
-      }
-      let m = 0;
-      while (line[j + m] === "`") m += 1;
-      if (m === n) close = j + m;
-      j += m;
-    }
-    if (close === -1) {
-      alone += n;
-      i += n;
-    } else i = close;
+function titleBefore(text: string, chars: number) {
+  let t = text.startsWith("- ") ? text.slice(2) : text;
+  t = t
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t.length > chars) {
+    const cut = t.slice(0, chars);
+    t = `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : chars).replace(/[ ,;:(—-]+$/, "")}…`;
   }
-  return alone;
+  return t.replace(/[`*_]/g, "");
 }
+/** An index line without its bullet, arrow and file name. */
+const wordsOf = (line: string) => line.slice(line.startsWith("- ") ? 2 : 0, line.lastIndexOf(" → "));
+/** An underscore without a letter or digit directly on both sides of its run. */
+const EDGE_UNDERSCORE = /(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/u;
 
-describe("an index line keeps the names its entry opens with", () => {
+describe("an index line keeps the underscores inside names, and nothing else changes", () => {
   const tail = (w: string) => `${w} `.repeat(600);
   const one = (opening: string, w = "word") => {
     const src = ["# CLAUDE.md", "", "## Notes", "", `${opening} ${tail(w)}`, ""].join("\n");
@@ -183,62 +166,41 @@ describe("an index line keeps the names its entry opens with", () => {
     expect(r.moved).toBe(1);
     expect(rebuild(r)).toBe(src);
     expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    // But for its inside-a-word underscores, the line is the one earlier releases wrote.
+    expect(wordsOf(r.entries[0].indexLine).replace(/_/g, "")).toBe(titleBefore(r.entries[0].text, 180));
     return r.entries[0].indexLine;
   };
-  /** The rule before v0.53.6, applied to a line the new rule wrote: every back-quote, asterisk and underscore dropped. */
-  const oldForm = (line: string) => `${line.slice(0, line.lastIndexOf(" → ")).replace(/[`*_]/g, "")}${line.slice(line.lastIndexOf(" → "))}`;
 
-  it("an underscore inside a name stays: a repository name, a constant, a file name", () => {
+  it("an underscore with a letter or digit on both sides stays: a repository name, a constant, a file name", () => {
     expect(one("- **Sequel_Ortho pin sweep**: MAX_RETRIES is read from pin_foundation.sh, x__y too.")).toMatch(/^- Sequel_Ortho pin sweep: MAX_RETRIES is read from pin_foundation\.sh, x__y too\. word /);
     expect(one("Ünïcode_näme and item_2 open a paragraph entry.")).toMatch(/^Ünïcode_näme and item_2 open a paragraph entry\. word /);
+    expect(one("- See [the role_map guide](docs/g_h.md) and `user_id`.")).toMatch(/^- See the role_map guide and user_id\. word /);
   });
 
-  it("a code span is kept as written, marks inside it included", () => {
-    expect(one("- The glob `**/*.ts`, the helper `_shared.tsx`, ``a`b_c`` and `__init__` are named.")).toMatch(/^- The glob `\*\*\/\*\.ts`, the helper `_shared\.tsx`, ``a`b_c`` and `__init__` are named\. word /);
-    // A link's words stay and its address goes, as before; a code span inside the link is kept.
-    expect(one("- See [`lib/user_role.ts`](lib/user_role.ts) and [the role_map guide](docs/g.md).")).toMatch(/^- See `lib\/user_role\.ts` and the role_map guide\. word /);
+  it("every other mark goes as before: back-quotes, asterisks, and an underscore at the edge of a word", () => {
+    expect(one("- **Bold** *must* _never_ __always__ _two words_ and _lead.ts, trail_ end.")).toMatch(/^- Bold must never always two words and lead\.ts, trail end\. word /);
+    expect(one("- The glob `**/*.ts`, the helper `_shared.tsx` and `__init__` are named.")).toMatch(/^- The glob \/\.ts, the helper shared\.tsx and init are named\. word /);
+    // An underscore beside another mark is not inside a word.
+    expect(one("- Marks *a*_b and `c`_d and e_*f* here.")).toMatch(/^- Marks ab and cd and ef here\. word /);
   });
 
-  it("emphasis marks still go: asterisks, and an underscore at the edge of a word", () => {
-    expect(one("- **Bold** *must* _never_ __always__ **a**_b_ _two words_ and _lead.ts, trail_ end.")).toMatch(/^- Bold must never always ab two words and lead\.ts, trail end\. word /);
-    // An underscore written with a backslash is a literal one, and stays as written.
-    expect(one("- An escaped a\\_b stays.")).toMatch(/^- An escaped a\\_b stays\. word /);
+  it("an underscore beside a backslash goes as before, so none is left to read as emphasis", () => {
+    expect(one("- Shapes a \\\\_b c\\\\_ d here.")).toMatch(/^- Shapes a \\\\b c\\\\ d here\. word /);
+    expect(one("- Shapes x\\__a b\\__ y here.")).toMatch(/^- Shapes x\\a b\\ y here\. word /);
+    expect(one("- An escaped a\\_b here.")).toMatch(/^- An escaped a\\b here\. word /);
   });
 
-  it("a back-quote the cut left without its partner goes, and the spans before it stay", () => {
-    const line = one(`- First \`user_id\` then \`${"long_name ".repeat(40)}\` closes late.`, "w");
-    const stem = line.slice(0, line.lastIndexOf(" → "));
-    expect(stem).toMatch(/^- First `user_id` then long_name long_name /);
-    expect(stem.endsWith("…")).toBe(true);
-    expect(stem.split("`").length - 1).toBe(2);
-  });
-
-  it("a back-quote or asterisk written with a backslash opens nothing and goes with its backslash; the code spans beside it stay whole", () => {
-    // "\`" is a written back-quote: it must not pair with the span after it.
-    const a = one("- Escaped \\`tick and `user_id` here.");
-    expect(a).toMatch(/^- Escaped tick and `user_id` here\. word /);
-    expect(unpairedBackquotes(a)).toBe(0);
-    // Taking the asterisk alone would leave its backslash against the span.
-    const b = one("- Use \\*`foo_bar` and \\**`baz`** here.");
-    expect(b).toMatch(/^- Use `foo_bar` and `baz` here\. word /);
-    expect(unpairedBackquotes(b)).toBe(0);
-    // Two backslashes are a written backslash: the span after them is a real one.
-    const c = one("- Even \\\\`code_x` and odd \\\\\\`not code` here.");
-    expect(c).toMatch(/^- Even \\\\`code_x` and odd \\\\not code here\. word /);
-    expect(unpairedBackquotes(c)).toBe(0);
-    // Inside a span a backslash is only a backslash, so the span closes at the next back-quote.
-    expect(one("- A path `C:\\tmp\\` and `user_id` here.")).toMatch(/^- A path `C:\\tmp\\` and `user_id` here\. word /);
-    // Two spans with only an emphasis mark between them: the second gives up its marks, so no run is left alone.
-    const d = one("- Joined `a_b`*``c_d``* here.");
-    expect(d).toMatch(/^- Joined `a_b`c_d here\. word /);
-    expect(unpairedBackquotes(d)).toBe(0);
+  it("an asterisk goes without its backslash, as before, so brackets and parentheses it kept apart stay apart", () => {
+    // Were the backslash dropped too, "[a](b)" would read as a link to the check and the split would refuse the entry.
+    expect(one("- Please see [a]\\*(b) x here.")).toMatch(/^- Please see \[a\]\\\(b\) x here\. word /);
+    expect(one("- Please see [a]\\`(b) x here.")).toMatch(/^- Please see \[a\]\\\(b\) x here\. word /);
   });
 
   it("a line written by the rule before v0.53.6 still passes the check beside the new one, and a second run rewrites neither", () => {
     const src = ["# CLAUDE.md", "", "## Notes", "", `- **Sequel_Ortho** reads \`MAX_RETRIES\` in _every_ hub. ${tail("alpha")}`, "", `- The \`user_id\` column ${tail("beta")}`, ""].join("\n");
     const r = splitClaudeMd(src, { sectionBytes: 100 });
-    expect(r.entries[0].indexLine).toMatch(/^- Sequel_Ortho reads `MAX_RETRIES` in every hub\. alpha /);
-    const before = oldForm(r.entries[0].indexLine);
+    expect(r.entries[0].indexLine).toMatch(/^- Sequel_Ortho reads MAX_RETRIES in every hub\. alpha /);
+    const before = `- ${titleBefore(r.entries[0].text, 180)} → \`notes\``;
     expect(before).toMatch(/^- SequelOrtho reads MAXRETRIES in every hub\. alpha /);
     // One entry's line in the old form, the other's in the new: both are read as their entry's line.
     const mixed = r.claudeMd.replace(r.entries[0].indexLine, before);
@@ -259,29 +221,28 @@ describe("an index line keeps the names its entry opens with", () => {
     expect(rebuild(r)).toBe(src);
   });
 
-  it("over 300 generated files: every code span in an index line is whole, no emphasis mark is left outside one, names keep their underscores, and the check passes", () => {
+  it("over 300 generated files: take the inside-a-word underscores out of an index line and it is, character for character, the line earlier releases wrote; and the check passes", () => {
+    const words = ["Sequel_Ortho", "MAX_RETRIES", "x__y", "é_ñ", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "trail_", "*a_b*", "*a*_b", "``a`b_c``", "[`role_map`](x_y.md)", "[a]\\*(b)", "[a]\\`(b)", "\\`", "\\*", "\\\\", "\\\\_b", "c\\\\_", "x\\__a", "a\\_b", "`", "_"];
     let kept = 0;
-    let spans = 0;
+    let lines = 0;
     for (let seed = 1; seed <= 300; seed += 1) {
-      const r = splitClaudeMd(seeded(seed, ["Sequel_Ortho", "MAX_RETRIES", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "*a_b*", "``a`b_c``", "[`role_map`](x_y.md)", "\\`", "\\*", "\\\\", "\\*`x_y`", "`", "`a\\`"]), { sectionBytes: 2000 });
+      const r = splitClaudeMd(seeded(seed, words), { sectionBytes: 2000 });
       // The hub's own check over the written result: every line is the start of exactly one entry.
       if (r.moved) expect(claudeMdIssues(checkout(r.claudeMd, r.files)), `seed ${seed}`).toEqual([]);
       for (const e of r.entries) {
-        const stem = e.indexLine.slice(0, e.indexLine.lastIndexOf(" → "));
-        // No back-quote is left without its partner, as CommonMark pairs them, in the stem or in the whole line.
-        expect(unpairedBackquotes(stem), `seed ${seed}: ${stem}`).toBe(0);
-        expect(unpairedBackquotes(e.indexLine), `seed ${seed}: ${e.indexLine}`).toBe(0);
-        const outside = stem.replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, " ");
-        expect(outside, `seed ${seed}`).not.toMatch(/[`*]/);
-        expect(outside, `seed ${seed}`).not.toMatch(/(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/u);
-        if (/[\p{L}\p{N}]_[\p{L}\p{N}]/u.test(outside)) kept += 1;
-        if (outside !== stem) spans += 1;
-        // The check reads the line as the start of its own entry, whatever marks it kept.
-        expect(plainText(e.text).startsWith(plainText(stem)), `seed ${seed}`).toBe(true);
+        const now = wordsOf(e.indexLine);
+        lines += 1;
+        expect(now, `seed ${seed}`).not.toMatch(/[`*]/);
+        expect(now, `seed ${seed}: ${now}`).not.toMatch(EDGE_UNDERSCORE);
+        if (now.includes("_")) kept += 1;
+        // A line is lengthened in steps of 60 until it fits one entry; both rules stop at the same step.
+        let before = "";
+        for (let chars = 180; chars <= 1080 && before !== now.replace(/_/g, ""); chars += 60) before = titleBefore(e.text, chars);
+        expect(now.replace(/_/g, ""), `seed ${seed}`).toBe(before);
       }
     }
-    expect(kept).toBeGreaterThan(100);
-    expect(spans).toBeGreaterThan(100);
+    expect(lines).toBeGreaterThan(1000);
+    expect(kept).toBeGreaterThan(500);
   });
 });
 
