@@ -387,3 +387,9 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 - **A module flag that means "about to leave" needs an end.** The mark lapses after a minute, for the ways of staying nobody listed (the browser's Stop button).
 - **jsdom has no "Leave site?" prompt.** The before and after were run in Chromium with two tabs of a small page (old code: the other tab showed the signed-out screen after a cancel, and the first tab did not show it when a third signed out; new code: neither). The unit tests hold the order of events, not the prompt.
 - **At the pin bump a hub does nothing**, unless one of its tests clicks Sign Out with an edit open. A hub that left `useUnsavedGuard` off an editor because of this (Incident & Event Hub, People & access) can put it back.
+
+## Lessons learned (Dec 2026, Sign In Again with unsaved edits: v0.53.5)
+
+- **The same fault had a second door.** The countdown's signed-out screen posts the same sign-out as the header, tells the other tabs at the submit, and then met the browser's "Leave site?" prompt; the review of v0.53.4 found it. Here the owner chose not to ask at all (Mike, 2026-12-22, asked "After an idle timeout, should Sign In Again drop unsaved edits without asking?": "Drop without asking"), because nothing on an ended session can be saved. *Engineering choice, not an owner ruling:* the link shown when another tab or the server ended the session does the same, since the screen and the button read the same; a click that opens a new tab leaves the guard on.
+- **A signal ignored for a while must be kept, not dropped.** `SessionWatch` ignores a signed-out message while its own tab is signing out; a tab that then stayed never heard it again, because the other tab says it once.
+- **At the pin bump a hub does nothing.**
