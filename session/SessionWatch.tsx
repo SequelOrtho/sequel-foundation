@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { buttonClasses } from "../ui/Button";
-import { announceSignOut, isSigningOutHere, onSessionMessage } from "./channel";
+import { SIGN_OUT_LEAVE_MS, announceSignOut, isSigningOutHere, onSessionMessage } from "./channel";
 import { clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
+import { DISCARD_LINK_ATTR, allowNextUnload } from "../ui/unsaved-guard";
 import {
   DEFAULT_WARN_BEFORE_SECONDS,
   LAST_ACTIVE_KEY,
@@ -96,8 +97,15 @@ export function SessionWatch({
   }, [ended]);
 
   useEffect(() => {
+    let again: ReturnType<typeof setTimeout> | undefined;
     const end = () => {
-      if (isSigningOutHere()) return;
+      clearTimeout(again);
+      // This tab is on its way out itself. If it is still here afterwards (the
+      // browser's Stop button), the signal is acted on then: it comes only once.
+      if (isSigningOutHere()) {
+        again = setTimeout(end, SIGN_OUT_LEAVE_MS);
+        return;
+      }
       setEndedBy("confirmed");
       setEnded(true);
     };
@@ -121,6 +129,7 @@ export function SessionWatch({
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stop();
+      clearTimeout(again);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [sessionUrl, check]);
@@ -274,13 +283,16 @@ export function SessionWatch({
   }
   if (!ended) return null;
   const here = window.location.pathname + window.location.search;
+  // Sign In Again drops unsaved edits without a question, the browser's or an
+  // in-app guard's (owner 2026-12-22). Why it is harmless: the session is over,
+  // so they can't be saved, and the browser would ask after the other tabs were told.
   if (endedBy === "confirmed") {
     // Another tab or the server already ended it: the cookie is gone, so this
     // is the plain sign-in link, as in v0.28.0.
     return (
       <ModalShell key="ended" overlayRef={overlayRef} id="session-ended" conceal title="You’ve been signed out"
         body="Your session ended, here or in another tab. Sign in again to pick up on this page.">
-        <a ref={buttonRef as RefObject<HTMLAnchorElement | null>} href={signInHref(here)} className={buttonClasses({ size: "md" })}>
+        <a ref={buttonRef as RefObject<HTMLAnchorElement | null>} href={signInHref(here)} onClick={leaveForGood} {...{ [DISCARD_LINK_ATTR]: "" }} className={buttonClasses({ size: "md" })}>
           Sign In Again
         </a>
       </ModalShell>
@@ -300,6 +312,7 @@ export function SessionWatch({
         method="post"
         action={SIGN_OUT_PATH}
         onSubmit={(e) => {
+          allowNextUnload();
           if (readLastActive(safeLocalStorage()) > countdownLast.current) {
             e.preventDefault();
             window.location.assign(signInHref(here));
@@ -315,6 +328,11 @@ export function SessionWatch({
       </form>
     </ModalShell>
   );
+}
+
+/** A click that opens another tab leaves this page where it is, still guarded. */
+function leaveForGood(e: ReactMouseEvent) {
+  if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) allowNextUnload();
 }
 
 function safeLocalStorage(): Storage | null {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { DISCARD_LINK_ATTR } from "./unsaved-guard";
 
 // Asks before a person leaves unsaved edits for another page of the app
 // (DESIGN-CONVENTIONS §3 "Unsaved edits ask before you leave"; owner report
@@ -17,7 +18,9 @@ import { Dialog } from "./Dialog";
 //
 // A link: a plain click is stopped before the router sees it. A click that
 // opens another tab, a download and a link to another site are left alone
-// (the page stays, or the browser's own prompt answers). A link to a place on
+// (the page stays, or the browser's own prompt answers), and so is one marked
+// DISCARD_LINK_ATTR (Sign In Again on the signed-out screen: there is no
+// session left to save with). A link to a place on
 // the same page (the skip link) is followed without a new history entry.
 //
 // Back: while there are unsaved edits, and only then, the page has a second
@@ -43,7 +46,7 @@ import { Dialog } from "./Dialog";
 export function inAppLeaveHref(e: MouseEvent, here: { origin: string; pathname: string; search: string; href: string }): string | null {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null;
   const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
-  if (!a || a.hasAttribute("download") || (a.target && a.target !== "_self")) return null;
+  if (!a || a.hasAttribute("download") || a.hasAttribute(DISCARD_LINK_ATTR) || (a.target && a.target !== "_self")) return null;
   let url: URL;
   try {
     url = new URL(a.getAttribute("href") ?? "", here.href);
@@ -258,7 +261,9 @@ export function UnsavedLeaveGuard({
       // Back from the extra entry lands on this same page: the router has nothing to do.
       e.stopImmediatePropagation();
       window.history.pushState(null, "", window.location.href);
-      setTarget(BACK);
+      // Never over the signed-out screen (SessionWatch): it hides the page from
+      // the next person on a shared computer, and the question names the edits.
+      if (!document.querySelector("dialog[data-conceal]")) setTarget(BACK);
     };
     // Capture, so it runs before the router's own listener on the window.
     window.addEventListener("popstate", onPop, true);

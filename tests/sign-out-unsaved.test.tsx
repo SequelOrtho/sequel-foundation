@@ -6,6 +6,7 @@ import { SIGN_OUT_LEAVE_MS, SessionWatch, SignOutForm, announceSignOut, isSignin
 import { resetSigningOutForTests } from "../session/channel";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, UnreadBadge, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
 import { REMEMBERED_VIEW_PREFIX } from "../ui/remembered-view";
+import { UnsavedLeaveGuard } from "../ui/UnsavedLeaveGuard";
 import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 
 // A Sign Out the person takes back (v0.53.4). The wrong version: the browser's
@@ -179,9 +180,98 @@ describe("the mark on the tab that signs out", () => {
     expect(isSigningOutHere()).toBe(true);
     fromOther();
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    vi.advanceTimersByTime(1);
+    act(() => void vi.advanceTimersByTime(1));
     expect(isSigningOutHere()).toBe(false);
     fromOther();
     expect(screen.getByRole("alertdialog", { name: "You’ve been signed out" })).toBeTruthy();
+  });
+
+  // The wrong version drops it: another tab signs out once, and says so once.
+  it("a signed-out message that came while this tab was leaving is acted on if it stayed (v0.53.5)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T15:00:00Z"));
+    render(<SessionWatch sessionUrl={null} />);
+    announceSignOut();
+    act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+    act(() => void vi.advanceTimersByTime(SIGN_OUT_LEAVE_MS - 1));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByRole("alertdialog", { name: "You’ve been signed out" })).toBeTruthy();
+  });
+});
+
+// Owner 2026-12-22, asked "After an idle timeout, should Sign In Again drop
+// unsaved edits without asking?": "Drop without asking" (v0.53.5). The wrong
+// version tells the other tabs, and then the browser asks whether to leave.
+describe("Sign In Again with unsaved edits", () => {
+  const Editor = ({ idle }: { idle?: number }) => {
+    useUnsavedGuard("test:editor", true);
+    return <SessionWatch sessionUrl={idle ? "/api/auth/session" : null} idleTimeoutSeconds={idle} />;
+  };
+
+  it("after an idle timeout signs out at once, and the browser does not ask", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T15:00:00Z"));
+    window.localStorage.clear();
+    render(<Editor idle={600} />);
+    act(() => void vi.advanceTimersByTime(10 * 60_000 + 100));
+    expect(browserAsks()).toBe(true); // closing the tab by hand still asks
+    fireEvent.submit(screen.getByRole("button", { name: "Sign In Again" }).closest("form")!);
+    expect(submitted).toHaveBeenCalledTimes(1);
+    expect(otherTab).toHaveBeenCalledTimes(1);
+    expect(browserAsks()).toBe(false);
+  });
+
+  it("the same when it goes straight to sign-in, because a tab signed in again since", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T15:00:00Z"));
+    window.localStorage.clear();
+    render(<Editor idle={600} />);
+    act(() => void vi.advanceTimersByTime(10 * 60_000 + 100));
+    window.localStorage.setItem("sequel.session.lastActive", String(Date.now()));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, pathname: "/", search: "", assign });
+    fireEvent.submit(screen.getByRole("button", { name: "Sign In Again" }).closest("form")!);
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(otherTab).not.toHaveBeenCalled();
+    expect(browserAsks()).toBe(false);
+  });
+
+  it("the same on the link shown when another tab or the server ended it, unless it opens a new tab", () => {
+    render(<Editor />);
+    act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+    const link = screen.getByRole("link", { name: "Sign In Again" });
+    link.addEventListener("click", (e) => e.preventDefault()); // jsdom can't navigate
+    fireEvent.click(link, { ctrlKey: true });
+    expect(browserAsks()).toBe(true);
+    fireEvent.click(link);
+    expect(browserAsks()).toBe(false);
+  });
+
+  // Review of the first version: the in-app guard held the link, and asked
+  // over the signed-out screen, listing the edits and offering a save.
+  it("nor does the in-app guard hold that link", () => {
+    const navigate = vi.fn();
+    render(
+      <>
+        <Editor />
+        <a href="/elsewhere">Elsewhere</a>
+        <UnsavedLeaveGuard dirty busy={false} what="this record" changes={["Changed the value"]} saveLabel="Save and Leave" saving={false} onSave={async () => {}} navigate={navigate} />
+      </>,
+    );
+    act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+    const link = screen.getByRole("link", { name: "Sign In Again" });
+    const followed = vi.fn((e: Event) => e.preventDefault());
+    link.addEventListener("click", followed);
+    fireEvent.click(link);
+    expect(followed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+    expect(browserAsks()).toBe(false);
+    // Nor does the browser's Back button bring the question up over that screen.
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+    // Any other link is still held.
+    fireEvent.click(screen.getByText("Elsewhere"));
+    expect(screen.getByText("Leave without saving?")).toBeTruthy();
   });
 });
