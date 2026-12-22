@@ -135,6 +135,46 @@ describe("splitClaudeMd", () => {
   });
 });
 
+/**
+ * Back-quotes in a line that pair with nothing, by CommonMark's rule, written
+ * apart from the tool's own pairing: outside a code span a backslash makes
+ * the next character a written one; a run of back-quotes pairs with the next
+ * run of the same length, and inside the span a backslash is only a backslash.
+ */
+function unpairedBackquotes(line: string) {
+  let alone = 0;
+  for (let i = 0; i < line.length; ) {
+    if (line[i] === "\\") {
+      if (line[i + 1] === "`") alone += 1;
+      i += 2;
+      continue;
+    }
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    let n = 0;
+    while (line[i + n] === "`") n += 1;
+    let j = i + n;
+    let close = -1;
+    while (j < line.length && close === -1) {
+      if (line[j] !== "`") {
+        j += 1;
+        continue;
+      }
+      let m = 0;
+      while (line[j + m] === "`") m += 1;
+      if (m === n) close = j + m;
+      j += m;
+    }
+    if (close === -1) {
+      alone += n;
+      i += n;
+    } else i = close;
+  }
+  return alone;
+}
+
 describe("an index line keeps the names its entry opens with", () => {
   const tail = (w: string) => `${w} `.repeat(600);
   const one = (opening: string, w = "word") => {
@@ -173,6 +213,27 @@ describe("an index line keeps the names its entry opens with", () => {
     expect(stem.split("`").length - 1).toBe(2);
   });
 
+  it("a back-quote or asterisk written with a backslash opens nothing and goes with its backslash; the code spans beside it stay whole", () => {
+    // "\`" is a written back-quote: it must not pair with the span after it.
+    const a = one("- Escaped \\`tick and `user_id` here.");
+    expect(a).toMatch(/^- Escaped tick and `user_id` here\. word /);
+    expect(unpairedBackquotes(a)).toBe(0);
+    // Taking the asterisk alone would leave its backslash against the span.
+    const b = one("- Use \\*`foo_bar` and \\**`baz`** here.");
+    expect(b).toMatch(/^- Use `foo_bar` and `baz` here\. word /);
+    expect(unpairedBackquotes(b)).toBe(0);
+    // Two backslashes are a written backslash: the span after them is a real one.
+    const c = one("- Even \\\\`code_x` and odd \\\\\\`not code` here.");
+    expect(c).toMatch(/^- Even \\\\`code_x` and odd \\\\not code here\. word /);
+    expect(unpairedBackquotes(c)).toBe(0);
+    // Inside a span a backslash is only a backslash, so the span closes at the next back-quote.
+    expect(one("- A path `C:\\tmp\\` and `user_id` here.")).toMatch(/^- A path `C:\\tmp\\` and `user_id` here\. word /);
+    // Two spans with only an emphasis mark between them: the second gives up its marks, so no run is left alone.
+    const d = one("- Joined `a_b`*``c_d``* here.");
+    expect(d).toMatch(/^- Joined `a_b`c_d here\. word /);
+    expect(unpairedBackquotes(d)).toBe(0);
+  });
+
   it("a line written by the rule before v0.53.6 still passes the check beside the new one, and a second run rewrites neither", () => {
     const src = ["# CLAUDE.md", "", "## Notes", "", `- **Sequel_Ortho** reads \`MAX_RETRIES\` in _every_ hub. ${tail("alpha")}`, "", `- The \`user_id\` column ${tail("beta")}`, ""].join("\n");
     const r = splitClaudeMd(src, { sectionBytes: 100 });
@@ -198,13 +259,18 @@ describe("an index line keeps the names its entry opens with", () => {
     expect(rebuild(r)).toBe(src);
   });
 
-  it("over 300 generated files: every code span in an index line is whole, no emphasis mark is left outside one, and names keep their underscores", () => {
+  it("over 300 generated files: every code span in an index line is whole, no emphasis mark is left outside one, names keep their underscores, and the check passes", () => {
     let kept = 0;
     let spans = 0;
     for (let seed = 1; seed <= 300; seed += 1) {
-      const r = splitClaudeMd(seeded(seed, ["Sequel_Ortho", "MAX_RETRIES", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "*a_b*", "``a`b_c``", "[`role_map`](x_y.md)"]), { sectionBytes: 2000 });
+      const r = splitClaudeMd(seeded(seed, ["Sequel_Ortho", "MAX_RETRIES", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "*a_b*", "``a`b_c``", "[`role_map`](x_y.md)", "\\`", "\\*", "\\\\", "\\*`x_y`", "`", "`a\\`"]), { sectionBytes: 2000 });
+      // The hub's own check over the written result: every line is the start of exactly one entry.
+      if (r.moved) expect(claudeMdIssues(checkout(r.claudeMd, r.files)), `seed ${seed}`).toEqual([]);
       for (const e of r.entries) {
         const stem = e.indexLine.slice(0, e.indexLine.lastIndexOf(" → "));
+        // No back-quote is left without its partner, as CommonMark pairs them, in the stem or in the whole line.
+        expect(unpairedBackquotes(stem), `seed ${seed}: ${stem}`).toBe(0);
+        expect(unpairedBackquotes(e.indexLine), `seed ${seed}: ${e.indexLine}`).toBe(0);
         const outside = stem.replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, " ");
         expect(outside, `seed ${seed}`).not.toMatch(/[`*]/);
         expect(outside, `seed ${seed}`).not.toMatch(/(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/u);
