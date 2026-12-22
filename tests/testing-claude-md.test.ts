@@ -7,13 +7,13 @@ import { CLAUDE_INDEX_HEADING, CLAUDE_MD_LIMIT_BYTES, claudeIndexLines, claudeMd
 
 // A CLAUDE.md the way the hubs write them: sections of bullets, some with
 // sub-lines, some paragraphs, bold openings, links and code marks.
-function seeded(seed: number) {
+function seeded(seed: number, extraWords: string[] = []) {
   let s = seed >>> 0;
   const next = (n: number) => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s % n;
   };
-  const WORDS = ["owner", "ruling", "`lib/x.ts`", "**must**", "[guide](docs/g.md)", "2026-12-08", "_never_", "role", "→", "saved", "*Engineering choice:*", "route", "(Mike)", "access"];
+  const WORDS = ["owner", "ruling", "`lib/x.ts`", "**must**", "[guide](docs/g.md)", "2026-12-08", "_never_", "role", "→", "saved", "*Engineering choice:*", "route", "(Mike)", "access", ...extraWords];
   const words = (n: number) => Array.from({ length: n }, () => WORDS[next(WORDS.length)]).join(" ");
   const out = ["# CLAUDE.md", "", "Guidance.", ""];
   const sections = 2 + next(4);
@@ -132,6 +132,117 @@ describe("splitClaudeMd", () => {
     const src = ["# CLAUDE.md", "", "## Big", "", ...Array.from({ length: 6 }, (_, i) => [`- entry ${i} ${"word ".repeat(8000)}`, ""]).flat()].join("\n");
     const r = splitClaudeMd(src);
     expect(Object.keys(r.files)).toEqual(["big-01", "big-02", "big-03"]);
+  });
+});
+
+/**
+ * The index line's words as every release before v0.53.6 wrote them (the
+ * tool's rule, copied here as the reference): a link's words kept, then every
+ * back-quote, asterisk and underscore dropped.
+ */
+function titleBefore(text: string, chars: number) {
+  let t = text.startsWith("- ") ? text.slice(2) : text;
+  t = t
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t.length > chars) {
+    const cut = t.slice(0, chars);
+    t = `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : chars).replace(/[ ,;:(—-]+$/, "")}…`;
+  }
+  return t.replace(/[`*_]/g, "");
+}
+/** An index line without its bullet, arrow and file name. */
+const wordsOf = (line: string) => line.slice(line.startsWith("- ") ? 2 : 0, line.lastIndexOf(" → "));
+/** An underscore without a letter or digit directly on both sides of its run. */
+const EDGE_UNDERSCORE = /(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/u;
+
+describe("an index line keeps the underscores inside names, and nothing else changes", () => {
+  const tail = (w: string) => `${w} `.repeat(600);
+  const one = (opening: string, w = "word") => {
+    const src = ["# CLAUDE.md", "", "## Notes", "", `${opening} ${tail(w)}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    expect(r.moved).toBe(1);
+    expect(rebuild(r)).toBe(src);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    // But for its inside-a-word underscores, the line is the one earlier releases wrote.
+    expect(wordsOf(r.entries[0].indexLine).replace(/_/g, "")).toBe(titleBefore(r.entries[0].text, 180));
+    return r.entries[0].indexLine;
+  };
+
+  it("an underscore with a letter or digit on both sides stays: a repository name, a constant, a file name", () => {
+    expect(one("- **Sequel_Ortho pin sweep**: MAX_RETRIES is read from pin_foundation.sh, x__y too.")).toMatch(/^- Sequel_Ortho pin sweep: MAX_RETRIES is read from pin_foundation\.sh, x__y too\. word /);
+    expect(one("Ünïcode_näme and item_2 open a paragraph entry.")).toMatch(/^Ünïcode_näme and item_2 open a paragraph entry\. word /);
+    expect(one("- See [the role_map guide](docs/g_h.md) and `user_id`.")).toMatch(/^- See the role_map guide and user_id\. word /);
+  });
+
+  it("every other mark goes as before: back-quotes, asterisks, and an underscore at the edge of a word", () => {
+    expect(one("- **Bold** *must* _never_ __always__ _two words_ and _lead.ts, trail_ end.")).toMatch(/^- Bold must never always two words and lead\.ts, trail end\. word /);
+    expect(one("- The glob `**/*.ts`, the helper `_shared.tsx` and `__init__` are named.")).toMatch(/^- The glob \/\.ts, the helper shared\.tsx and init are named\. word /);
+    // An underscore beside another mark is not inside a word.
+    expect(one("- Marks *a*_b and `c`_d and e_*f* here.")).toMatch(/^- Marks ab and cd and ef here\. word /);
+  });
+
+  it("an underscore beside a backslash goes as before, so none is left to read as emphasis", () => {
+    expect(one("- Shapes a \\\\_b c\\\\_ d here.")).toMatch(/^- Shapes a \\\\b c\\\\ d here\. word /);
+    expect(one("- Shapes x\\__a b\\__ y here.")).toMatch(/^- Shapes x\\a b\\ y here\. word /);
+    expect(one("- An escaped a\\_b here.")).toMatch(/^- An escaped a\\b here\. word /);
+  });
+
+  it("an asterisk goes without its backslash, as before, so brackets and parentheses it kept apart stay apart", () => {
+    // Were the backslash dropped too, "[a](b)" would read as a link to the check and the split would refuse the entry.
+    expect(one("- Please see [a]\\*(b) x here.")).toMatch(/^- Please see \[a\]\\\(b\) x here\. word /);
+    expect(one("- Please see [a]\\`(b) x here.")).toMatch(/^- Please see \[a\]\\\(b\) x here\. word /);
+  });
+
+  it("a line written by the rule before v0.53.6 still passes the check beside the new one, and a second run rewrites neither", () => {
+    const src = ["# CLAUDE.md", "", "## Notes", "", `- **Sequel_Ortho** reads \`MAX_RETRIES\` in _every_ hub. ${tail("alpha")}`, "", `- The \`user_id\` column ${tail("beta")}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    expect(r.entries[0].indexLine).toMatch(/^- Sequel_Ortho reads MAX_RETRIES in every hub\. alpha /);
+    const before = `- ${titleBefore(r.entries[0].text, 180)} → \`notes\``;
+    expect(before).toMatch(/^- SequelOrtho reads MAXRETRIES in every hub\. alpha /);
+    // One entry's line in the old form, the other's in the new: both are read as their entry's line.
+    const mixed = r.claudeMd.replace(r.entries[0].indexLine, before);
+    expect(mixed).not.toBe(r.claudeMd);
+    expect(claudeMdIssues(checkout(mixed, r.files))).toEqual([]);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    const again = splitClaudeMd(mixed, { sectionBytes: 100, existing: r.files });
+    expect(again.moved).toBe(0);
+    expect(again.claudeMd).toBe(mixed);
+  });
+
+  it("two entries whose openings differ only by an underscore get lines that tell them apart", () => {
+    const src = ["# CLAUDE.md", "", "## Notes", "", `- The role_map rule: ${tail("alpha")}`, "", `- The rolemap rule: ${tail("beta")}`, ""].join("\n");
+    const r = splitClaudeMd(src, { sectionBytes: 100 });
+    expect(r.entries[0].indexLine).toMatch(/^- The role_map rule: alpha /);
+    expect(r.entries[1].indexLine).toMatch(/^- The rolemap rule: beta /);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
+    expect(rebuild(r)).toBe(src);
+  });
+
+  it("over 300 generated files: take the inside-a-word underscores out of an index line and it is, character for character, the line earlier releases wrote; and the check passes", () => {
+    const words = ["Sequel_Ortho", "MAX_RETRIES", "x__y", "é_ñ", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "trail_", "*a_b*", "*a*_b", "``a`b_c``", "[`role_map`](x_y.md)", "[a]\\*(b)", "[a]\\`(b)", "\\`", "\\*", "\\\\", "\\\\_b", "c\\\\_", "x\\__a", "a\\_b", "`", "_"];
+    let kept = 0;
+    let lines = 0;
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const r = splitClaudeMd(seeded(seed, words), { sectionBytes: 2000 });
+      // The hub's own check over the written result: every line is the start of exactly one entry.
+      if (r.moved) expect(claudeMdIssues(checkout(r.claudeMd, r.files)), `seed ${seed}`).toEqual([]);
+      for (const e of r.entries) {
+        const now = wordsOf(e.indexLine);
+        lines += 1;
+        expect(now, `seed ${seed}`).not.toMatch(/[`*]/);
+        expect(now, `seed ${seed}: ${now}`).not.toMatch(EDGE_UNDERSCORE);
+        if (now.includes("_")) kept += 1;
+        // A line is lengthened in steps of 60 until it fits one entry; both rules stop at the same step.
+        let before = "";
+        for (let chars = 180; chars <= 1080 && before !== now.replace(/_/g, ""); chars += 60) before = titleBefore(e.text, chars);
+        expect(now.replace(/_/g, ""), `seed ${seed}`).toBe(before);
+      }
+    }
+    expect(lines).toBeGreaterThan(1000);
+    expect(kept).toBeGreaterThan(500);
   });
 });
 

@@ -163,7 +163,17 @@ function slug(heading) {
   return s.split("-").slice(0, 4).join("-") || "notes";
 }
 
-/** The first `chars` characters of an entry as one plain line, cut at a word. */
+/**
+ * The first `chars` characters of an entry as one plain line, cut at a word.
+ * Every back-quote and asterisk goes, and every underscore but one kind: a
+ * run with a letter or digit directly on both sides (`Sequel_Ortho`,
+ * `MAX_RETRIES`, `x__y`) stays, since v0.53.6, so a search for the name finds
+ * the line. Such a run is never emphasis: CommonMark lets an underscore open
+ * or close emphasis only where a space or punctuation is on one side of it.
+ * Known limits: a code span loses its back-quotes; an underscore that starts
+ * or ends a name goes ("_shared.tsx" reads "shared.tsx"), and so does one
+ * beside a backslash or a combining accent.
+ */
 function titleOf(text, chars) {
   let t = text.startsWith("- ") ? text.slice(2) : text;
   t = t
@@ -175,8 +185,8 @@ function titleOf(text, chars) {
     const cut = t.slice(0, chars);
     t = `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : chars).replace(/[ ,;:(—-]+$/, "")}…`;
   }
-  // Marks left unpaired by the cut would restyle the rest of the line.
-  return t.replace(/[`*_]/g, "");
+  // Marks left unpaired by the cut would restyle the rest of the line. An underscore inside a word is not a mark.
+  return t.replace(/((?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}]))|[`*_]/gu, (_mark, inWord) => inWord ?? "");
 }
 
 const fileHead = (heading, ref) =>
