@@ -18,6 +18,12 @@ import { useEffect } from "react";
 // Lifted from the Acquisition Hub, where it sat in the app while the rest of
 // the §3 save kit lived here; it has no app-specific content.
 
+/**
+ * On a link that is itself the decision to lose the edits (SessionWatch's Sign
+ * In Again): a guard that holds links in the app lets it through.
+ */
+export const DISCARD_LINK_ATTR = "data-discard";
+
 const dirtyKeys = new Set<string>();
 let installed = false;
 // The page may leave without a question (allowNextUnload): the browser must not ask again.

@@ -6,7 +6,7 @@ import { buttonClasses } from "../ui/Button";
 import { SIGN_OUT_LEAVE_MS, announceSignOut, isSigningOutHere, onSessionMessage } from "./channel";
 import { clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
-import { allowNextUnload } from "../ui/unsaved-guard";
+import { DISCARD_LINK_ATTR, allowNextUnload } from "../ui/unsaved-guard";
 import {
   DEFAULT_WARN_BEFORE_SECONDS,
   LAST_ACTIVE_KEY,
@@ -283,16 +283,16 @@ export function SessionWatch({
   }
   if (!ended) return null;
   const here = window.location.pathname + window.location.search;
-  // Sign In Again drops unsaved edits without the browser's "Leave site?"
-  // (owner 2026-12-22): the session is over, so they can't be saved, and the
-  // question would come after the other tabs were told.
+  // Sign In Again drops unsaved edits without a question, the browser's or an
+  // in-app guard's (owner 2026-12-22). Why it is harmless: the session is over,
+  // so they can't be saved, and the browser would ask after the other tabs were told.
   if (endedBy === "confirmed") {
     // Another tab or the server already ended it: the cookie is gone, so this
     // is the plain sign-in link, as in v0.28.0.
     return (
       <ModalShell key="ended" overlayRef={overlayRef} id="session-ended" conceal title="You’ve been signed out"
         body="Your session ended, here or in another tab. Sign in again to pick up on this page.">
-        <a ref={buttonRef as RefObject<HTMLAnchorElement | null>} href={signInHref(here)} onClick={leaveForGood} className={buttonClasses({ size: "md" })}>
+        <a ref={buttonRef as RefObject<HTMLAnchorElement | null>} href={signInHref(here)} onClick={leaveForGood} {...{ [DISCARD_LINK_ATTR]: "" }} className={buttonClasses({ size: "md" })}>
           Sign In Again
         </a>
       </ModalShell>

@@ -6,6 +6,7 @@ import { SIGN_OUT_LEAVE_MS, SessionWatch, SignOutForm, announceSignOut, isSignin
 import { resetSigningOutForTests } from "../session/channel";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, UnreadBadge, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
 import { REMEMBERED_VIEW_PREFIX } from "../ui/remembered-view";
+import { UnsavedLeaveGuard } from "../ui/UnsavedLeaveGuard";
 import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 
 // A Sign Out the person takes back (v0.53.4). The wrong version: the browser's
@@ -245,5 +246,32 @@ describe("Sign In Again with unsaved edits", () => {
     expect(browserAsks()).toBe(true);
     fireEvent.click(link);
     expect(browserAsks()).toBe(false);
+  });
+
+  // Review of the first version: the in-app guard held the link, and asked
+  // over the signed-out screen, listing the edits and offering a save.
+  it("nor does the in-app guard hold that link", () => {
+    const navigate = vi.fn();
+    render(
+      <>
+        <Editor />
+        <a href="/elsewhere">Elsewhere</a>
+        <UnsavedLeaveGuard dirty busy={false} what="this record" changes={["Changed the value"]} saveLabel="Save and Leave" saving={false} onSave={async () => {}} navigate={navigate} />
+      </>,
+    );
+    act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+    const link = screen.getByRole("link", { name: "Sign In Again" });
+    const followed = vi.fn((e: Event) => e.preventDefault());
+    link.addEventListener("click", followed);
+    fireEvent.click(link);
+    expect(followed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+    expect(browserAsks()).toBe(false);
+    // Nor does the browser's Back button bring the question up over that screen.
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+    // Any other link is still held.
+    fireEvent.click(screen.getByText("Elsewhere"));
+    expect(screen.getByText("Leave without saving?")).toBeTruthy();
   });
 });
