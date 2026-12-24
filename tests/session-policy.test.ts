@@ -106,7 +106,12 @@ describe("signOutRoute", () => {
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe(SIGNED_OUT_PATH);
     const cookies = res.headers.getSetCookie();
-    expect(cookies).toHaveLength(2);
+    // The two deletions first, then the signed-out marker (v0.54.0).
+    expect(cookies.map((c) => c.split("=")[0])).toEqual([
+      "__Secure-authjs.session-token.0",
+      "__Secure-authjs.session-token.1",
+      "sequel.signed-out-at",
+    ]);
     expect(cookies[0]).toMatch(/^__Secure-authjs\.session-token\.0=; Path=\/; Max-Age=0; .*Secure$/);
   });
   it("carries SessionWatch's callbackUrl on to the signed-out page, sanitised (round 2)", async () => {
@@ -161,6 +166,41 @@ describe("bypassOnSignOut", () => {
     expect(proxy(at("/auth/signin"), "ev")).toBe("gated:ev");
     expect(proxy(at("/auth/sign-out-later"), "ev")).toBe("gated:ev");
     expect(inner).toHaveBeenCalledTimes(3);
+  });
+
+  it("skips the two Auth.js routes whose answers set or end a session, on any method (v0.54.0)", () => {
+    const inner = vi.fn((_req: { nextUrl: { pathname: string }; method: string }) => "gated");
+    const proxy = bypassOnSignOut(inner);
+    for (const method of ["GET", "POST"]) {
+      for (const pathname of [
+        "/api/auth/callback/microsoft-entra-id",
+        "/api/auth/callback/credentials",
+        "/api/auth/signout",
+        "/api/auth/signout/",
+      ]) {
+        expect(proxy({ nextUrl: { pathname }, method })).toBeUndefined();
+      }
+    }
+    expect(inner).not.toHaveBeenCalled();
+  });
+
+  it("still runs the proxy on every other path, the session read and look-alikes included", () => {
+    const inner = vi.fn(() => "gated");
+    const proxy = bypassOnSignOut(inner);
+    const gated = [
+      "/api/auth/session",
+      "/api/auth/csrf",
+      "/api/auth/providers",
+      "/api/auth/signin/microsoft-entra-id",
+      "/api/auth/callback",
+      "/api/auth/callbacks/x",
+      "/api/auth/signout-all",
+      "/api/projects/api/auth/callback/x",
+      "/x/api/auth/signout",
+      "/auth/callback/x",
+    ];
+    for (const pathname of gated) expect(proxy(at(pathname))).toBe("gated");
+    expect(inner).toHaveBeenCalledTimes(gated.length);
   });
 
   it("matches only the sign-out path", () => {
