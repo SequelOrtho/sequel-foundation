@@ -6,7 +6,8 @@
 // shown inside a frame left the marker SameSite=Lax. In each the hub builds, its
 // tests pass and the marker is there to see on the sign-out answer. This runs the
 // hub's real callback, real reader and real route through one sign-out and says
-// what is wrong. No React, no next/*, no database: the test hands it the pieces.
+// what is wrong. It sees the config as the test loaded it: a hub that turns its
+// frame mode on from a setting runs it with the setting off and on. No React, no next/*, no database: the test hands it the pieces.
 import { SIGNED_IN_AT_CLAIM, SIGNED_OUT_AT_COOKIE } from "../session/signed-out-marker";
 
 export type SignOutWiring = {

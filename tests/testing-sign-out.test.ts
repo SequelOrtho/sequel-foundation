@@ -47,6 +47,11 @@ describe("signOutHoldsIssues", () => {
   it("a sign-out route of the hub's own that sets no marker", async () => {
     await only({ ...hub(), POST: () => new Response(null, { status: 303 }) }, /does not set sequel\.signed-out-at/);
   });
+  it("a hub that signs people straight out after a sign-in that follows a Sign Out", async () => {
+    await only(hub({ own: ({ token }) => (token.signedOutSeen ? null : token) }), /^A sign-in after Sign Out is refused\.$/);
+    let signIns = 0;
+    await only(hub({ own: ({ token, account }) => (account && ++signIns > 1 ? null : token) }), /^A sign-in after Sign Out is refused\.$/);
+  });
   it("never passes without checking: a refused test sign-in is an issue, and `signIn` supplies what the hub needs", async () => {
     const picky = hub({ own: ({ token, account, profile }) => (account && !profile?.oid ? null : token) });
     await only(picky, /nothing was checked/);

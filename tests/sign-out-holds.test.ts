@@ -81,7 +81,7 @@ describe("is the session over?", () => {
     let cases = 0;
     for (const a of [null, ...skews]) for (const b of skews) for (const c of skews) {
       const clocks = [a ?? b, b, c];
-      if (Math.max(...clocks) - Math.min(...clocks) > 5 * MIN) continue;
+      if (Math.max(...clocks) - Math.min(...clocks) > 5 * MIN) continue; // the next two tests hold what lies beyond
       cases++;
       const presented = a === null ? null : signOutStamp(T + a, null);
       const record = { signedInAt: T + b, signedOutSeen: presented ?? undefined };
@@ -94,8 +94,25 @@ describe("is the session over?", () => {
     }
     expect(cases).toBe(465 + 67); // 465 with a marker already there, 67 first sign-ins
   });
-  it("clocks further apart than five minutes are the limit: such a first sign-in is not ended", () => {
-    expect(endedBySignOut({ signedInAt: T + LIMIT + 1 }, T)).toBe(false);
+  it("the limit: signed in on a clock ahead by more than five minutes plus the stay, a session is NOT ended, marker recorded or not", () => {
+    let notEnded = 0;
+    for (const ahead of [LIMIT, LIMIT + 1, 6 * MIN, 60 * MIN]) {
+      for (const stay of [0, 1, 10_000, MIN - 1, MIN, 55 * MIN]) {
+        for (const signedOutSeen of [undefined, T - 1000]) {
+          const marker = signOutStamp(T + stay, signedOutSeen ?? null);
+          const ended = endedBySignOut({ signedInAt: T + ahead, signedOutSeen }, marker);
+          expect(ended).toBe(ahead <= LIMIT + stay);
+          if (!ended) notEnded++;
+        }
+      }
+    }
+    expect(notEnded).toBe(20);
+  });
+  it("the limit: a marker from a server more than five minutes ahead ends nothing until the reader's clock comes within reach", () => {
+    const raw = String(signOutStamp(T + 6 * MIN, null));
+    const session = { signedInAt: T - MIN };
+    expect(endedBySignOut(session, parseSignedOutAt(raw, T + MIN - 1))).toBe(false);
+    expect(endedBySignOut(session, parseSignedOutAt(raw, T + MIN))).toBe(true);
   });
 });
 
@@ -198,13 +215,18 @@ describe("holdSignOut", () => {
       }
     }
   });
-  it("a sign-in whose marker was not sent is refused for five minutes at most, not for the marker's month", async () => {
-    vi.setSystemTime(T + 5 * MIN);
-    const early = await wrap(undefined)({ token: {}, account: {} });
-    vi.setSystemTime(T + 5 * MIN + 1);
-    const late = await wrap(undefined)({ token: {}, account: {} });
-    expect(await wrap(String(T))({ token: early! })).toBeNull();
-    expect(await wrap(String(T))({ token: late! })).toEqual(late);
+  it("a sign-in whose marker was not sent is refused for five minutes when clocks agree, ten at worst, not for the marker's month", async () => {
+    // Real minutes after Sign Out; the marker's server is `fast` ahead of the one signing in.
+    for (const [fast, bound] of [[0, 5 * MIN], [MIN, 6 * MIN], [5 * MIN, 10 * MIN]]) {
+      const marker = String(signOutStamp(T + fast, null));
+      const signInAfter = async (elapsed: number) => {
+        vi.setSystemTime(T + elapsed);
+        const token = await wrap(undefined)({ token: {}, account: {} });
+        return wrap(marker)({ token: token! });
+      };
+      for (const elapsed of [1, MIN, bound - 1, bound]) expect(await signInAfter(elapsed)).toBeNull();
+      for (const elapsed of [bound + 1, 60 * MIN]) expect(await signInAfter(elapsed)).not.toBeNull();
+    }
   });
   it("refuses a session that did not sign in with the marker, without running the hub's callback", async () => {
     const jwt = vi.fn(({ token }: Args) => token);

@@ -18,8 +18,9 @@
 //    with: the hub's jwt callback returns null, and Auth.js answers signed out
 //    and deletes the cookie itself.
 //
-// Recording the marker, rather than only comparing times, is what keeps clocks
-// out of it: hosted copies of a hub need not agree on the time. Nothing clears
+// Recording the marker, rather than only comparing times, means the servers that
+// run a hub need not agree on the time to better than five minutes. Further
+// apart than that, a Sign Out may not hold (see endedBySignOut). Nothing clears
 // the marker at sign-in, so there is no second place where the order of two
 // cookies could go wrong.
 
@@ -60,10 +61,15 @@ export type SignInRecord = { signedInAt?: unknown; signedOutSeen?: unknown };
  * - No marker: never.
  * - The marker is the one the session signed in with: no. So a new sign-in is
  *   never refused by the marker it presented, whatever the clocks say.
- * - Any other marker: yes, unless the sign-in is later than it by more than two
- *   clocks can differ. That exception is for a sign-in that could not show its
- *   marker (the cookie was not sent, or could not be read): without it that
- *   browser would be shut out for as long as the marker lives, not five minutes.
+ * - Any other marker: yes, unless the sign-in's time is more than five minutes
+ *   later than it. That exception is for a sign-in that could not show its marker
+ *   (the cookie was not sent, or could not be read): without it that browser
+ *   would be shut out for as long as the marker lives. With it the person is back
+ *   on the sign-in page for five minutes when the clocks agree, and up to about
+ *   ten when the marker came from a server five minutes fast. Its price: a session
+ *   signed in on a server whose clock is ahead of the one that signs it out, by
+ *   more than five minutes plus the time it lasted, is not ended by that Sign Out,
+ *   whether or not it recorded a marker.
  * - A session with no readable sign-in time (from before v0.54.0): yes, but only
  *   because there is a marker, so a release signs nobody out and an old session
  *   is still ended by its own Sign Out.

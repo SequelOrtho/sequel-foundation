@@ -243,7 +243,7 @@ function withCallback(location: string, back: string): string {
 // Rule 5 (v0.54.0): every POST that signs out also sets the signed-out marker,
 // after any deletions, whether or not endSession threw. On its own it changes
 // nothing; a hub whose jwt callback is wrapped in holdSignOut refuses any
-// session that did not sign in with it. The time is the request's arrival.
+// session that did not sign in with it (limits: endedBySignOut). The time is the request's arrival.
 export function signOutRoute(options: SignOutRouteOptions): {
   GET: () => Response;
   POST: (req: Request) => Promise<Response>;

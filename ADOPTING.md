@@ -333,9 +333,24 @@ it("Sign Out holds: the wiring from the foundation's ADOPTING.md is in place", a
 
 A hub whose callback refuses a sign-in without some claim passes that claim in `signIn: { profile: { … } }`; the check says so rather than passing. It does not look at `proxy.ts`: a hub keeps its own test that the proxy never runs on `/auth/sign-out`.
 
+A hub that turns `SameSite=None` on from a setting runs the test **twice, with the setting off and with it on**. With it off the session cookie is Lax, a Lax marker is right, and the test passes whatever the framed deployment would do:
+
+```ts
+it.each(["", "true"])("Sign Out holds with the frame setting %j", async (setting) => {
+  vi.resetModules(); // the config is read when the module loads
+  vi.stubEnv("HUB_FRAMED", setting); // the hub's own setting
+  await import("@/lib/auth");
+  const { POST } = await import("@/app/auth/sign-out/route");
+  const config = hub.config as SignOutWiring["config"];
+  if (setting) expect(config.cookies?.sessionToken?.options?.sameSite).toBe("none"); // the setting took effect
+  expect(await signOutHoldsIssues({ config, POST, setCookies: (c) => (hub.cookies = c) })).toEqual([]);
+  vi.unstubAllEnvs();
+});
+```
+
 **What the hub sees.** Nobody is signed out by the release: a session from before it has no sign-in time, and goes on until its holder signs out in that browser. The rolling timeout, the two-minute warning and Stay Signed In are unchanged. A test that calls the hub's `jwt` callback now gets a promise, and must pass `account: {…}` (or `trigger: "signIn"`) to stand for a sign-in, as Auth.js does. A browser test that makes its own session cookie puts `signedInAt: Date.now()` in it, and uses a new browser context after a sign-out: a made-up cookie does not carry the marker a real sign-in records, so it is refused where one is present. The sign-out answer now sets the marker beside the session deletion; a test looks each up by name, because their order differs between the ordinary path and a failed sign-out.
 
-**What this does not do.** It does not end the Microsoft session, which the signed-out page offers and does not force (DESIGN-CONVENTIONS §4, "owner decision Oct 14 2026: offered, never forced"), so never tell people a shared computer is safe because of it. A session cookie copied to another browser still works until it expires; ending the session on the server is a later project (the owner's answer is in DESIGN-CONVENTIONS §4 "Sign Out holds"). The shared alerts feed still polls after Sign Out is pressed, which can no longer sign anyone back in.
+**What this does not do.** It does not end the Microsoft session, which the signed-out page offers and does not force (DESIGN-CONVENTIONS §4, "owner decision Oct 14 2026: offered, never forced"), so never tell people a shared computer is safe because of it. A session cookie copied to another browser still works until it expires; ending the session on the server is a later project (the owner's answer is in DESIGN-CONVENTIONS §4 "Sign Out holds"). Until then a person at the same browser who removes or alters the marker by hand can also still use a session cookie a late answer put back. A Sign Out may not hold when the servers' clocks are more than five minutes apart. The shared alerts feed still polls after Sign Out is pressed; an answer of its that lands late is refused like any other. The full list is DESIGN-CONVENTIONS §4 "Sign Out holds", "What it does not do".
 
 **The browser test that holds the rule.** Keep the session cookie from before Sign Out, press Sign Out, put it back with `context.addCookies`, then open a page, call an API route, open `/auth/signin` and read `/api/auth/session`: each must answer signed out, give the session cookie no value, and leave it deleted. Take the wrap out once and see it fail.
 
