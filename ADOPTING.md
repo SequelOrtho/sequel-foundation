@@ -66,6 +66,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/testing/fonts` | One unit test keeps `next/font/google` out for good: `const hits = findGoogleFontImports(collectSourceFiles(process.cwd(), ["app", "components", "lib"])); expect(hits, formatGoogleFontImports(hits)).toEqual([])` — catches static, dynamic and `require` imports in any quote style (v0.36.0) |
 | `…/testing/model-lock` | One unit test keeps every Anthropic SDK call inside the model lock: `expect(findUnlockedModelCalls(collectSourceFiles(process.cwd(), ["app", "lib", "scripts", "netlify"]), { lockWrappers: ["tracedModelCall"] })).toEqual([])` — each `messages.create` / `parse` / `stream` / `toolRunner` / `batches.create` must sit inside a `withModelFallback` callback (or a wrapper named in `lockWrappers` whose own definition hands its callback to `withModelFallback(primary, call)`) and use that callback's `model`, with no later spread, second `model` key or reassignment that could replace it; `.mts` Netlify functions are scanned; a reviewed exception goes in `allow` with a reason (v0.34.0) |
 | `…/testing/claude-md` | One unit test keeps `CLAUDE.md` small enough to load: `expect(claudeMdIssues(process.cwd())).toEqual([])` — under 150 KB, and its index lines and the files under `docs/claude/` in step. When it fails on size, run `node node_modules/@sequel/foundation/scripts/slim-claude-md.mjs` in the app's folder: it moves the long entries to `docs/claude/` word for word, leaves one index line each, adds a short section that explains the layout, and writes nothing it cannot check. Review the change like any other; nothing is reworded. A new long note then goes straight into the `docs/claude/` file where its neighbours are, with one index line in `CLAUDE.md`: the check fails an entry that has none (a paragraph that continues an entry is indented, or it reads as a new entry). Since v0.53.6 an index line keeps an underscore that has a letter or digit on both sides, so a search for `user_id` finds it (the back-quotes are still dropped); lines written before still pass, and nothing rewrites them. (v0.49.0) |
+| `…/testing/sign-out` | One unit test proves a hub's Sign Out is wired to hold: `expect(await signOutHoldsIssues({ config, POST, setCookies })).toEqual([])`, required on every hub that signs in through Auth.js ("Making Sign Out hold" below, step 4; v0.54.0) |
 | `…/testing/unread-badge` | Tests that mount `UnreadBadge` call `resetUnreadBadgeForTests()` from here between cases; a restore test that sets "(2) Page · Hub" by hand marks it with `rememberBadgedTitleForTests` first (v0.31.0) |
 | `…/graph` + `…/notify` | The Microsoft Graph app-only sender and the `NOTIFY_MODE` email seam every hub used to copy (v0.39.0): `deliverEmail` logs off, sends through Graph as `NOTIFY_FROM` on `graph`, holds recipients to `AUTH_ALLOWED_EMAIL_DOMAINS`, logs counts and error codes only, never throws. A hub keeps its own templates and recipient rules and passes the message in; `readGraphCreds` reads the sign-in registration's values, and the Entra settings check (`entraCredentialIssues`) is the same one its `/auth/signin` uses |
 | `…/alerts` + `…/alerts/ui` | In-app alerts (DESIGN-CONVENTIONS §3): the per-person receipt rules over a hub's own store (`markAlerts`, `alertsFor`, `expiredAlerts`, `rowsFor` — what GET /api/alerts answers: `{ alerts: rowsFor(all, viewer) }`, the client counts unread itself — and `pickAlertTab` for the list page's `?tab=`, all importable from a server page or route) and the client half — one `createAlertsFeed()` per hub, `AlertsBell` in the header beside `UnreadBadge` (always drawn, with no count until its feed has loaded, so a header never moves when the count arrives: v0.42.1; never wrap it in a placeholder or hide it while loading; a feed that cannot be read says "Alerts could not be loaded." with Try Again on the bell and the list, v0.43.1, with nothing for the hub to wire), `AlertsManager` on the `/alerts` page (v0.39.0; Remove is undoable from the toast and from an inline strip that stays for the 30-minute Undo window or until the next removal replaces it, v0.39.1) |
@@ -268,7 +269,7 @@ For every hub that signs in through Auth.js (v0.54.0; DESIGN-CONVENTIONS §4 "Si
 
 **Do the pin and step 1 in one pull request.** From this release `signOutRoute` sets the marker whether or not the callback is wrapped. If the pin goes out alone, someone who signs out and in again has a marker and a session with no sign-in time, and is signed out once when the wrap follows. Taking the wrap out for a while and putting it back does the same.
 
-**1. The `jwt` callback** (`lib/auth/index.ts`). Wrap the one the hub has; its body does not change, and its own `return null` still ends a session. `cookies()` works there from the proxy, a page and the auth routes.
+**1. The `jwt` callback** (`lib/auth/index.ts`). Wrap the one the hub has; its body does not change, and its own `return null` still ends a session. `cookies()` can be read there from the proxy, a page and the auth routes.
 
 ```ts
 import { cookies } from "next/headers";
@@ -294,7 +295,7 @@ export const { GET, POST } = signOutRoute({
 });
 ```
 
-A hub shown inside another site's frame has a `SameSite=None` session cookie, and the marker must match it, or the browser never sends the marker there and the check is off without a word. Add `cookieSameSite: embedded ? "none" : "lax"`, from the same setting that switches the session cookie (the Missed Punch Hub's embedded mode).
+A hub shown inside another site's frame has a `SameSite=None` session cookie, and the marker must match it, or the browser never sends the marker there and the check is off without a word. Such a hub passes `cookieSameSite: "none"`. Every other hub leaves it out.
 
 **3. The proxy** (`proxy.ts`). As before; the pin alone adds the two auth routes to what it skips:
 
@@ -302,14 +303,46 @@ A hub shown inside another site's frame has a `SameSite=None` session cookie, an
 export default bypassOnSignOut(auth((req) => { /* … */ }));
 ```
 
-**What the hub sees.** Nobody is signed out by the release: a session from before it has no sign-in time, and goes on until its holder signs out in that browser. The rolling timeout, the two-minute warning and Stay Signed In are unchanged. A test that calls the hub's `jwt` callback now gets a promise, and must pass `account: {…}` (or `trigger: "signIn"`) to stand for a sign-in, as Auth.js does. A browser test that makes its own session cookie should put `signedInAt: Date.now()` in it: without one it is refused after a sign-out in the same browser context. A test that expects the sign-out answer to set exactly one cookie finds the marker too, always last.
+**4. The test that proves the wiring (required).** Each way this can be off is silent: the pin moved and the callback was never wrapped, the reader gives nothing back, or a framed hub left the marker Lax. The hub still builds, its tests pass, and the marker is there to see. `signOutHoldsIssues` runs the hub's real callback, reader and route through one Sign Out and says what is wrong:
+
+```ts
+// tests/auth/sign-out-holds.test.ts
+import { expect, it, vi } from "vitest";
+import { signOutHoldsIssues, type SignOutWiring } from "@sequel/foundation/testing/sign-out";
+
+// The object the hub gives NextAuth, and a stand-in for the request's cookies.
+const hub = vi.hoisted(() => ({ config: null as unknown, cookies: {} as Record<string, string> }));
+vi.mock("next-auth", () => ({
+  default: (config: unknown) => {
+    hub.config = config;
+    return { auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn(async () => undefined), handlers: {} };
+  },
+}));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({ get: (name: string) => (name in hub.cookies ? { name, value: hub.cookies[name] } : undefined) }),
+}));
+
+it("Sign Out holds: the wiring from the foundation's ADOPTING.md is in place", async () => {
+  await import("@/lib/auth");
+  const { POST } = await import("@/app/auth/sign-out/route");
+  const config = hub.config as SignOutWiring["config"];
+  expect(await signOutHoldsIssues({ config, POST, setCookies: (c) => (hub.cookies = c) })).toEqual([]);
+});
+```
+
+A hub whose callback refuses a sign-in without some claim passes that claim in `signIn: { profile: { … } }`; the check says so rather than passing. It does not look at `proxy.ts`: a hub keeps its own test that the proxy never runs on `/auth/sign-out`.
+
+**What the hub sees.** Nobody is signed out by the release: a session from before it has no sign-in time, and goes on until its holder signs out in that browser. The rolling timeout, the two-minute warning and Stay Signed In are unchanged. A test that calls the hub's `jwt` callback now gets a promise, and must pass `account: {…}` (or `trigger: "signIn"`) to stand for a sign-in, as Auth.js does. A browser test that makes its own session cookie puts `signedInAt: Date.now()` in it, and uses a new browser context after a sign-out: a made-up cookie does not carry the marker a real sign-in records, so it is refused where one is present. The sign-out answer now sets the marker beside the session deletion; a test looks each up by name, because their order differs between the ordinary path and a failed sign-out.
+
+**What this does not do.** It does not end the Microsoft session, which the signed-out page offers and does not force (DESIGN-CONVENTIONS §4, "owner decision Oct 14 2026: offered, never forced"), so never tell people a shared computer is safe because of it. A session cookie copied to another browser still works until it expires; ending the session on the server is a later project (the owner's answer is in DESIGN-CONVENTIONS §4 "Sign Out holds"). The shared alerts feed still polls after Sign Out is pressed, which can no longer sign anyone back in.
 
 **The browser test that holds the rule.** Keep the session cookie from before Sign Out, press Sign Out, put it back with `context.addCookies`, then open a page, call an API route, open `/auth/signin` and read `/api/auth/session`: each must answer signed out, give the session cookie no value, and leave it deleted. Take the wrap out once and see it fail.
 
 **After the deploy, on the hub's `*.netlify.app` address**, before the next hub follows. None of this can be shown by a unit test or by `next start`: Netlify adds the proxy's cookies after the route's, and `next start` before.
 
 - The answer to `POST /auth/sign-out` both deletes the session cookie and sets `sequel.signed-out-at`.
-- The browser test above passes there. That is also the proof that `cookies()` can be read in the deployed proxy; if it can't, the function log says "signed-out marker could not be read" and the check is off.
+- The browser test above passes there. That is also the proof that `cookies()` can be read in the deployed proxy; if it can't, the check is off and the log says "signed-out marker could not be read". For the proxy that is Netlify's Edge Functions log, for a page or a route the function log (inferred from the Netlify adapter's code, not seen).
 - With an old session cookie put back after a sign-out, a real Microsoft sign-in works the first time, as the person who signed in. A deploy preview may not be able to finish a Microsoft sign-in (its address has to be registered), so this one may need the live site and a person.
 - A hub in a frame: the first two again, inside the frame.
 

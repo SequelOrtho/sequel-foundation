@@ -76,6 +76,7 @@
       "default": "./testing/claude-md.mjs"
     },
     "./testing/unread-badge": "./testing/unread-badge.ts",
+    "./testing/sign-out": "./testing/sign-out.ts",
     "./scripts/*": "./scripts/*"
   },
   "scripts": {

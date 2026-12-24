@@ -25,8 +25,8 @@
 //    unexpected response was received from the server".
 // 4. The proxy adds no session cookie to an answer that sets or ends a session
 //    (bypassOnSignOut).
-// 5. A session this browser signed out of is refused, whatever cookie the
-//    browser holds (./signed-out-marker).
+// 5. A session this browser signed out of is refused, also when a late answer
+//    puts its cookie back (./signed-out-marker).
 
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
 
@@ -144,8 +144,8 @@ export function signedOutResponse(req: Pick<Request, "url" | "method" | "headers
 // then, on Netlify, the proxy's refresh of the old one: the new person signs in
 // and is the last person. (With holdSignOut it would be the proxy's deletion of
 // the dead cookie, undoing the sign-in.) /api/auth/signout is Auth.js's own
-// sign-out and fails as ours did. Every hub's proxy already lets both through
-// as public, so skipping it loses no check.
+// sign-out and fails as ours did. A hub's proxy lets these through as public in
+// any case (nobody could sign in otherwise), so skipping it loses no check.
 export function isSignOutPath(pathname: string): boolean {
   return pathname === SIGN_OUT_PATH || pathname === `${SIGN_OUT_PATH}/`;
 }
@@ -243,7 +243,7 @@ function withCallback(location: string, back: string): string {
 // Rule 5 (v0.54.0): every POST that signs out also sets the signed-out marker,
 // after any deletions, whether or not endSession threw. On its own it changes
 // nothing; a hub whose jwt callback is wrapped in holdSignOut refuses any
-// session that signed in before it. The time is the request's arrival.
+// session that did not sign in with it. The time is the request's arrival.
 export function signOutRoute(options: SignOutRouteOptions): {
   GET: () => Response;
   POST: (req: Request) => Promise<Response>;

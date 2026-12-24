@@ -5,12 +5,12 @@ import {
   SIGNED_IN_AT_CLAIM,
   SIGNED_OUT_AT_COOKIE,
   SIGNED_OUT_AT_MAX_AGE_SECONDS,
-  SIGNED_OUT_AT_MAX_AHEAD_MS,
+  SIGNED_OUT_CLOCK_TOLERANCE_MS,
+  SIGNED_OUT_SEEN_CLAIM,
   bypassOnSignOut,
   endedBySignOut,
   holdSignOut,
   parseSignedOutAt,
-  signInStamp,
   signOutRoute,
   signOutStamp,
   signedOutAtCookie,
@@ -42,8 +42,8 @@ describe("the marker's value", () => {
     },
   );
   it("ignores a time more than five minutes ahead, and only that", () => {
-    expect(parseSignedOutAt(String(T + SIGNED_OUT_AT_MAX_AHEAD_MS), T)).toBe(T + SIGNED_OUT_AT_MAX_AHEAD_MS);
-    expect(parseSignedOutAt(String(T + SIGNED_OUT_AT_MAX_AHEAD_MS + 1), T)).toBeNull();
+    expect(parseSignedOutAt(String(T + SIGNED_OUT_CLOCK_TOLERANCE_MS), T)).toBe(T + SIGNED_OUT_CLOCK_TOLERANCE_MS);
+    expect(parseSignedOutAt(String(T + SIGNED_OUT_CLOCK_TOLERANCE_MS + 1), T)).toBeNull();
   });
   it("is found on a Cookie header by its exact name, the latest if it is there twice", () => {
     const n = SIGNED_OUT_AT_COOKIE;
@@ -51,42 +51,51 @@ describe("the marker's value", () => {
     expect(signedOutAtFrom("a=1; flag; b=2", T)).toBeNull();
     expect(signedOutAtFrom(`x${n}=${T}; ${n}x=${T}`, T)).toBeNull();
     expect(signedOutAtFrom(`a=1; ${n}=${T - 5}; ${n}=junk; ${n}=${T - 9}`, T)).toBe(T - 5);
+    expect(signedOutAtFrom(`${n}=${T - 9}; ${n}=${T - 5}`, T)).toBe(T - 5);
   });
 });
 
 describe("is the session over?", () => {
-  it("compares sign-in with sign-out over generated times around the boundary", () => {
-    const steps = [-86_400_000, -MIN, -1000, -999, -2, -1, 0, 1, 2, 999, 1000, MIN, 86_400_000];
+  const LIMIT = SIGNED_OUT_CLOCK_TOLERANCE_MS;
+  it("another marker than its own ends it, up to five minutes of clock difference, over generated times", () => {
+    const steps = [-86_400_000, -LIMIT, -1000, -1, 0, 1, 1000, LIMIT - 1, LIMIT, LIMIT + 1, LIMIT + 2, 86_400_000];
     for (const out of [1, 1000, T - 7, T, T + MIN]) {
-      for (const d of steps) expect(endedBySignOut(out + d, out)).toBe(d <= 0);
+      for (const signedOutSeen of [undefined, out - 1, out + 1, String(out)]) {
+        for (const d of steps) expect(endedBySignOut({ signedInAt: out + d, signedOutSeen }, out)).toBe(d <= LIMIT);
+      }
+      for (const d of steps) expect(endedBySignOut({ signedInAt: out + d, signedOutSeen: out }, out)).toBe(false);
     }
   });
-  it("never ends a session where there is no marker, whatever its sign-in time", () => {
-    for (const at of [undefined, null, 0, T, "x", NaN]) expect(endedBySignOut(at, null)).toBe(false);
+  it("never ends a session where there is no marker, whatever it says about its sign-in", () => {
+    for (const signedInAt of [undefined, null, 0, T, "x", NaN]) expect(endedBySignOut({ signedInAt, signedOutSeen: 5 }, null)).toBe(false);
   });
   it("ends a session with no readable sign-in time where there is a marker", () => {
-    for (const at of [undefined, null, "", String(T + 1), NaN, Infinity, {}]) expect(endedBySignOut(at, T)).toBe(true);
+    for (const signedInAt of [undefined, null, "", String(T + LIMIT + 1), NaN, Infinity, {}]) expect(endedBySignOut({ signedInAt }, T)).toBe(true);
   });
-  it("lets a new sign-in through at once and ends it at the next sign-out, whatever the servers' clocks say", () => {
-    // The marker is written by one server, the sign-in stamped by another and
-    // the next sign-out timed by a third; clocks up to five minutes apart.
+
+  // Three servers, clocks up to five minutes apart: `a` wrote the marker the
+  // person signs in with (or there was none), `b` signs them in, `c` signs them
+  // out `stay` later. The clock `d` that judges the next request is any of them.
+  it("a sign-in is never refused by the marker it presented, and its own Sign Out always ends it, over every clock difference", () => {
     const skews = [-5 * MIN, -MIN, -1000, -1, 0, 1, 1000, MIN, 5 * MIN];
-    for (const a of skews) {
-      for (const b of skews) {
-        for (const c of skews) {
-          if (Math.max(a, b, c) - Math.min(a, b, c) > 5 * MIN) continue;
-          const m1 = parseSignedOutAt(String(signOutStamp(T + a, null)), T + b);
-          expect(m1).not.toBeNull();
-          const signedIn = signInStamp(T + b, m1); // the same millisecond in true time
-          expect(endedBySignOut(signedIn, m1)).toBe(false);
-          // The next sign-out, on a server whose clock may be behind the marker it replaces.
-          const previous = parseSignedOutAt(String(m1), T + c);
-          const m2 = signOutStamp(T + c, previous);
-          expect(m2).toBeGreaterThan(previous!);
-          if (signedIn === m1! + 1) expect(endedBySignOut(signedIn, m2)).toBe(true);
-        }
+    let cases = 0;
+    for (const a of [null, ...skews]) for (const b of skews) for (const c of skews) {
+      const clocks = [a ?? b, b, c];
+      if (Math.max(...clocks) - Math.min(...clocks) > 5 * MIN) continue;
+      cases++;
+      const presented = a === null ? null : signOutStamp(T + a, null);
+      const record = { signedInAt: T + b, signedOutSeen: presented ?? undefined };
+      for (const stay of [0, 1, 10_000, 60 * MIN]) {
+        for (const d of clocks) expect(endedBySignOut(record, parseSignedOutAt(presented === null ? null : String(presented), T + stay + d))).toBe(false);
+        const next = signOutStamp(T + stay + c, parseSignedOutAt(presented === null ? null : String(presented), T + stay + c));
+        // The next request is at least a millisecond after the sign-out it follows.
+        for (const d of clocks) expect(endedBySignOut(record, parseSignedOutAt(String(next), T + stay + 1 + d))).toBe(true);
       }
     }
+    expect(cases).toBe(465 + 67); // 465 with a marker already there, 67 first sign-ins
+  });
+  it("clocks further apart than five minutes are the limit: such a first sign-in is not ended", () => {
+    expect(endedBySignOut({ signedInAt: T + LIMIT + 1 }, T)).toBe(false);
   });
 });
 
@@ -151,8 +160,10 @@ describe("signOutRoute sets the marker", () => {
     const jar = MutableRequestCookiesAdapter.wrap(new RequestCookies(new Headers()));
     jar.set("__Secure-authjs.session-token", "", { maxAge: 0, path: "/", httpOnly: true, secure: true, sameSite: "lax" });
     appendMutableCookies(res.headers, jar);
+    // Both are there. Their order is Next's business: look a cookie up by name.
     const names = res.headers.getSetCookie().map((c) => c.split("=")[0]);
-    expect(names.sort()).toEqual(["__Secure-authjs.session-token", SIGNED_OUT_AT_COOKIE]);
+    expect(names).toHaveLength(2);
+    expect(new Set(names)).toEqual(new Set(["__Secure-authjs.session-token", SIGNED_OUT_AT_COOKIE]));
     const kept = marker(res)[0];
     for (const part of [`${SIGNED_OUT_AT_COOKIE}=${T};`, "Path=/", "Max-Age=2678400", "HttpOnly", "Secure"]) expect(kept).toContain(part);
     expect(kept).toMatch(/SameSite=lax/i);
@@ -165,26 +176,41 @@ describe("holdSignOut", () => {
   const wrap = (marker: string | undefined, jwt: (a: Args) => Claims | null | Promise<Claims | null> = ({ token }) => token) =>
     holdSignOut({ readCookie: (name) => (name === SIGNED_OUT_AT_COOKIE ? marker : "wrong cookie") }, jwt);
 
-  it("stamps a sign-in, and carries the stamp on without moving it", async () => {
+  it("records a sign-in, and carries the record on without moving it", async () => {
     const signedIn = await wrap(undefined)({ token: { email: "a" }, account: {}, trigger: "signIn" });
     expect(signedIn).toEqual({ email: "a", [SIGNED_IN_AT_CLAIM]: T });
     vi.setSystemTime(T + 60 * MIN);
     expect(await wrap(undefined)({ token: signedIn! })).toEqual(signedIn);
+    const again = await wrap(String(T))({ token: {}, account: {} });
+    expect(again).toEqual({ [SIGNED_IN_AT_CLAIM]: T + 60 * MIN, [SIGNED_OUT_SEEN_CLAIM]: T });
+    expect(await wrap(String(T))({ token: again! })).toEqual(again);
   });
   it.each([{ account: {} }, { trigger: "signIn" as const }, { trigger: "signUp" as const }])("knows a sign-in by %j", async (how) => {
-    expect(await wrap(String(T))({ token: {}, ...how })).toEqual({ [SIGNED_IN_AT_CLAIM]: T + 1 });
+    expect(await wrap(String(T))({ token: {}, ...how })).toEqual({ [SIGNED_IN_AT_CLAIM]: T, [SIGNED_OUT_SEEN_CLAIM]: T });
   });
-  it("lets a sign-in through in the same millisecond as the sign-out, and on a server whose clock is behind", async () => {
-    for (const at of [T, T + 4 * MIN]) {
+  it("never refuses a sign-in because of the marker it presented: same millisecond, any clock, even one that is a bad value now and readable later", async () => {
+    for (const at of [1, T - 1, T, T + 4 * MIN, T + 6 * MIN, T + 600 * MIN]) {
+      vi.setSystemTime(T);
       const token = await wrap(String(at))({ token: {}, account: {}, trigger: "signIn" });
-      expect(await wrap(String(at))({ token: token! })).toEqual(token);
+      for (const later of [0, 1, 2 * MIN, 599 * MIN, 24 * 60 * MIN]) {
+        vi.setSystemTime(T + later);
+        expect(await wrap(String(at))({ token: token! })).toEqual(token);
+      }
     }
   });
-  it("refuses a session that signed in at or before the sign-out, without running the hub's callback", async () => {
+  it("a sign-in whose marker was not sent is refused for five minutes at most, not for the marker's month", async () => {
+    vi.setSystemTime(T + 5 * MIN);
+    const early = await wrap(undefined)({ token: {}, account: {} });
+    vi.setSystemTime(T + 5 * MIN + 1);
+    const late = await wrap(undefined)({ token: {}, account: {} });
+    expect(await wrap(String(T))({ token: early! })).toBeNull();
+    expect(await wrap(String(T))({ token: late! })).toEqual(late);
+  });
+  it("refuses a session that did not sign in with the marker, without running the hub's callback", async () => {
     const jwt = vi.fn(({ token }: Args) => token);
-    for (const at of [T - 1, T]) expect(await wrap(String(T), jwt)({ token: { [SIGNED_IN_AT_CLAIM]: at } })).toBeNull();
+    for (const at of [T - 1, T, T + MIN]) expect(await wrap(String(T), jwt)({ token: { [SIGNED_IN_AT_CLAIM]: at } })).toBeNull();
     expect(jwt).not.toHaveBeenCalled();
-    expect(await wrap(String(T), jwt)({ token: { [SIGNED_IN_AT_CLAIM]: T + 1 } })).not.toBeNull();
+    expect(await wrap(String(T), jwt)({ token: { [SIGNED_IN_AT_CLAIM]: T + 1, [SIGNED_OUT_SEEN_CLAIM]: T } })).not.toBeNull();
   });
   it("keeps a session from before the release until its holder signs out", async () => {
     const old = { email: "a" };
@@ -200,10 +226,15 @@ describe("holdSignOut", () => {
     expect(await wrap(undefined, () => null)({ token: {}, account: {} })).toBeNull();
     expect(await wrap(undefined, async () => null)({ token: { [SIGNED_IN_AT_CLAIM]: T } })).toBeNull();
   });
-  it("keeps the stamp when the hub builds a new token, and lets no update move or add one", async () => {
+  it("lets an error from the hub's callback out, so a failed sign-in is not taken for a refused one", async () => {
+    const throws = () => { throw new Error("hub"); };
+    await expect(wrap(undefined, throws)({ token: {}, account: {} })).rejects.toThrow("hub");
+    await expect(wrap(undefined, async () => throws())({ token: {} })).rejects.toThrow("hub");
+  });
+  it("keeps the record when the hub builds a new token, and lets no update move or add one", async () => {
     expect(await wrap(undefined, () => ({ fresh: 1 }))({ token: { [SIGNED_IN_AT_CLAIM]: T - 5 } })).toEqual({ fresh: 1, [SIGNED_IN_AT_CLAIM]: T - 5 });
     const merges = ({ token, session }: Args) => Object.assign(token, session);
-    const update = { trigger: "update" as const, session: { [SIGNED_IN_AT_CLAIM]: T + 9e9 } };
+    const update = { trigger: "update" as const, session: { [SIGNED_IN_AT_CLAIM]: T + 9e9, [SIGNED_OUT_SEEN_CLAIM]: 7 } };
     expect(await wrap(undefined, merges)({ token: { [SIGNED_IN_AT_CLAIM]: T - 5 }, ...update })).toEqual({ [SIGNED_IN_AT_CLAIM]: T - 5 });
     expect(await wrap(undefined, merges)({ token: {}, ...update })).toEqual({});
   });
@@ -359,6 +390,18 @@ describe("a request answered after Sign Out", () => {
     expect((await matched.server(matched.b.request("/projects"))).who).toBeNull();
     const left = await race({ guarded: true, merge: "netlify", sameSite: "none", markerSameSite: "lax" }, true);
     expect((await left.server(left.b.request("/projects"))).who).toBe("Alex");
+  });
+
+  it.each(orders)("wrapped: ended also when the server that signed Alex in runs a minute fast (%s)", async (merge) => {
+    const server = hub({ guarded: true, merge });
+    const b = browser();
+    vi.setSystemTime(T + MIN);
+    b.receive(await server(b.request(...signIn("Alex"))));
+    vi.setSystemTime(T + 10_000);
+    const late = await server(b.request("/api/alerts"));
+    b.receive(await server(b.request("/auth/sign-out", { method: "POST" })));
+    b.receive(late);
+    expect((await server(b.request("/projects"))).who).toBeNull();
   });
 
   it("a session from before the release goes on until its own sign-out", async () => {
