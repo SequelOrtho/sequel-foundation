@@ -23,6 +23,15 @@
 //    '<'"); a Server Action gets Next's own x-action-redirect header, so the
 //    client router does a full navigation to sign-in instead of throwing "An
 //    unexpected response was received from the server".
+// 4. The proxy adds no session cookie to an answer that sets or ends a session
+//    (bypassOnSignOut).
+// 5. A session this browser signed out of is refused, whatever cookie the
+//    browser holds (./signed-out-marker).
+
+import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
+
+// Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
+export * from "./signed-out-marker";
 
 export const SIGN_IN_PATH = "/auth/signin";
 export const SIGN_OUT_PATH = "/auth/sign-out";
@@ -128,14 +137,33 @@ export function signedOutResponse(req: Pick<Request, "url" | "method" | "headers
 //
 // The route stays public and ends the session itself; returning nothing lets
 // the request through untouched.
+//
+// Since v0.54.0 the same holds for the two Auth.js routes whose answers also
+// set or end a session. On /api/auth/callback/* a browser still holding the
+// last person's cookie would get the new person's cookie from the route and
+// then, on Netlify, the proxy's refresh of the old one: the new person signs in
+// and is the last person. (With holdSignOut it would be the proxy's deletion of
+// the dead cookie, undoing the sign-in.) /api/auth/signout is Auth.js's own
+// sign-out and fails as ours did. Every hub's proxy already lets both through
+// as public, so skipping it loses no check.
 export function isSignOutPath(pathname: string): boolean {
   return pathname === SIGN_OUT_PATH || pathname === `${SIGN_OUT_PATH}/`;
+}
+
+/** True for a path whose answer sets or ends the session: the proxy must add no cookie to it. */
+export function setsOrEndsSession(pathname: string): boolean {
+  return (
+    isSignOutPath(pathname) ||
+    pathname.startsWith("/api/auth/callback/") ||
+    pathname === "/api/auth/signout" ||
+    pathname === "/api/auth/signout/"
+  );
 }
 
 export function bypassOnSignOut<Args extends [{ nextUrl: { pathname: string } }, ...unknown[]], Result>(
   proxy: (...args: Args) => Result,
 ): (...args: Args) => Result | undefined {
-  return (...args: Args) => (isSignOutPath(args[0].nextUrl.pathname) ? undefined : proxy(...args));
+  return (...args: Args) => (setsOrEndsSession(args[0].nextUrl.pathname) ? undefined : proxy(...args));
 }
 
 // CSRF floor for the sign-out POST: refuse only what the browser itself says
@@ -160,9 +188,17 @@ export function sessionCookieNames(cookieHeader: string | null, match: RegExp = 
   return [...new Set(names)];
 }
 
-function expireCookie(name: string): string {
-  const secure = name.startsWith("__Secure-") ? "; Secure" : "";
-  return `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+function expireCookie(name: string, sameSite: SignOutSameSite): string {
+  const none = sameSite === "none";
+  const secure = none || name.startsWith("__Secure-") ? "; Secure" : "";
+  return `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=${none ? "None" : "Lax"}${secure}`;
+}
+
+// Whether the browser is on https. Behind a host that ends TLS in front of the
+// app the request's own URL can say http, so the forwarded scheme counts too.
+function isHttps(req: Request): boolean {
+  const forwarded = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  return forwarded === "https" || new URL(req.url).protocol === "https:";
 }
 
 export type SignOutRouteOptions = {
@@ -173,6 +209,10 @@ export type SignOutRouteOptions = {
   redirectTo?: string;
   // Cookies to expire by hand if endSession throws. Default: Auth.js's.
   sessionCookie?: RegExp;
+  // SameSite of the cookies this route writes itself (the signed-out marker,
+  // and the deletions above). Must match the hub's session cookie: "none" only
+  // for a hub shown inside another site's frame. Default "lax".
+  cookieSameSite?: SignOutSameSite;
   // Called with the error when endSession throws (the hub logs it).
   onError?: (error: unknown) => void;
 };
@@ -199,11 +239,17 @@ function withCallback(location: string, back: string): string {
 // signs anyone out — it sends them to the sign-in page, which offers Sign Out
 // when a session is still open. Never throws: a failed sign-out still clears
 // the cookie and lands on the signed-out page.
+//
+// Rule 5 (v0.54.0): every POST that signs out also sets the signed-out marker,
+// after any deletions, whether or not endSession threw. On its own it changes
+// nothing; a hub whose jwt callback is wrapped in holdSignOut refuses any
+// session that signed in before it. The time is the request's arrival.
 export function signOutRoute(options: SignOutRouteOptions): {
   GET: () => Response;
   POST: (req: Request) => Promise<Response>;
 } {
   const redirectTo = options.redirectTo ?? SIGNED_OUT_PATH;
+  const sameSite = options.cookieSameSite ?? "lax";
   return {
     GET: () =>
       new Response(null, { status: 303, headers: { location: SIGN_IN_PATH, "cache-control": NO_STORE } }),
@@ -211,6 +257,8 @@ export function signOutRoute(options: SignOutRouteOptions): {
       if (isCrossSiteRequest(req.headers)) {
         return new Response(null, { status: 303, headers: { location: "/", "cache-control": NO_STORE } });
       }
+      const now = Date.now();
+      const signedOutAt = signOutStamp(now, signedOutAtFrom(req.headers.get("cookie"), now));
       const headers = new Headers({
         location: withCallback(redirectTo, await formCallbackUrl(req)),
         "cache-control": NO_STORE,
@@ -221,9 +269,10 @@ export function signOutRoute(options: SignOutRouteOptions): {
       } catch (error) {
         options.onError?.(error);
         for (const name of sessionCookieNames(req.headers.get("cookie"), options.sessionCookie)) {
-          headers.append("set-cookie", expireCookie(name));
+          headers.append("set-cookie", expireCookie(name, sameSite));
         }
       }
+      headers.append("set-cookie", signedOutAtCookie(signedOutAt, { secure: isHttps(req), sameSite }));
       return new Response(null, { status: 303, headers });
     },
   };

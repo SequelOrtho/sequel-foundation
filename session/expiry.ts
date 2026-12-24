@@ -39,9 +39,9 @@ export function extendsSession(
     return false;
   }
   if (url.origin !== origin) return false;
-  // /api/auth/* skips the proxy. Of those routes only the session read is known
-  // to re-issue the cookie (csrf, providers and the rest are not), so only it
-  // counts; leaving the others out can only make the warning come early.
+  // Of the /api/auth/* routes only the session read counts. The others that a
+  // page can fetch (csrf, providers) do pass the hub's proxy, which re-issues
+  // the cookie, but leaving them out can only make the warning come early.
   if (url.pathname.startsWith("/api/auth/")) return url.pathname === "/api/auth/session";
   return !NOT_THROUGH_PROXY.test(url.pathname);
 }
