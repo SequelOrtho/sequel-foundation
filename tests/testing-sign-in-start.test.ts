@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { signInStartRoute } from "../session/policy";
+import { signInStartIssues, type SignInStartWiring } from "../testing/sign-in-start";
+
+// A hub in miniature. `Auth` answers as the library's does in raw mode; the
+// check was also run by hand over the real library (CLAUDE.md, v0.55.0).
+type Config = { provider: string; authorize: string; home?: string };
+const library = {
+  raw: Symbol("raw"),
+  skipCSRFCheck: Symbol("skip"),
+  Auth: async (req: Request, config: never) => {
+    const { provider, authorize, home } = config as Config;
+    const url = new URL(req.url);
+    if (!url.pathname.endsWith(`/signin/${provider}`)) throw new Error("no such provider");
+    const list = (await (await fetch(`${authorize}/.well-known/openid-configuration`)).json()) as { authorization_endpoint: string };
+    const back = new URL(home ?? String((await req.formData()).get("callbackUrl")), url.origin).href;
+    return {
+      redirect: `${list.authorization_endpoint}?redirect_uri=${encodeURIComponent(`${url.origin}/api/auth/callback/${provider}`)}`,
+      cookies: [{ name: "authjs.state", value: "x" }, { name: "__Secure-authjs.callback-url", value: back }],
+    };
+  },
+};
+const PAGE = `// A plain form, never "use server"
+export default function Page() {
+  return <form className="mt-8" method="post" action={SIGN_IN_START_PATH}><input type="hidden" name={CALLBACK_URL_FIELD} value={back} /><Button>Sign In</Button></form>;
+}`;
+const OLD = `export default function Page() {
+  return <form action={async () => { "use server"; await signIn("idp", { redirectTo: back }); }}><Button>Sign In</Button></form>;
+}`;
+const at = (source: string, path = "app/auth/signin/page.tsx") => ({ path, source });
+
+function hub(over: Partial<SignInStartWiring> & { provider?: string; fallback?: string } = {}): SignInStartWiring {
+  let signIn: Parameters<SignInStartWiring["setSignIn"]>[0];
+  const { provider = "idp", ...rest } = over;
+  return {
+    config: { provider: "idp", authorize: "https://login.idp.test/t" },
+    library,
+    POST: signInStartRoute({ signIn: (...args) => signIn(...args), provider, fallback: over.fallback, onError: () => {} }).POST,
+    setSignIn: (fn) => void (signIn = fn),
+    files: [at(PAGE)],
+    ...rest,
+  };
+}
+const only = async (w: SignInStartWiring, ...words: RegExp[]) => {
+  const issues = await signInStartIssues(w);
+  expect(issues).toHaveLength(words.length);
+  words.forEach((word, i) => expect(issues[i]).toMatch(word));
+};
+
+describe("signInStartIssues", () => {
+  it("finds nothing in a hub that is wired, whatever its front door, and leaves fetch as it was", async () => {
+    const before = globalThis.fetch;
+    expect(await signInStartIssues(hub())).toEqual([]);
+    expect(await signInStartIssues(hub({ fallback: "/projects" }))).toEqual([]);
+    expect(await signInStartIssues(hub({ files: [at(PAGE.replace("{SIGN_IN_START_PATH}", '"/auth/signin/start"').replace("{CALLBACK_URL_FIELD}", '"callbackUrl"'))] }))).toEqual([]);
+    expect(globalThis.fetch).toBe(before);
+  });
+
+  it("the button is still a Server Action, inline, in a file of its own, or in a component", async () => {
+    await only(hub({ files: [at(OLD)] }), /page\.tsx holds a Server Action/, /No form posts/);
+    await only(hub({ files: [at(PAGE), at(`'use server';\nexport async function go() {}`, "app/auth/signin/actions.ts")] }), /actions\.ts holds a Server Action/);
+    await only(hub({ files: [at(PAGE), at(OLD, "components/SignInCard.tsx")] }), /SignInCard\.tsx holds a Server Action/);
+  });
+  it("a Server Action that is not a sign-in, and words in a comment, are left alone", async () => {
+    expect(await signInStartIssues(hub({ files: [at(PAGE), at(`"use server";\nexport async function save() {}`, "app/things/actions.ts"), at(`/* signIn with "use server" */ const a = "https://x.test"; // "use server"`, "app/auth/x.ts")] }))).toEqual([]);
+  });
+  it("an allowed file needs a reason, and an entry nothing needs is reported", async () => {
+    const files = [at(PAGE), at(OLD, "app/auth/other/page.tsx")];
+    expect(await signInStartIssues(hub({ files, allow: { "app/auth/other/page.tsx": "a second provider, moved next" } }))).toEqual([]);
+    await only(hub({ files, allow: { "app/auth/other/page.tsx": " " } }), /gives no reason/);
+    await only(hub({ allow: { "app/auth/other/page.tsx": "gone" } }), /no longer needed/);
+  });
+  it("a form that would post nowhere useful", async () => {
+    await only(hub({ files: [at(PAGE.replace(' method="post"', ""))] }), /no method="post"/);
+    await only(hub({ files: [at(PAGE.replace("{CALLBACK_URL_FIELD}", '"next"'))] }), /does not carry the page/);
+  });
+
+  it("the route names a provider the config does not have", async () => {
+    await only(hub({ provider: "other" }), /does not lead to the identity provider; it answered 303 \/auth\/signin\?callbackUrl=.*error=Configuration/);
+  });
+  it("the person would land elsewhere", async () => {
+    const config = { provider: "idp", authorize: "https://login.idp.test/t", home: "/" };
+    await only(hub({ config }), /would land on "https:\/\/hub\.example\/", not the page asked for/);
+    await only({ ...hub(), fallback: "/projects" }, /Asked to come back to another site.*"https:\/\/hub\.example\/", not on "https:\/\/hub\.example\/projects"/);
+  });
+
+  type Go = Parameters<SignInStartWiring["setSignIn"]>[0];
+  const own = (route: (go: Go, req: Request) => Promise<Response>) => {
+    let signIn: Go;
+    return hub({ setSignIn: (fn) => void (signIn = fn), POST: (req) => route(signIn, req) });
+  };
+  const posted = async (req: Request) => {
+    const back = String((await req.formData()).get("callbackUrl"));
+    return back.startsWith("/") ? back : "/";
+  };
+  it("a route of the hub's own that takes every press, answers 307, throws, or never signs in", async () => {
+    const to = (status: number) => async (go: Go, req: Request) => new Response(null, { status, headers: { location: String(await go("idp", { redirectTo: await posted(req), redirect: false })) } });
+    await only(own(to(303)), /by Sec-Fetch-Site\) starts/, /by Origin alone\) starts/);
+    await only(own(to(307)), /must be answered 303/, /by Sec-Fetch-Site\) starts/, /by Origin alone\) starts/);
+    await only(own(async (go, req) => { await go("idp", { redirectTo: await posted(req) }); return new Response(); }), /must be answered 303.*an error \(NEXT_REDIRECT\)/, /does not lead/, /by Sec/, /by Origin/);
+    await only(own(async () => new Response(null, { status: 303 })), /never reached the hub's signIn \(it answered 303 and no address\)/);
+  });
+  it("a route that refuses the hub's own page where the browser sends no Sec-Fetch-Site, or refuses with a dead end", async () => {
+    const strict = own(async (go, req) => {
+      if (req.headers.get("sec-fetch-site") !== "same-origin") return new Response("no", { status: 403 });
+      return new Response(null, { status: 303, headers: { location: String(await go("idp", { redirectTo: await posted(req), redirect: false })) } });
+    });
+    await only(strict, /sends no Sec-Fetch-Site is refused; it answered 403/, /must show the sign-in page/, /must show the sign-in page/);
+  });
+});

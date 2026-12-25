@@ -18,7 +18,7 @@ import {
   warningAt,
   writeLastActive,
 } from "./expiry";
-import { SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "./policy";
+import { CALLBACK_URL_FIELD, SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "./policy";
 
 // Notices when the session behind an open page has ended — signed out in
 // another tab, or expired while the tab sat idle — and says so with a way
@@ -321,7 +321,7 @@ export function SessionWatch({
           announceSignOut();
         }}
       >
-        {back ? <input type="hidden" name="callbackUrl" value={back} /> : null}
+        {back ? <input type="hidden" name={CALLBACK_URL_FIELD} value={back} /> : null}
         <button ref={buttonRef as RefObject<HTMLButtonElement | null>} type="submit" className={buttonClasses({ size: "md" })}>
           Sign In Again
         </button>
