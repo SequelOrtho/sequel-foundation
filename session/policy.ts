@@ -27,14 +27,22 @@
 //    (bypassOnSignOut).
 // 5. A session this browser signed out of is refused, also when a late answer
 //    puts its cookie back (./signed-out-marker).
+// 6. The sign-in button is a plain form POST to a fixed address too
+//    (/auth/signin/start), for rule 1's reason: as a Server Action it did
+//    nothing in a tab left open across a deploy (v0.55.0).
 
 import { isOwnPath } from "./own-path";
+import { isOwnHost, pressFrom } from "./own-site";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
 export * from "./signed-out-marker";
 
 export const SIGN_IN_PATH = "/auth/signin";
+/** Where the sign-in button's form posts (signInStartRoute). Never moved: a page from an older release still posts here. */
+export const SIGN_IN_START_PATH = "/auth/signin/start";
+/** The hidden field carrying the page to come back to, on the sign-in form as on SessionWatch's. */
+export const CALLBACK_URL_FIELD = "callbackUrl";
 export const SIGN_OUT_PATH = "/auth/sign-out";
 export const SIGNED_OUT_PATH = "/auth/signin?signedOut=1";
 
@@ -160,18 +168,31 @@ export function setsOrEndsSession(pathname: string): boolean {
   );
 }
 
+/** True for the address the sign-in button posts to, with or without a closing slash. */
+export function isSignInStartPath(pathname: string): boolean {
+  return pathname === SIGN_IN_START_PATH || pathname === `${SIGN_IN_START_PATH}/`;
+}
+
+// The sign-in start is skipped too (v0.55.0). Its answer carries the library's
+// cookies for the trip to the identity provider, the page to come back to among
+// them. The auth wrapper writes that same cookie, with the front door in it,
+// whenever the browser holds none, and on Netlify the proxy's would win.
 export function bypassOnSignOut<Args extends [{ nextUrl: { pathname: string } }, ...unknown[]], Result>(
   proxy: (...args: Args) => Result,
 ): (...args: Args) => Result | undefined {
-  return (...args: Args) => (setsOrEndsSession(args[0].nextUrl.pathname) ? undefined : proxy(...args));
+  return (...args: Args) => {
+    const { pathname } = args[0].nextUrl;
+    return setsOrEndsSession(pathname) || isSignInStartPath(pathname) ? undefined : proxy(...args);
+  };
 }
 
-// CSRF floor for the sign-out POST: refuse only what the browser itself says
-// came from another site. Sec-Fetch-Site is sent by every current browser;
-// when it is absent (old browser, tooling) the request is allowed — a forced
-// sign-out is a nuisance, and a refused real one would be a dead end.
+// Sign Out refuses only a press the browser says came from another site: by
+// Sec-Fetch-Site or, from a browser that sends none, by Origin (since v0.55.0;
+// ./own-site, the rule the sign-in start route uses too). Anything less certain
+// is allowed: a forced sign-out is a nuisance, and a refused real one would be a
+// dead end.
 export function isCrossSiteRequest(headers: HeaderReader): boolean {
-  return headers.get("sec-fetch-site") === "cross-site";
+  return pressFrom(headers) === "other";
 }
 
 // Auth.js session cookies (all chunks, secure-prefixed or not). Used to clear
@@ -217,15 +238,15 @@ export type SignOutRouteOptions = {
   onError?: (error: unknown) => void;
 };
 
-// SessionWatch's Sign In Again posts the page to return to as `callbackUrl`;
-// it rides on to the sign-in page, sanitised like every callbackUrl.
-async function formCallbackUrl(req: Request): Promise<string> {
-  if (!(req.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded")) return "";
+// The page to return to, as posted by SessionWatch's Sign In Again and by the
+// sign-in button, sanitised like every callbackUrl. A form is the browser's word.
+async function formCallbackUrl(req: Request, fallback = ""): Promise<string> {
+  if (!(req.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded")) return fallback;
   try {
-    const value = (await req.clone().formData()).get("callbackUrl"); // a clone: endSession may read the body
-    return safeCallbackUrl(typeof value === "string" ? value : null, "");
+    const value = (await req.clone().formData()).get(CALLBACK_URL_FIELD); // a clone: endSession may read the body
+    return safeCallbackUrl(typeof value === "string" ? value : null, fallback);
   } catch {
-    return "";
+    return fallback;
   }
 }
 
@@ -274,6 +295,79 @@ export function signOutRoute(options: SignOutRouteOptions): {
       }
       headers.append("set-cookie", signedOutAtCookie(signedOutAt, { secure: isHttps(req), sameSite }));
       return new Response(null, { status: 303, headers });
+    },
+  };
+}
+
+// On the hub's own host, an address that means the library did not start: its
+// error page, whatever that page's address (error=), its sign-in address with or
+// without the provider, which is what it falls back to, or anything else under
+// its default base path. The second is told by its ending, so a base path the
+// hub has moved needs no option here.
+function isLibraryPage({ pathname, searchParams }: URL, provider: string): boolean {
+  return (
+    searchParams.has("error") ||
+    pathname === SIGN_IN_PATH ||
+    pathname.startsWith("/api/auth/") ||
+    pathname.endsWith("/signin") ||
+    pathname.endsWith(`/signin/${provider}`)
+  );
+}
+
+export type SignInStartRouteOptions = {
+  // The hub's own Auth.js `signIn`. It is asked for the address (`redirect:
+  // false`) because the library's own redirect is a 307 in a route handler, and
+  // a 307 posts the form on to the identity provider.
+  signIn: (provider: string, options: { redirectTo: string; redirect: false }) => Promise<unknown>;
+  // The provider's id in the hub's Auth.js config, e.g. "microsoft-entra-id".
+  provider: string;
+  // Where someone lands who asked for no page, or for one safeCallbackUrl
+  // refuses. The same value the sign-in page passes. Default "/".
+  fallback?: string;
+  // Called with the error when a sign-in could not be started. Default: console.error.
+  onError?: (error: unknown) => void;
+};
+
+// The /auth/signin/start route handler (rule 6): where the sign-in button's
+// form posts. POST starts the sign-in and 303s to the identity provider; the
+// library's cookies for the trip go out on the same answer. A press from
+// anywhere but the hub's own pages starts nothing and shows the sign-in page.
+// A start that fails is reported to onError and shows the sign-in page too, with
+// error=Configuration and the page asked for. GET (a bookmark, a reload) starts
+// nothing.
+//
+// A failed start is a throw, no address, or an address on the hub itself
+// (isLibraryPage): next-auth mostly does not throw. When the identity provider
+// can't be reached, or a setting is missing, it returns one of its own pages.
+//
+// A framework redirect thrown by `signIn` (a hub's wrapper that ignores
+// `redirect: false`) is passed on, not taken for a failure.
+export function signInStartRoute({
+  signIn,
+  provider,
+  fallback = "/",
+  onError = (error) => console.error("[auth] sign-in could not be started", error),
+}: SignInStartRouteOptions): { GET: () => Response; POST: (req: Request) => Promise<Response> } {
+  const goTo = (location: string) => new Response(null, { status: 303, headers: { location, "cache-control": NO_STORE } });
+  return {
+    GET: () => goTo(SIGN_IN_PATH),
+    POST: async (req: Request) => {
+      const destination = await formCallbackUrl(req, fallback);
+      const back = signInHref(destination);
+      if (pressFrom(req.headers) !== "own") return goTo(back);
+      try {
+        const location = await signIn(provider, { redirectTo: destination, redirect: false });
+        if (typeof location !== "string" || !location) throw new Error("signIn gave no address to go to");
+        const to = new URL(location, req.url);
+        if (isLibraryPage(to, provider) && (to.host === new URL(req.url).host || isOwnHost(to, req.headers))) {
+          throw new Error(`the sign-in library answered with a page of the hub's own, ${to.pathname} (error: ${to.searchParams.get("error") ?? "none given"})`);
+        }
+        return goTo(location);
+      } catch (error) {
+        if (String((error as { digest?: unknown } | null)?.digest).startsWith("NEXT_")) throw error;
+        onError(error);
+        return goTo(`${back}${back.includes("?") ? "&" : "?"}error=Configuration`);
+      }
     },
   };
 }
