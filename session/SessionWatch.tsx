@@ -10,10 +10,12 @@ import { DISCARD_LINK_ATTR, allowNextUnload } from "../ui/unsaved-guard";
 import {
   DEFAULT_WARN_BEFORE_SECONDS,
   LAST_ACTIVE_KEY,
+  REFUSED_CHECK_PARAM,
   endsAt,
   expiryWarningText,
   extendsSession,
   formatCountdown,
+  isRefusedCall,
   readLastActive,
   warningAt,
   writeLastActive,
@@ -28,6 +30,13 @@ import { CALLBACK_URL_FIELD, SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "
 // Two signals, both event-driven (no polling, so the idle timeout still means
 // idle): a BroadcastChannel message from a tab that signed out, and a session
 // check when the tab becomes visible again (at most once a minute).
+//
+// With `recheckOnRefusal` there is a third (v0.56.0), for a hub that can end a
+// session on the server: one of the page's own /api/ calls answered 401 or 403.
+// Many routes refuse with a bare "Forbidden", so the tab asks whether the
+// session is over, at once and then at most once a minute, and shows the same
+// screen if it is. That check never counts as activity, or a page whose calls
+// are refused for another reason would never reach its idle end.
 //
 // With `idleTimeoutSeconds` (the app's session lifetime) it also warns a
 // couple of minutes before the session would end for inactivity, with a
@@ -58,6 +67,7 @@ export function SessionWatch({
   check = authjsSessionCheck,
   idleTimeoutSeconds,
   warnBeforeSeconds = DEFAULT_WARN_BEFORE_SECONDS,
+  recheckOnRefusal = false,
 }: {
   // null turns the on-focus check off (the cross-tab signal still works).
   sessionUrl?: string | null;
@@ -66,6 +76,9 @@ export function SessionWatch({
   // to turn the expiry warning on; it needs `sessionUrl` for Stay Signed In.
   idleTimeoutSeconds?: number;
   warnBeforeSeconds?: number;
+  // Re-check the session when an /api/ call of this page is answered 401 or 403.
+  // For a hub that keeps a list of ended sessions. Needs `sessionUrl`.
+  recheckOnRefusal?: boolean;
 }) {
   const [ended, setEnded] = useState(false);
   // Why it ended: "confirmed" (another tab signed out, or the server said so —
@@ -76,6 +89,7 @@ export function SessionWatch({
   const [staying, setStaying] = useState(false);
   const [stayFailed, setStayFailed] = useState(false);
   const lastCheck = useRef(0);
+  const lastRefusalCheck = useRef(0);
   const endedRef = useRef(false);
   const stayInFlight = useRef(false);
   const scheduleRef = useRef<() => void>(() => {});
@@ -110,29 +124,44 @@ export function SessionWatch({
       setEnded(true);
     };
     const stop = onSessionMessage(end);
-    const onVisible = async () => {
-      if (!sessionUrl || document.visibilityState !== "visible") return;
+    const recheck = async (last: { current: number }, url: string | null) => {
+      if (!url || document.visibilityState !== "visible") return;
       // Once the signed-out screen shows, this tab asks the server nothing more:
       // a session read re-issues the cookie, so asking would keep alive a
       // session the screen says has ended (PR review, round 2).
       if (endedRef.current) return;
       const now = Date.now();
-      if (now - lastCheck.current < RECHECK_MS) return;
-      lastCheck.current = now;
+      if (now - last.current < RECHECK_MS) return;
+      last.current = now;
       try {
-        const res = await fetch(sessionUrl, { cache: "no-store", credentials: "same-origin" });
+        const res = await fetch(url, { cache: "no-store", credentials: "same-origin" });
         if (!(await check(res))) end();
       } catch {
         // Offline or a blip: say nothing; the next action will tell.
       }
     };
+    const onVisible = () => recheck(lastCheck, sessionUrl);
     document.addEventListener("visibilitychange", onVisible);
+    let refusals: PerformanceObserver | undefined;
+    if (recheckOnRefusal && sessionUrl) {
+      const url = `${sessionUrl}${sessionUrl.includes("?") ? "&" : "?"}${REFUSED_CHECK_PARAM}=1`;
+      try {
+        refusals = new PerformanceObserver((list) => {
+          const entries = list.getEntries() as PerformanceResourceTiming[];
+          if (entries.some((e) => isRefusedCall(e, window.location.origin))) void recheck(lastRefusalCheck, url);
+        });
+        refusals.observe({ type: "resource", buffered: false });
+      } catch {
+        // No PerformanceObserver: the route's own words show, as without this.
+      }
+    }
     return () => {
       stop();
       clearTimeout(again);
+      refusals?.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [sessionUrl, check]);
+  }, [sessionUrl, check, recheckOnRefusal]);
 
   // Expiry warning: note this tab's requests, share them, and time the warning.
   useEffect(() => {

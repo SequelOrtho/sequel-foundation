@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.55.0"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.56.0"
 ```
 
 ```ts
@@ -56,7 +56,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/assistant` (+ `/server`, `/panel`) | Ask the Hub: the header button and side panel where a signed-in person asks a question and Claude answers from read-only tools with links into the hub. The foundation gives the conversation parser, the step loop (step budget, last-step no tools, nothing logged), the request reader, the rate budget, the off switch and `AskHubPanel`; your hub writes its tools (each through its page's own access rule), its prompt and its help text, and a route in the order 404 off → 401 → 413/422 → 429 → `streamJob(runAssistantStep)`; every step is held to the family `APPROVED_MODELS`, and a hub may pass a narrower `allowedModels`; a tool that leaves fields out by rule returns `withheld(fields, howToSee?)`, and `AskHubPanel` shows a standing `privacyNote` under the question box saying details are left out on purpose (on by default; a hub may pass its own sentence, or `false` to hide it) ; a hub may give the assistant its own name with `AskHubPanel name="Ask the …"` (the button, heading, privacy line and error lines follow) — AI-CRAFT §2.6 (v0.33.0; lock, `allowedModels`, `withheld` and `privacyNote` v0.34.0; `name` v0.37.0) Since v0.43.0 a hub may let it offer wording for a form: name the tool in `offerTools`, answer with `offerResult(…)`, pass `offers` through the step route's answer, and have the form take it with `onAssistantOffer(kind, handler)` (AI-CRAFT §2.6 "An offer is added by a click"; the assistant still saves nothing). |
 | `…/connector` (+ `/server`) | The Claude connector: people use the hub's read tools from their own Claude. The foundation gives the OAuth server pieces (signed client ids, PKCE, codes, rotating refresh tokens, reuse detection), the connection rules over your store, the MCP server, the scope that makes `auth()` answer as the connected person, the notices and an optional Claude member check; your hub writes the routes, the consent page, the grant table and the tools. See "Adding the Claude connector" below (AI-CRAFT §2.7, v0.35.0) |
 | `…/access` | The no-role sign-in policy for apps on Microsoft sign-in: the family "no role yet" message, the 403 page body with a **Request access** button, the access-request log (your app supplies the one store), and the once-a-day email to every System Administrator (your app supplies its mail sender). Wiring: DESIGN-CONVENTIONS §4 "No role, no entry" |
-| `…/session` | One sign-out flow for every hub: the header Sign Out button, the `/auth/sign-out` route, the proxy's answer when a session has ended (back to the same page after signing in, a clean 401 for background fetches), and a "You've been signed out" dialog for other open tabs. On Auth.js, wrap the proxy as `export default bypassOnSignOut(auth(…))` or Sign Out silently fails on Netlify, and wrap the `jwt` callback in `holdSignOut(…)`, or a request answered just after Sign Out can sign the person back in (v0.54.0; "Making Sign Out hold" below). The sign-in button is a plain form that posts to `signInStartRoute`, so it works in a tab left open across a deploy (v0.55.0; "Making the sign-in button survive a deploy" below). Wiring: DESIGN-CONVENTIONS §4 "Signing out and ended sessions". Pass `idleTimeoutSeconds` to `SessionWatch` for the two-minute warning before an idle sign-out (v0.29.0). Sign Out asks before it discards unsaved edits, on any page whose editors use `useUnsavedGuard`; nothing to wire (v0.53.4). **Sign In Again**, on the screen shown once the session has ended, drops them without asking (v0.53.5); a hub with a link guard of its own lets a link marked `data-discard` through. |
+| `…/session` | One sign-out flow for every hub: the header Sign Out button, the `/auth/sign-out` route, the proxy's answer when a session has ended (back to the same page after signing in, a clean 401 for background fetches), and a "You've been signed out" dialog for other open tabs. On Auth.js, wrap the proxy as `export default bypassOnSignOut(auth(…))` or Sign Out silently fails on Netlify, and wrap the `jwt` callback in `holdSignOut(…)`, or a request answered just after Sign Out can sign the person back in (v0.54.0; "Making Sign Out hold" below). The sign-in button is a plain form that posts to `signInStartRoute`, so it works in a tab left open across a deploy (v0.55.0; "Making the sign-in button survive a deploy" below). A hub with one small table can also end a session on the server, on Sign Out or by an administrator, and holds every session to seven days (v0.56.0; "Ending a session on the server" below). Wiring: DESIGN-CONVENTIONS §4 "Signing out and ended sessions". Pass `idleTimeoutSeconds` to `SessionWatch` for the two-minute warning before an idle sign-out (v0.29.0). Sign Out asks before it discards unsaved edits, on any page whose editors use `useUnsavedGuard`; nothing to wire (v0.53.4). **Sign In Again**, on the screen shown once the session has ended, drops them without asking (v0.53.5); a hub with a link guard of its own lets a link marked `data-discard` through. |
 | `…/dates` | One set of date helpers for every hub (v0.53.0): an instant's day, month and year in Central time (or a zone you pass last), a picked day read as written, "now" against a due date by either rule (`pastDue`: overdue from the day after; `dueOrPastDue`: overdue on the due date), the instant a day begins with its own daylight-saving offset, and today for a date box. Pure and client-safe. "Adopting the shared date helpers and clock guard" below |
 | `…/testing/clock-guard` | One unit test fails on a date read off the machine's clock, in UTC or with no zone named, outside a reasoned allow-list, and on an allow-list entry that has gone stale (v0.53.0; same section below) |
 | `…/testing/a11y` | The shared rules for a CI accessibility + dead-link check: which WCAG tags axe scans, what fails the build, readable reports, same-origin link collection, and a light/dark theme pin for Playwright. Your app's Playwright test brings `@axe-core/playwright` |
@@ -67,6 +67,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/testing/model-lock` | One unit test keeps every Anthropic SDK call inside the model lock: `expect(findUnlockedModelCalls(collectSourceFiles(process.cwd(), ["app", "lib", "scripts", "netlify"]), { lockWrappers: ["tracedModelCall"] })).toEqual([])` — each `messages.create` / `parse` / `stream` / `toolRunner` / `batches.create` must sit inside a `withModelFallback` callback (or a wrapper named in `lockWrappers` whose own definition hands its callback to `withModelFallback(primary, call)`) and use that callback's `model`, with no later spread, second `model` key or reassignment that could replace it; `.mts` Netlify functions are scanned; a reviewed exception goes in `allow` with a reason (v0.34.0) |
 | `…/testing/claude-md` | One unit test keeps `CLAUDE.md` small enough to load: `expect(claudeMdIssues(process.cwd())).toEqual([])` — under 150 KB, and its index lines and the files under `docs/claude/` in step. When it fails on size, run `node node_modules/@sequel/foundation/scripts/slim-claude-md.mjs` in the app's folder: it moves the long entries to `docs/claude/` word for word, leaves one index line each, adds a short section that explains the layout, and writes nothing it cannot check. Review the change like any other; nothing is reworded. A new long note then goes straight into the `docs/claude/` file where its neighbours are, with one index line in `CLAUDE.md`: the check fails an entry that has none (a paragraph that continues an entry is indented, or it reads as a new entry). Since v0.53.6 an index line keeps an underscore that has a letter or digit on both sides, so a search for `user_id` finds it (the back-quotes are still dropped); lines written before still pass, and nothing rewrites them. (v0.49.0) |
 | `…/testing/sign-out` | One unit test proves a hub's Sign Out is wired to hold: `expect(await signOutHoldsIssues({ config, POST, setCookies })).toEqual([])`, required on every hub that signs in through Auth.js ("Making Sign Out hold" below, step 4; v0.54.0) |
+| `…/testing/ended-sessions` | One unit test proves a hub's list of ended sessions is wired everywhere it must be: `expect(await endedSessionIssues({ config, proxy, library, POST, … })).toEqual([])`, required on every hub that keeps one ("Ending a session on the server" below, step 7; v0.56.0) |
 | `…/testing/sign-in-start` | One unit test proves a hub's sign-in button works across a deploy: `expect(await signInStartIssues({ POST, config, library, setSignIn, files })).toEqual([])`, required on every hub that signs in through Auth.js ("Making the sign-in button survive a deploy" below, step 3; v0.55.0) |
 | `…/testing/unread-badge` | Tests that mount `UnreadBadge` call `resetUnreadBadgeForTests()` from here between cases; a restore test that sets "(2) Page · Hub" by hand marks it with `rememberBadgedTitleForTests` first (v0.31.0) |
 | `…/graph` + `…/notify` | The Microsoft Graph app-only sender and the `NOTIFY_MODE` email seam every hub used to copy (v0.39.0): `deliverEmail` logs off, sends through Graph as `NOTIFY_FROM` on `graph`, holds recipients to `AUTH_ALLOWED_EMAIL_DOMAINS`, logs counts and error codes only, never throws. A hub keeps its own templates and recipient rules and passes the message in; `readGraphCreds` reads the sign-in registration's values, and the Entra settings check (`entraCredentialIssues`) is the same one its `/auth/signin` uses |
@@ -351,7 +352,7 @@ it.each(["", "true"])("Sign Out holds with the frame setting %j", async (setting
 
 **What the hub sees.** Nobody is signed out by the release: a session from before it has no sign-in time, and goes on until its holder signs out in that browser. The rolling timeout, the two-minute warning and Stay Signed In are unchanged. A test that calls the hub's `jwt` callback now gets a promise, and must pass `account: {…}` (or `trigger: "signIn"`) to stand for a sign-in, as Auth.js does. A browser test that makes its own session cookie puts `signedInAt: Date.now()` in it, and uses a new browser context after a sign-out: a made-up cookie does not carry the marker a real sign-in records, so it is refused where one is present. The sign-out answer now sets the marker beside the session deletion; a test looks each up by name, because their order differs between the ordinary path and a failed sign-out.
 
-**What this does not do.** It does not end the Microsoft session, which the signed-out page offers and does not force (DESIGN-CONVENTIONS §4, "owner decision Oct 14 2026: offered, never forced"), so never tell people a shared computer is safe because of it. A session cookie copied to another browser still works until it expires; ending the session on the server is a later project (the owner's answer is in DESIGN-CONVENTIONS §4 "Sign Out holds"). Until then a person at the same browser who removes or alters the marker by hand can also still use a session cookie a late answer put back. A Sign Out may not hold when the servers' clocks are more than five minutes apart. The shared alerts feed still polls after Sign Out is pressed; an answer of its that lands late is refused like any other. The full list is DESIGN-CONVENTIONS §4 "Sign Out holds", "What it does not do".
+**What this does not do.** It does not end the Microsoft session, which the signed-out page offers and does not force (DESIGN-CONVENTIONS §4, "owner decision Oct 14 2026: offered, never forced"), so never tell people a shared computer is safe because of it. A session cookie copied to another browser still works until it expires, and is ended only in a hub that also does "Ending a session on the server" below (v0.56.0). Until then a person at the same browser who removes or alters the marker by hand can also still use a session cookie a late answer put back. A Sign Out may not hold when the servers' clocks are more than five minutes apart. The shared alerts feed still polls after Sign Out is pressed; an answer of its that lands late is refused like any other. The full list is DESIGN-CONVENTIONS §4 "Sign Out holds", "What it does not do".
 
 **The browser test that holds the rule.** Keep the session cookie from before Sign Out, press Sign Out, put it back with `context.addCookies`, then open a page, call an API route, open `/auth/signin` and read `/api/auth/session`: each must answer signed out, give the session cookie no value, and leave it deleted. Take the wrap out once and see it fail.
 
@@ -361,6 +362,160 @@ it.each(["", "true"])("Sign Out holds with the frame setting %j", async (setting
 - The browser test above passes there. That is also the proof that `cookies()` can be read in the deployed proxy; if it can't, the check is off and the log says "signed-out marker could not be read". For the proxy that is Netlify's Edge Functions log, for a page or a route the function log (inferred from the Netlify adapter's code, not seen).
 - With an old session cookie put back after a sign-out, a real Microsoft sign-in works the first time, as the person who signed in. A deploy preview may not be able to finish a Microsoft sign-in (its address has to be registered), so this one may need the live site and a person.
 - A hub in a frame: the first two again, inside the frame.
+
+## Ending a session on the server
+
+For every hub that signs in through Auth.js and already has "Making Sign Out hold" above (v0.56.0; DESIGN-CONVENTIONS §4 "A session can be ended on the server"). Until a hub does this, Sign Out ends the session in that browser only. With it, Sign Out ends that sign-in wherever its cookie is held, and an administrator can end every open session of a person. The rules are here; the hub brings one table. **The pin alone changes nothing:** without `endedSessions` every piece behaves as in v0.55.0. It is a pull request of its own, because it adds a table and a read of the database on each signed-in request.
+
+**1. The table and its store** (`lib/auth/ended-session-store.ts`). One additive table, `EndedSession`: `id`, `key` (text, unique), `endedAt`, `reason`, and an index on `endedAt` for the erase job. A Sign Out row holds a random id and no name. A row an administrator caused holds the person's address. Who did it goes in the hub's audit log, not here.
+
+```ts
+import type { EndedSessionStore } from "@sequel/foundation/session/policy";
+import { prisma } from "@/lib/prisma";
+
+export const endedSessionStore: EndedSessionStore = {
+  // All rows or none, and a key already there keeps the later time.
+  end: (rows) =>
+    prisma.$transaction(
+      rows.flatMap((row) => [
+        prisma.endedSession.createMany({ data: [row], skipDuplicates: true }),
+        prisma.endedSession.updateMany({ where: { key: row.key, endedAt: { lt: row.endedAt } }, data: { endedAt: row.endedAt, reason: row.reason } }),
+      ]),
+    ),
+  // Exact keys, straight from the database: no pattern match, no cache, no time limit, no catch.
+  find: (keys) => prisma.endedSession.findMany({ where: { key: { in: [...keys] } }, select: { key: true, endedAt: true } }),
+};
+```
+
+Let both throw. What happens then is decided once, in the foundation: a failed read lets people carry on and writes one log line a minute; a failed Sign Out write is tried twice, logged, and the person is still signed out of that browser. A catch, a time limit or a cache in the store undoes one of those without a word.
+
+**2. Two sign-in set-ups from one config.** `proxy.ts` must not carry a database, and may not be able to reach one, so it gets a set-up of its own. Move the object the hub gives `NextAuth` into a function in `lib/auth/config.ts`:
+
+```ts
+import type { NextAuthConfig } from "next-auth";
+import { cookies } from "next/headers";
+import { holdSignOut, type HoldSignOutOptions } from "@sequel/foundation/session/policy";
+
+export function authConfig(endedSessions: HoldSignOutOptions["endedSessions"]): NextAuthConfig {
+  return {
+    // … providers, session, pages and the other callbacks, as they were …
+    callbacks: {
+      jwt: holdSignOut({ readCookie: async (name) => (await cookies()).get(name)?.value, endedSessions }, ({ token }) => {
+        // … the hub's own callback, as it was …
+        return token;
+      }),
+    },
+  };
+}
+```
+
+`lib/auth/index.ts` keeps its exports, and gains the list and the record of each Sign Out:
+
+```ts
+import NextAuth from "next-auth";
+import { headers } from "next/headers";
+import { recordSignOut } from "@sequel/foundation/session/policy";
+import { authConfig } from "./config";
+import { endedSessionStore } from "./ended-session-store";
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig({
+    store: endedSessionStore,
+    // Every address the token carries for the person: mail, sign-in name, any other.
+    addresses: (token) => [token.email, token.altEmails],
+    perRequest: () => headers(),
+  }),
+  events: { signOut: recordSignOut(endedSessionStore) },
+});
+```
+
+A hub with `events` of its own keeps them beside `signOut`. `lib/auth/proxy-auth.ts` is for `proxy.ts` and nothing else. It carries the sign-in's id and holds the seven days, and reads nothing:
+
+```ts
+import NextAuth from "next-auth";
+import { authConfig } from "./config";
+
+export const { auth } = NextAuth(authConfig("proxy"));
+```
+
+In `proxy.ts`, import `auth` from there, and answer a refused session with `signedOutResponse(req, { sayEnded: true })`. After `next build`, read the proxy's list of traced files once: no database client in it.
+
+**3. Every page and route asks.** An ended session still gets past the proxy, which cannot read the list, so each page and route that shows or changes data must ask `auth()` itself. A page with no session goes to sign-in, never to a "no access" page: `redirect(signInHref(path, { ended: true }))` when the request carries a session cookie (`sessionCookieNames(cookieHeader).length > 0`), and `signInHref(path)` when it does not. A route refuses with 401 (or the 403 it gives today). Keep a test in the hub that walks its route folder and calls each handler with no session.
+
+**4. What the person sees.** The sign-in page shows `SESSION_ENDED_MESSAGE` ("Your session has ended. Sign in again to continue.") when its address carries `SESSION_ENDED_PARAM` (`ended`) and no `error`. It must ask the server's `auth()`, or it would greet someone whose session is over. Add `recheckOnRefusal` to `<SessionWatch>`: when a call of the page's own is answered 401 or 403 the tab checks the session, and shows the "You've been signed out" screen if it is over.
+
+**5. An administrator's end.** From the route that removes a person or ends their sessions, once the caller's right to do it is checked:
+
+```ts
+const ended = await endPersonSessions(endedSessionStore, everyAddressTheHubKnows, "ended-by-admin"); // or "access-removed"
+```
+
+`false` means it was not written (tried twice and logged): say so on the screen, and never report it as done. In a removal, call it after the removal and outside its transaction, so a fault here never blocks one. A change of role ends nothing. Say in the confirmation what it does not do: the person can sign in again if they still may, and a lost device also needs their Microsoft sign-ins ended.
+
+**6. Erasing.** In a job the hub already runs, delete the rows with `endedAt` before `eraseEndedSessionsBefore()` (31 days), and never sooner: a row must outlive every session it could have ended, and a session lives up to seven days (`LONGEST_SESSION_SECONDS`). After the database is restored to an earlier time the rows written since are gone, and what they ended would work again: make everyone sign in again.
+
+**7. The test that proves the wiring (required).** Every way to get this wrong is silent. `endedSessionIssues` signs in, signs out and reads the session through the library itself, over the hub's real config and sign-out route, with the list in memory. No network and no database:
+
+```ts
+// tests/auth/ended-sessions.test.ts
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import * as library from "@auth/core"; // what next-auth is built on; already installed with it
+import type { EndedSessionStore } from "@sequel/foundation/session/policy";
+import { endedSessionIssues, type TestRequest } from "@sequel/foundation/testing/ended-sessions";
+import { collectSourceFiles } from "@sequel/foundation/testing/scrollers";
+
+const hub = vi.hoisted(() => ({
+  configs: [] as object[],
+  request: { headers: new Headers(), cookies: {} } as TestRequest,
+  store: null as unknown as EndedSessionStore,
+  signOut: async (): Promise<unknown> => undefined,
+}));
+vi.mock("next-auth", () => ({
+  default: (config: object) => {
+    hub.configs.push(config);
+    return { auth: vi.fn(), signIn: vi.fn(), signOut: () => hub.signOut(), handlers: {} };
+  },
+}));
+vi.mock("next/headers", () => ({
+  headers: async () => hub.request.headers,
+  cookies: async () => ({ get: (name: string) => (name in hub.request.cookies ? { name, value: hub.request.cookies[name] } : undefined) }),
+}));
+vi.mock("@/lib/auth/ended-session-store", () => ({
+  endedSessionStore: {
+    end: (...args: Parameters<EndedSessionStore["end"]>) => hub.store.end(...args),
+    find: (...args: Parameters<EndedSessionStore["find"]>) => hub.store.find(...args),
+  } satisfies EndedSessionStore,
+}));
+
+it("a session can be ended on the server: the wiring from the foundation's ADOPTING.md is in place", async () => {
+  await import("@/lib/auth"); // first: the server's set-up
+  await import("@/lib/auth/proxy-auth"); // second: the proxy's
+  const [config, proxy, ...rest] = hub.configs;
+  expect(rest).toEqual([]); // a third set-up goes in `others`
+  const { POST } = await import("@/app/auth/sign-out/route");
+  const issues = await endedSessionIssues({
+    config,
+    proxy,
+    library,
+    POST,
+    setStore: (store) => (hub.store = store),
+    setRequest: (request) => (hub.request = request),
+    setSignOut: (signOut) => (hub.signOut = signOut),
+    // The claims the hub's callback reads, with two addresses, and every address they give.
+    signIn: { user: { email: "pat@example.test" }, profile: { email: "pat@example.test", preferred_username: "pat.upn@example.test" } },
+    addresses: ["pat@example.test", "pat.upn@example.test"],
+    files: [...collectSourceFiles(process.cwd(), ["app", "components", "lib"]), { path: "proxy.ts", source: readFileSync("proxy.ts", "utf8") }],
+  });
+  expect(issues).toEqual([]);
+}, 30_000);
+```
+
+It reports a set-up that never reads the list, a page or route that uses the proxy's `auth`, an answer kept between requests, a second read in one request, an address that is missed, a Sign Out that is not recorded or ends more than that sign-in, a failed read that signs people out or is not logged once, a session that outlives seven days, and two set-ups that do not open each other's cookies. It does not test the hub's store: a test against the hub's own database does (a second end keeps the later time; `j_doe@` never matches `j.doe@`; the erase at 30 and 32 days). It does not see whether each page and route asks (step 3).
+
+**What the hub sees.** Nobody signed in since v0.54.0 is signed out by the release. A session that is already open has no id of its own and is known by the library's `sub`, a random value for each sign-in, so its own Sign Out ends it too. A session from before v0.54.0 has no sign-in time and signs in once more. The idle timeout, the two-minute warning and Stay Signed In do not change; the seven-day end has no warning. A browser test that makes its own session cookie gives each one a `sid` of its own and `signedInAt: Date.now()`: with `sub` set to the person's address, one test's Sign Out would end every other's session. The test of "Making Sign Out hold" now reaches the store as well, so it mocks the store module too.
+
+**After the deploy, on the hub's `*.netlify.app` address.** Sign in with two browsers, sign out of one: the other still works. End your own sessions from the administrator's screen: both go to sign-in with the message, and signing in works at once. Then read the site's log for "ended sessions could not be read": there should be none.
 
 ## Making the sign-in button survive a deploy
 
@@ -519,7 +674,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.55.0`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.56.0`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links

@@ -30,6 +30,8 @@
 // 6. The sign-in button is a plain form POST to a fixed address too
 //    (/auth/signin/start), for rule 1's reason: as a Server Action it did
 //    nothing in a tab left open across a deploy (v0.55.0).
+// 7. A hub that keeps a list of ended sessions refuses what is on it, and any
+//    session seven days after its sign-in (./ended-sessions, v0.56.0).
 
 import { isOwnPath } from "./own-path";
 import { isOwnHost, pressFrom } from "./own-site";
@@ -37,6 +39,16 @@ import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite 
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
 export * from "./signed-out-marker";
+// Ending a session on the server (rule 7). The reader is holdSignOut's own.
+export {
+  ERASE_ENDED_SESSIONS_AFTER_SECONDS,
+  LONGEST_SESSION_SECONDS,
+  SESSION_ID_CLAIM,
+  endPersonSessions,
+  eraseEndedSessionsBefore,
+  recordSignOut,
+} from "./ended-sessions";
+export type { EndedSession, EndedSessionReason, EndedSessionStore, EndedSessionsCheck } from "./ended-sessions";
 
 export const SIGN_IN_PATH = "/auth/signin";
 /** Where the sign-in button's form posts (signInStartRoute). Never moved: a page from an older release still posts here. */
@@ -51,6 +63,8 @@ export const SIGNED_OUT_PATH = "/auth/signin?signedOut=1";
 export const SESSION_CHANNEL = "sequel-session";
 
 export const SESSION_ENDED_MESSAGE = "Your session has ended. Sign in again to continue.";
+/** On the sign-in page's address when a session was refused, not merely absent: the page then shows SESSION_ENDED_MESSAGE (v0.56.0). */
+export const SESSION_ENDED_PARAM = "ended";
 
 // Query params that must never ride a callbackUrl: _rsc is Next's per-request
 // cache buster on client-side navigations (an RSC fetch that the proxy turned
@@ -81,9 +95,10 @@ export function safeCallbackUrl(raw: string | null | undefined, fallback = "/"):
 }
 
 // The sign-in page URL that returns to `pathAndSearch` afterwards (relative).
-export function signInHref(pathAndSearch?: string | null): string {
-  const back = safeCallbackUrl(pathAndSearch, "");
-  return back ? `${SIGN_IN_PATH}?callbackUrl=${encodeURIComponent(back)}` : SIGN_IN_PATH;
+// `ended` marks it for the "Your session has ended" message (SESSION_ENDED_PARAM).
+export function signInHref(pathAndSearch?: string | null, { ended = false }: { ended?: boolean } = {}): string {
+  const page = ended ? `${SIGN_IN_PATH}?${SESSION_ENDED_PARAM}=1` : SIGN_IN_PATH;
+  return withCallback(page, safeCallbackUrl(pathAndSearch, ""));
 }
 
 export type SignedOutRequestKind = "api" | "action" | "page";
@@ -106,7 +121,14 @@ const NO_STORE = "no-store";
 // Location is absolute on the request's own origin: Next's proxy rejects a
 // relative Location ("Invalid URL" → 500), and the proxy sees the public host
 // (unlike route handlers behind Netlify — see signOutRoute).
-export function signedOutResponse(req: Pick<Request, "url" | "method" | "headers">): Response {
+//
+// With `sayEnded`, a request that still carries a session cookie goes to the
+// sign-in page's "Your session has ended" state: the hub refused that session.
+// An idle session has no cookie left and gets the plain page, as before.
+export function signedOutResponse(
+  req: Pick<Request, "url" | "method" | "headers">,
+  { sayEnded = false, sessionCookie }: { sayEnded?: boolean; sessionCookie?: RegExp } = {},
+): Response {
   const url = new URL(req.url);
   const kind = signedOutRequestKind(url.pathname, req.headers);
   if (kind === "api") {
@@ -117,7 +139,8 @@ export function signedOutResponse(req: Pick<Request, "url" | "method" | "headers
   }
   // For an action (and an RSC navigation) the page the person is on is the
   // request path itself; come back there after sign-in.
-  const target = signInHref(url.pathname + url.search);
+  const ended = sayEnded && sessionCookieNames(req.headers.get("cookie"), sessionCookie).length > 0;
+  const target = signInHref(url.pathname + url.search, { ended });
   if (kind === "action") {
     return new Response(null, {
       status: 401,
