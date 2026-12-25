@@ -20,29 +20,39 @@ type HeaderReader = { get(name: string): string | null };
  * one would leave the person signed in.
  *
  * `Sec-Fetch-Site` answers when it is there. Without it, `Origin` must name the
- * hub's own host, which is any of three: `siteUrl`'s (behind Netlify a route can
- * see the deploy's own address as its host), the forwarded host and the plain
- * one. A page cannot set any of them on a form post.
+ * hub's own host (isOwnHost). A page cannot set any of what that reads on a
+ * form post.
  */
-export function pressFrom(headers: HeaderReader, siteUrl: string | undefined = process.env.AUTH_URL): "own" | "unsure" | "other" {
+export function pressFrom(headers: HeaderReader, siteUrl: string | undefined = configuredSiteUrl()): "own" | "unsure" | "other" {
   const site = headers.get("sec-fetch-site");
   if (site !== null) return site === "same-origin" || site === "none" ? "own" : site === "cross-site" ? "other" : "unsure";
   const origin = headers.get("origin");
   if (origin === null) return "own";
-  const from = hostOf(origin);
-  if (from === null) return "unsure";
-  if (ownHosts(headers, siteUrl).includes(from)) return "own";
-  return hostOf(siteUrl) === null ? "unsure" : "other";
+  const from = parse(origin);
+  if (!from?.host) return "unsure";
+  if (isOwnHost(from, headers, siteUrl)) return "own";
+  return parse(siteUrl)?.host ? "other" : "unsure";
 }
 
-/** The hosts this hub may go by on a request: `siteUrl`'s, the forwarded one and the plain one. */
-export function ownHosts(headers: HeaderReader, siteUrl: string | undefined = process.env.AUTH_URL): string[] {
-  return [hostOf(siteUrl), headers.get("x-forwarded-host")?.split(",")[0].trim(), headers.get("host")].filter((host): host is string => Boolean(host));
+/**
+ * Whether an address is on this hub: on `siteUrl`'s host (behind Netlify a route
+ * can see the deploy's own address as its host), the forwarded one or the plain
+ * one. Capitals and a default port written out make no difference: a header's
+ * host is read under the address's own scheme, as a browser would.
+ */
+export function isOwnHost(address: URL, headers: HeaderReader, siteUrl: string | undefined = configuredSiteUrl()): boolean {
+  const named = [headers.get("x-forwarded-host")?.split(",")[0].trim(), headers.get("host")];
+  return [parse(siteUrl), ...named.map((host) => (host ? parse(`${address.protocol}//${host}`) : null))].some((own) => own?.host === address.host);
 }
 
-function hostOf(url: string | undefined): string | null {
+/** The hub's configured address, found as Auth.js finds it: `AUTH_URL`, or the older `NEXTAUTH_URL` where that is not set. */
+function configuredSiteUrl(): string | undefined {
+  return process.env.AUTH_URL ?? process.env.NEXTAUTH_URL;
+}
+
+function parse(url: string | undefined): URL | null {
   try {
-    return new URL(url ?? "").host || null;
+    return new URL(url ?? "");
   } catch {
     return null;
   }

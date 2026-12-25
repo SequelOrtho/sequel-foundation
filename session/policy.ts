@@ -32,7 +32,7 @@
 //    nothing in a tab left open across a deploy (v0.55.0).
 
 import { isOwnPath } from "./own-path";
-import { ownHosts, pressFrom } from "./own-site";
+import { isOwnHost, pressFrom } from "./own-site";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
@@ -359,7 +359,7 @@ export function signInStartRoute({
         const location = await signIn(provider, { redirectTo: destination, redirect: false });
         if (typeof location !== "string" || !location) throw new Error("signIn gave no address to go to");
         const to = new URL(location, req.url);
-        if (isLibraryPage(to, provider) && [new URL(req.url).host, ...ownHosts(req.headers)].includes(to.host)) {
+        if (isLibraryPage(to, provider) && (to.host === new URL(req.url).host || isOwnHost(to, req.headers))) {
           throw new Error(`the sign-in library answered with a page of the hub's own, ${to.pathname} (error: ${to.searchParams.get("error") ?? "none given"})`);
         }
         return goTo(location);

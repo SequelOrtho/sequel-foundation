@@ -36,6 +36,7 @@ beforeEach(() => {
   signIn.mockClear();
   onError.mockClear();
   vi.stubEnv("AUTH_URL", "");
+  vi.stubEnv("NEXTAUTH_URL", undefined);
 });
 afterEach(() => void vi.unstubAllEnvs());
 
@@ -160,6 +161,21 @@ describe("signInStartRoute", () => {
   });
 
   it.each([
+    ["only the older NEXTAUTH_URL is set", "https://hub.example", { host: "deploy-1.internal.test" }],
+    ["the forwarded host carries the default port", undefined, { "x-forwarded-host": "hub.example:443", host: "deploy-1.internal.test" }],
+    ["the forwarded host is in capitals", undefined, { "x-forwarded-host": "Hub.Example", host: "deploy-1.internal.test" }],
+    ["the plain host is both", undefined, { host: "HUB.example:443" }],
+  ])("a failed start is known behind a deploy address where %s", async (_what, older, headers) => {
+    vi.stubEnv("AUTH_URL", undefined);
+    vi.stubEnv("NEXTAUTH_URL", older);
+    for (const page of ["error?error=Configuration", "signin/microsoft-entra-id?"]) {
+      signIn.mockResolvedValueOnce(`https://hub.example/api/auth/${page}`);
+      expect((await press(form("/health"), { "sec-fetch-site": "same-origin", ...headers })).location).toBe(ERROR);
+    }
+    expect(onError).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
     `${AUTHORIZE}&error=none&redirect_uri=${encodeURIComponent(`${ORIGIN}/api/auth/callback/x`)}`,
     "https://login.idp.test/api/auth/signin/microsoft-entra-id",
     "https://hub.test:8443/auth/signin",
@@ -251,6 +267,36 @@ describe("the own-site rule", () => {
       const own = c.site === undefined ? c.origin === undefined || Boolean(known && hubOwn.includes(c.origin)) : c.site === "same-origin" || c.site === "none";
       expect(pressFrom(headersOf(c), c.authUrl) === "own", JSON.stringify(c)).toBe(own);
     }
+  });
+
+  // The same comparison over what a header or an older setting may hold: capitals,
+  // a default port written out, and NEXTAUTH_URL.
+  it("how the hub's host is written makes no difference, and NEXTAUTH_URL stands in for AUTH_URL where that is not set", () => {
+    const origins = { own: [ORIGIN, "http://hub.test"], elsewhere: ["https://elsewhere.test", "https://hub.test:8443", "https://hub.test:80", "http://hub.test:443", "https://other.hub.test"] };
+    const hosts = [undefined, "hub.test", "HUB.test", "Hub.Test:443", "hub.test:80", "deploy-1.internal.test"];
+    const counts = { all: 0, changed: 0 };
+    for (const site of ALL.site) for (const origin of [...origins.own, ...origins.elsewhere]) for (const host of hosts) for (const forwarded of hosts)
+      for (const authUrl of [undefined, "", ORIGIN, "HTTPS://HUB.test:443/"]) for (const older of [undefined, ORIGIN]) {
+        const c = { site, origin, host, forwarded, authUrl };
+        vi.stubEnv("AUTH_URL", authUrl);
+        vi.stubEnv("NEXTAUTH_URL", older);
+        const headers = headersOf(c as (typeof cases)[number]);
+        const label = JSON.stringify({ ...c, older });
+        const now = isCrossSiteRequest(headers);
+        const own = origins.own.includes(origin);
+        // "https://hub.test:80" is own to a hub that says it is on that host and port, as before.
+        const port = new URL(origin).port;
+        const exact = port !== "" && [host, forwarded].some((h) => h?.toLowerCase() === `hub.test:${port}`);
+        const configured = Boolean(authUrl ?? older);
+        expect(now, label).toBe(site === "cross-site" || (site === undefined && configured && !own && !exact));
+        if (site === undefined) {
+          const named = [host, forwarded].some((h) => h !== undefined && ["hub.test", `hub.test:${origin.startsWith("https") ? 443 : 80}`].includes(h.toLowerCase()));
+          expect(pressFrom(headers) === "own", label).toBe(exact || (own && (configured || named)));
+        }
+        counts.all++;
+        if (now !== (site === "cross-site")) counts.changed++;
+      }
+    expect(counts).toEqual({ all: 14112, changed: 790 });
   });
 
   it("both routes ask it: a foreign Origin alone neither starts a sign-in nor signs anyone out", async () => {

@@ -36,18 +36,33 @@ export type SignInStartWiring = {
 const HUB = "https://hub.example";
 const ASKED = "/asked-for?tab=1";
 
-/** What is wrong with the wiring, in words; empty when the button works across a deploy. */
+/**
+ * What is wrong with the wiring, in words; empty when the button works across a deploy.
+ *
+ * Two limits of reading source. The hidden field counts as filled when it has a
+ * `value` (or `defaultValue`) that is not plainly empty: `""`, an empty template,
+ * `undefined` or `null`. What an expression comes to can't be told from here, so
+ * `value={destination}` is taken at its word, and so is a spread
+ * (`{...props}`) on a field with no `value` of its own. A field drawn by a
+ * component is read by the `name` and `value` handed to it.
+ *
+ * A start that fails is shown twice: with the library refusing to begin, which
+ * any provider can have, and with the identity provider unreachable. The second
+ * says nothing about a provider whose address is written in the config: the
+ * library asks nobody, so nothing fails and it is passed over.
+ */
 export async function signInStartIssues({ POST, config, library, setSignIn, files, fallback = "/", allow = {} }: SignInStartWiring): Promise<string[]> {
   const issues = sourceIssues(files, allow);
   const { basePath = "/api/auth", secret = "for-this-test-only", ...rest } = config as { basePath?: string; secret?: unknown };
   let started = 0;
+  let trustHost = true;
   let cookies: { name: string; value: string }[] = [];
   // What next-auth's signIn does (next-auth/lib/actions.js), without Next.js around it.
   setSignIn(async (provider, options) => {
     started++;
     const answer = (await library.Auth(
       new Request(`${HUB}${basePath}/signin/${provider}`, { method: "POST", body: new URLSearchParams({ callbackUrl: options.redirectTo ?? "/" }) }),
-      { ...rest, basePath, secret, trustHost: true, raw: library.raw, skipCSRFCheck: library.skipCSRFCheck, logger: { error() {}, warn() {}, debug() {} } } as never,
+      { ...rest, basePath, secret, trustHost, raw: library.raw, skipCSRFCheck: library.skipCSRFCheck, logger: { error() {}, warn() {}, debug() {} } } as never,
     )) as Response | { redirect?: string; cookies?: { name: string; value: string }[] };
     // A start that failed comes back as a Response, to a page of the library's own or to nowhere.
     const failed = answer instanceof Response;
@@ -97,12 +112,22 @@ export async function signInStartIssues({ POST, config, library, setSignIn, file
     }
 
     // The identity provider can't be reached: the library answers with an error page of its own.
-    globalThis.fetch = async () => { throw new Error("signInStartIssues: the identity provider is down"); };
-    console.error = () => {}; // the hub's onError reports this one, as it should
+    let asked = false;
+    globalThis.fetch = async () => {
+      asked = true;
+      throw new Error("signInStartIssues: the identity provider is down");
+    };
+    console.error = () => {}; // the hub's onError reports these, as it should
     const down = await press(ASKED, own);
-    const shown = new URL(down.location || "/", HUB);
-    if (shown.origin !== HUB || shown.pathname !== SIGN_IN_PATH || !shown.searchParams.has("error") || shown.searchParams.get(CALLBACK_URL_FIELD) !== ASKED) {
+    if (asked && !isBackOnSignInPage(down.location)) {
       issues.push(`When the identity provider can't be reached the person must be back on the sign-in page, with an error and the page asked for; ${says(down)}.`);
+    } else {
+      // The library will not begin (a setting is missing): it answers with nowhere to go.
+      trustHost = false;
+      const refused = await press(ASKED, own);
+      if (!isBackOnSignInPage(refused.location)) {
+        issues.push(`When the library can't start a sign-in the person must be back on the sign-in page, with an error and the page asked for; ${says(refused)}.`);
+      }
     }
   } finally {
     globalThis.fetch = realFetch;
@@ -125,6 +150,60 @@ function goesToProvider(location: string): boolean {
   return url.origin !== HUB && (url.searchParams.get("redirect_uri") ?? "").startsWith(`${HUB}/`);
 }
 
+function isBackOnSignInPage(location: string): boolean {
+  const base = HUB + SIGN_IN_START_PATH;
+  if (!location || !URL.canParse(location, base)) return false;
+  const { origin, pathname, searchParams } = new URL(location, base);
+  return origin === HUB && pathname === SIGN_IN_PATH && searchParams.has("error") && searchParams.get(CALLBACK_URL_FIELD) === ASKED;
+}
+
+/** Just past the string, template or bracketed run that opens at `from`. */
+function endOf(source: string, from: number): number {
+  const open = source[from];
+  const close = open === "{" ? "}" : open;
+  let i = from + 1;
+  while (i < source.length && source[i] !== close) {
+    if (source[i] === "\\") i += 2;
+    else if (open === "{" && /[{"'`]/.test(source[i])) i = endOf(source, i);
+    else i++;
+  }
+  return i + 1;
+}
+
+/** The attributes of the JSX tag whose name ends at `from`, each as written; a spread is kept under "...". */
+function attributesAt(source: string, from: number): Map<string, string> {
+  const found = new Map<string, string>();
+  let i = from;
+  while (i < source.length && source[i] !== ">") {
+    if (source[i] === "{") {
+      const end = endOf(source, i);
+      found.set("...", source.slice(i, end));
+      i = end;
+      continue;
+    }
+    const [name] = /^[\w:-]+/.exec(source.slice(i)) ?? [];
+    if (!name) {
+      i++;
+      continue;
+    }
+    i += name.length;
+    const [equals] = /^\s*=\s*/.exec(source.slice(i)) ?? [];
+    const start = i + (equals?.length ?? 0);
+    if (equals) i = endOf(source, start);
+    found.set(name, equals ? source.slice(start, i).replace(/^\{\s*([\s\S]*?)\s*\}$/, "$1") : "");
+  }
+  return found;
+}
+
+/** The form's fields: a native input, or a component that draws one. */
+const fieldsOf = (form: string) => [...form.matchAll(/<(?:input\b|[A-Z][\w.]*|\w+\.[\w.]+)/g)].map((tag) => attributesAt(form, tag.index + tag[0].length));
+
+const isCallbackField = (field: Map<string, string>) => /^(?:(?:\w+\.)?CALLBACK_URL_FIELD|(["'`])callbackUrl\1)$/.test(field.get("name") ?? "");
+const hasValue = (field: Map<string, string>) => {
+  const value = field.get("value") ?? field.get("defaultValue");
+  return value === undefined ? field.has("...") : !/^(?:(["'`])\s*\1|undefined|null|)$/.test(value);
+};
+
 /** Comments out, code and strings kept. */
 const withoutComments = (source: string) =>
   source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) => (found[0] === "/" ? " " : found));
@@ -146,9 +225,9 @@ function sourceIssues(files: readonly SourceFile[], allow: Record<string, string
   if (!start.length) issues.push("No form posts to SIGN_IN_START_PATH: the sign-in page's button does not use the route.");
   for (const form of start) {
     if (!/\bmethod=\{?\s*["']post["']/i.test(form)) issues.push('The sign-in form has no method="post": a press would only show the sign-in page again.');
-    const field = (form.match(/<input\b[^<]*/g) ?? []).find((input) => /\bname=\{?\s*(?:CALLBACK_URL_FIELD\b|["']callbackUrl["'])/.test(input));
+    const field = fieldsOf(form).find(isCallbackField);
     if (!field) issues.push("The sign-in form does not carry the page to come back to: add the hidden CALLBACK_URL_FIELD input.");
-    else if (!/\b(?:value|defaultValue)=(?!\{?\s*(?:""|''))/.test(field)) issues.push("The sign-in form's CALLBACK_URL_FIELD input has no value: everyone would land on the front door. Give it the page's checked address.");
+    else if (!hasValue(field)) issues.push("The sign-in form's CALLBACK_URL_FIELD input has no value: everyone would land on the front door. Give it the page's checked address.");
   }
   return issues;
 }
