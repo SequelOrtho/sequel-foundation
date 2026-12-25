@@ -8,6 +8,11 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 // to the button that opened it. The title names the dialog; the ✕ is a real
 // labelled button. Render it with `open` from the parent's state and close it
 // in `onClose` (Escape, ✕, a backdrop click, or your own Cancel).
+//
+// The handlers below call `onClose` itself. A copy kept in a ref and updated in
+// an effect is one render old until that effect runs, and a press in that gap
+// ran the previous render's `onClose`: the first ✕ after a caller's busy state
+// ended did nothing (v0.54.1).
 
 export function Dialog({
   open,
@@ -32,10 +37,6 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
   // Where the last press started: a click whose press began inside the panel
   // (a text selection dragged out over the backdrop) is not a backdrop click.
   const pressedOnBackdrop = useRef(false);
@@ -64,7 +65,7 @@ export function Dialog({
       aria-describedby={description ? `${id}-desc` : undefined}
       onCancel={(e) => {
         e.preventDefault(); // the parent decides; it re-renders without `open`
-        onCloseRef.current();
+        onClose();
       }}
       onPointerDown={(e) => {
         pressedOnBackdrop.current = e.target === e.currentTarget;
@@ -72,7 +73,7 @@ export function Dialog({
       onClick={(e) => {
         const fromBackdrop = pressedOnBackdrop.current;
         pressedOnBackdrop.current = false;
-        if (closeOnBackdrop && fromBackdrop && e.target === e.currentTarget) onCloseRef.current();
+        if (closeOnBackdrop && fromBackdrop && e.target === e.currentTarget) onClose();
       }}
       onClose={() => {
         // The browser closed it while the parent still has it open (Chrome lets
@@ -81,7 +82,7 @@ export function Dialog({
         // page and the parent's state never disagree.
         const el = ref.current;
         if (!el || el.open) return;
-        onCloseRef.current();
+        onClose();
         setTimeout(() => {
           if (el.isConnected && !el.open && typeof el.showModal === "function") el.showModal();
         }, 0);
@@ -96,7 +97,7 @@ export function Dialog({
           <button
             type="button"
             aria-label="Close"
-            onClick={() => onCloseRef.current()}
+            onClick={() => onClose()}
             className="-m-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-brand-muted hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
             <span aria-hidden>✕</span>
