@@ -20,9 +20,11 @@ jobs:
     # postgres:16 image, from Docker Hub and then from Amazon's public mirror
     # of it: on 2026-12-16 Docker Hub refused the hosted runners' anonymous
     # pull for hours (owner: "Use the mirror"). On 2026-12-25 the mirror
-    # refused it too, with a data-limit error, and the job failed before its
-    # checkout. Using the runner's own server here is an engineering choice,
-    # not an owner ruling: he chose it for the hubs, not for this repository.
+    # refused it too ("Data limit exceeded") and the job failed before its
+    # checkout. Asked about this repository's CI, the owner (Mike, 2026-12-25)
+    # answered: "Use runner Postgres". That replaces "Use the mirror" here.
+    # Engineering choices, not his rulings: the named runner image, Postgres
+    # before the checkout, the log step, and a test that holds the steps' text.
     env:
       UNDO_PG_URL: postgresql://postgres:pg@localhost:5432/undo
     steps:

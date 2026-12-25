@@ -59,11 +59,15 @@ const problems = (text: string): string[] => {
   const src = code(text);
   const from = src.indexOf("\n  test:\n") + 1;
   const job = src.slice(from, src.indexOf("\n  tag:\n"));
+  // Everything up to `tag` is read as the test job, so a job between the two is refused by name.
+  for (const [, name] of job.matchAll(/\n {2}(\S+):/g)) out.push(`the job "${name}" stands between test and tag: put it after tag`);
   const at = job.indexOf("\n    steps:\n");
   if (job.slice(0, at) !== HEAD) out.push("the test job's head changed");
   const steps = job.slice(at + "\n    steps:\n".length);
   if (!steps.startsWith(`${START}\n`)) out.push("the start steps are not first, or were edited");
   if (steps.split("\n").filter((l) => l === "      - run: npm test").length !== 1) out.push("npm test is not run once");
+  // YAML folds an indented line under a plain `run:` into the command, so the next step must follow directly.
+  if (!steps.includes("\n      - run: npm test\n      - name: Print the throwaway Postgres log\n")) out.push("npm test is not followed directly by the log step");
   // The only condition is the log step's, the last one.
   if (steps.split("\n").filter((l) => /^\s*(?:- )?["']?if["']?\s*:/.test(l)).join() !== "        if: always()") out.push("a step can be skipped");
   if (!/\n {6}- name: Print the throwaway Postgres log\n {8}if: always\(\)\n {8}run: sudo cat \S+ \|\| true$/.test(steps)) out.push("the log is not the last step");
@@ -95,6 +99,9 @@ describe("the CI workflow's test job (.github/workflows/ci.yml)", () => {
     ["a start step that can be skipped", "        timeout-minutes: 3\n", "        if: false\n        timeout-minutes: 3\n", /can be skipped/],
     ["a test step that can be skipped", "      - run: npm test\n", "      - run: npm test\n        if: false\n", /can be skipped/],
     ["no test step", "      - run: npm test\n", "", /npm test is not run once/],
+    ["a test command continued on the next line, its failure swallowed", "      - run: npm test\n", "      - run: npm test\n          || true\n", /not followed directly/],
+    ["a test command continued on the next line, the undo test left out", "      - run: npm test\n", "      - run: npm test\n          -- --exclude tests/undo-postgres.test.ts\n", /not followed directly/],
+    ["a job between test and tag", "\n  tag:\n", "\n  lint:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n  tag:\n", /the job "lint" stands between test and tag/],
     ["a test step whose failure is ignored", "      - run: npm test\n", "      - run: npm test\n        continue-on-error: true\n", /unnoticed/],
   ];
 
