@@ -7,25 +7,58 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Named, not ubuntu-latest: this image ships the PostgreSQL 16 the first
+    # step starts. Moving it is a change of its own, made on purpose.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # A real Postgres for the undo snapshot engine's integration test
     # (tests/undo-postgres.test.ts skips locally without UNDO_PG_URL; in CI
     # its guard test fails instead, so it can never be skipped here).
-    # The image is the official postgres:16 from Amazon's public mirror of Docker Hub's library, not from Docker Hub:
-    # on 2026-12-16 Docker Hub refused the hosted runners' anonymous pull for hours (owner: "Use the mirror").
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_PASSWORD: pg
-          POSTGRES_DB: undo
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    # The server is the runner image's own PostgreSQL 16, started by the first
+    # step below; no image is downloaded.
+    # History: until 2026-12-25 it was a service container on the official
+    # postgres:16 image, from Docker Hub and then from Amazon's public mirror
+    # of it: on 2026-12-16 Docker Hub refused the hosted runners' anonymous
+    # pull for hours (owner: "Use the mirror"). On 2026-12-25 the mirror
+    # refused it too ("Data limit exceeded") and the job failed before its
+    # checkout. Asked about this repository's CI, the owner (Mike, 2026-12-25)
+    # answered: "Use runner Postgres". That replaces "Use the mirror" here.
+    # Engineering choices, not his rulings: the named runner image, Postgres
+    # before the checkout, the log step, and a test that holds the steps' text.
     env:
       UNDO_PG_URL: postgresql://postgres:pg@localhost:5432/undo
     steps:
+      - name: Start the throwaway Postgres 16 (the runner's own)
+        # The image's own cluster (installed, switched off) is replaced by a
+        # fresh one with the settings the old container had: en_US.UTF-8,
+        # UTF8, port 5432 (named, so a busy port fails instead of moving), no
+        # SSL, Etc/UTC. The step fails unless the server is major 16 with
+        # exactly those. The minor follows the runner image; version() is
+        # printed for the record. First, so a broken start fails at once.
+        # The text of this step and of the next is held whole (comment lines
+        # aside) by tests/ci-workflow.test.ts: change both together.
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sudo locale-gen en_US.UTF-8
+          if [ -d /etc/postgresql/16/main ]; then sudo pg_dropcluster --stop 16 main; fi
+          sudo pg_createcluster --locale en_US.UTF-8 --encoding UTF8 -p 5432 -o ssl=off -o timezone=Etc/UTC --start 16 main
+          for attempt in $(seq 1 60); do
+            if pg_isready -h localhost -p 5432 -q; then break; fi
+            if [ "$attempt" = 60 ]; then echo "::error::The runner's Postgres did not start on port 5432"; exit 1; fi
+            sleep 0.5
+          done
+          (cd / && sudo -u postgres psql -v ON_ERROR_STOP=1 -Atc "ALTER USER postgres PASSWORD 'pg'")
+          url="postgresql://postgres:pg@localhost:5432/postgres"
+          got="$(psql "$url" -v ON_ERROR_STOP=1 -Atc "SELECT current_setting('server_version_num') || ' ' || datcollate || ' ' || datctype || ' ' || pg_encoding_to_char(encoding) || ' ' || current_setting('TimeZone') || ' ' || current_setting('port') || ' ' || current_setting('ssl') FROM pg_database WHERE datname = 'template1'")"
+          echo "$got"
+          psql "$url" -v ON_ERROR_STOP=1 -Atc "SELECT version()"
+          case "$got" in
+            16[0-9][0-9][0-9][0-9]" en_US.UTF-8 en_US.UTF-8 UTF8 Etc/UTC 5432 off") ;;
+            *) echo "::error::The throwaway Postgres is not major 16 with en_US.UTF-8, UTF8, Etc/UTC, port 5432 and no SSL: $got"; exit 1 ;;
+          esac
+      - name: Create the undo database on the throwaway Postgres
+        run: psql "postgresql://postgres:pg@localhost:5432/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE undo"
       - uses: actions/checkout@v4
       - name: Guard against iCloud conflict copies
         run: |
@@ -38,6 +71,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Print the throwaway Postgres log
+        # GitHub printed the old container's log by itself; this keeps it.
+        # `|| true`: it can never turn the job red.
+        if: always()
+        run: sudo cat /var/log/postgresql/postgresql-16-main.log || true
 
   # Release tagging (CLAUDE.md "Releasing"): every merge to main whose
   # package.json version has no matching tag gets `v<version>` cut on that

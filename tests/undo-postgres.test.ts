@@ -1,5 +1,5 @@
 // Integration test for the Postgres snapshot engine. Needs a real database:
-// set UNDO_PG_URL (CI starts a postgres service; locally any throwaway
+// set UNDO_PG_URL (CI starts the runner's own Postgres; locally any throwaway
 // cluster). Without it the suite is skipped locally — the engine is SQL, and a
 // fake executor would prove nothing about it — and CI fails (the guard below).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
