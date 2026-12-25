@@ -48,14 +48,18 @@ export const SESSION_ENDED_MESSAGE = "Your session has ended. Sign in again to c
 // into a sign-in redirect would otherwise carry it back after sign-in).
 const STRIPPED_PARAMS = ["_rsc"];
 
+// A path on this hub: exactly one leading slash and no control characters.
+// Asked of the value that came in and of the address handed back.
+function isOwnPath(value: string): boolean {
+  return /^\/(?![/\\])/.test(value) && !/[\u0000-\u001f]/.test(value);
+}
+
 // A post-sign-in destination the hub can safely send someone to: same-origin
 // path only (no scheme, no protocol-relative "//", no backslash tricks), not an
 // API or auth route (landing on raw JSON or back on the sign-in page is a dead
 // end of its own). Anything else falls back.
 export function safeCallbackUrl(raw: string | null | undefined, fallback = "/"): string {
-  if (typeof raw !== "string" || raw === "") return fallback;
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return fallback;
-  if (/[\u0000-\u001f]/.test(raw)) return fallback;
+  if (typeof raw !== "string" || !isOwnPath(raw)) return fallback;
   let url: URL;
   try {
     url = new URL(raw, "http://local.invalid");
@@ -69,7 +73,8 @@ export function safeCallbackUrl(raw: string | null | undefined, fallback = "/"):
   }
   for (const p of STRIPPED_PARAMS) url.searchParams.delete(p);
   const search = url.searchParams.toString();
-  return path + (search ? `?${search}` : "") + url.hash;
+  const result = path + (search ? `?${search}` : "") + url.hash;
+  return isOwnPath(result) ? result : fallback;
 }
 
 // The sign-in page URL that returns to `pathAndSearch` afterwards (relative).
