@@ -392,9 +392,9 @@ import { CALLBACK_URL_FIELD, SIGN_IN_START_PATH, safeCallbackUrl } from "@sequel
 </form>
 ```
 
-Look at what the page shows for `?error=`. A sign-in that cannot be started now returns here with `error=Configuration`, so a page with a message for `AccessDenied` alone needs one for any other error too, or the person sees the button again and no reason.
+**A named step of this pull request: the page shows a plain message for every `?error=` value, not only `AccessDenied`.** A sign-in that cannot be started (the identity provider can't be reached, a setting is missing) returns here with `error=Configuration` and the page the person asked for, also when the library answers with an error page of its own rather than an error, and the route calls `onError`. With no message for it the person sees the button again and no reason. The unit test in step 3 cannot see what the page says, so check it by opening `/auth/signin?error=Configuration`.
 
-**3. The test that proves the wiring (required).** A test that loads the page and presses the button in one build passes with the old button too. `signInStartIssues` reads the hub's source for a sign-in that is still a Server Action, and runs the hub's real route and Auth.js config through the library itself, with no network:
+**3. The test that proves the wiring (required).** A test that loads the page and presses the button in one build passes with the old button too. `signInStartIssues` reads the hub's source for a sign-in that is still a Server Action, and runs the hub's real route and Auth.js config through the library itself, with no network, a start that fails included:
 
 ```ts
 // tests/auth/sign-in-start.test.ts
@@ -431,7 +431,7 @@ A hub with a `fallback` passes the same one here. A file that has to keep a Serv
 
 **What is not covered.** Only a tab loaded **after** the deploy that carries this is protected: one loaded before it still holds the old button and needs one reload. The same after a roll-back: a page from this release posts to an address the older release does not have, so it needs one reload too.
 
-**Sign Out changes with the pin, by a little.** Both routes now ask one question about where a press came from. For Sign Out that means a press the browser's `Origin` places on another site is refused also where the browser sends no `Sec-Fetch-Site`. The hub's own address is read from `AUTH_URL`, and a hub without that setting sees no change. The hub's own Sign Out button works as before.
+**Sign Out changes with the pin, by a little.** Both routes now ask one question about where a press came from. For Sign Out that means a press the browser's `Origin` places on another site is refused also where the browser sends no `Sec-Fetch-Site`. The hub's own address is read from `AUTH_URL`, and a hub without that setting sees no change. The hub's own Sign Out button works as before, with one limit: on an address of the hub's other than the one in `AUTH_URL`, in a browser that sends no `Sec-Fetch-Site`, where the route sees only the deploy's own host, Sign Out does not go through, and the person lands on the front page still signed in at that address.
 
 **After the deploy.** Sign in from a private window by way of a link to an inner page, and land on that page: the order of the proxy's cookies can only be seen on Netlify. After the *next* deploy, press the button in a tab that was open on the sign-in page before it.
 

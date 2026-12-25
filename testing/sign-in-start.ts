@@ -48,10 +48,13 @@ export async function signInStartIssues({ POST, config, library, setSignIn, file
     const answer = (await library.Auth(
       new Request(`${HUB}${basePath}/signin/${provider}`, { method: "POST", body: new URLSearchParams({ callbackUrl: options.redirectTo ?? "/" }) }),
       { ...rest, basePath, secret, trustHost: true, raw: library.raw, skipCSRFCheck: library.skipCSRFCheck, logger: { error() {}, warn() {}, debug() {} } } as never,
-    )) as { redirect?: string; cookies?: { name: string; value: string }[] };
-    cookies = answer.cookies ?? [];
-    if (options.redirect !== false) throw Object.assign(new Error("NEXT_REDIRECT"), { digest: `NEXT_REDIRECT;push;${answer.redirect};307;` });
-    return answer.redirect;
+    )) as Response | { redirect?: string; cookies?: { name: string; value: string }[] };
+    // A start that failed comes back as a Response, to a page of the library's own or to nowhere.
+    const failed = answer instanceof Response;
+    cookies = failed ? [] : (answer.cookies ?? []);
+    const location = (failed ? answer.headers.get("location") : answer.redirect) ?? `${HUB}${basePath}/signin/${provider}?`;
+    if (options.redirect !== false) throw Object.assign(new Error("NEXT_REDIRECT"), { digest: `NEXT_REDIRECT;push;${location};307;` });
+    return location;
   });
 
   const press = async (callbackUrl: string, headers: Record<string, string>) => {
@@ -68,6 +71,7 @@ export async function signInStartIssues({ POST, config, library, setSignIn, file
   const comesBackTo = () => cookies.filter((c) => c.name.endsWith("callback-url")).map((c) => c.value).join(", ");
 
   const realFetch = globalThis.fetch;
+  const realError = console.error;
   globalThis.fetch = addressList;
   try {
     const own = { "sec-fetch-site": "same-origin", origin: HUB };
@@ -91,8 +95,18 @@ export async function signInStartIssues({ POST, config, library, setSignIn, file
       if (started) issues.push(`A press from another site (by ${what}) starts a sign-in: build the route with signInStartRoute.`);
       else if (foreign.location.split("?")[0] !== SIGN_IN_PATH) issues.push(`A refused press must show the sign-in page; ${says(foreign)}.`);
     }
+
+    // The identity provider can't be reached: the library answers with an error page of its own.
+    globalThis.fetch = async () => { throw new Error("signInStartIssues: the identity provider is down"); };
+    console.error = () => {}; // the hub's onError reports this one, as it should
+    const down = await press(ASKED, own);
+    const shown = new URL(down.location || "/", HUB);
+    if (shown.origin !== HUB || shown.pathname !== SIGN_IN_PATH || !shown.searchParams.has("error") || shown.searchParams.get(CALLBACK_URL_FIELD) !== ASKED) {
+      issues.push(`When the identity provider can't be reached the person must be back on the sign-in page, with an error and the page asked for; ${says(down)}.`);
+    }
   } finally {
     globalThis.fetch = realFetch;
+    console.error = realError;
   }
   return issues;
 }
@@ -132,7 +146,9 @@ function sourceIssues(files: readonly SourceFile[], allow: Record<string, string
   if (!start.length) issues.push("No form posts to SIGN_IN_START_PATH: the sign-in page's button does not use the route.");
   for (const form of start) {
     if (!/\bmethod=\{?\s*["']post["']/i.test(form)) issues.push('The sign-in form has no method="post": a press would only show the sign-in page again.');
-    if (!/\bname=\{?\s*(?:CALLBACK_URL_FIELD\b|["']callbackUrl["'])/.test(form)) issues.push("The sign-in form does not carry the page to come back to: add the hidden CALLBACK_URL_FIELD input.");
+    const field = (form.match(/<input\b[^<]*/g) ?? []).find((input) => /\bname=\{?\s*(?:CALLBACK_URL_FIELD\b|["']callbackUrl["'])/.test(input));
+    if (!field) issues.push("The sign-in form does not carry the page to come back to: add the hidden CALLBACK_URL_FIELD input.");
+    else if (!/\b(?:value|defaultValue)=(?!\{?\s*(?:""|''))/.test(field)) issues.push("The sign-in form's CALLBACK_URL_FIELD input has no value: everyone would land on the front door. Give it the page's checked address.");
   }
   return issues;
 }

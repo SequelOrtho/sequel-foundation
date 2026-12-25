@@ -11,8 +11,12 @@ const library = {
   Auth: async (req: Request, config: never) => {
     const { provider, authorize, home } = config as Config;
     const url = new URL(req.url);
-    if (!url.pathname.endsWith(`/signin/${provider}`)) throw new Error("no such provider");
-    const list = (await (await fetch(`${authorize}/.well-known/openid-configuration`)).json()) as { authorization_endpoint: string };
+    // Not a throw: the library answers with its own error page.
+    const failed = Response.redirect(`${url.origin}/api/auth/error?error=Configuration`);
+    if (!url.pathname.endsWith(`/signin/${provider}`)) return failed;
+    const answer = await fetch(`${authorize}/.well-known/openid-configuration`).catch(() => null);
+    if (!answer) return failed;
+    const list = (await answer.json()) as { authorization_endpoint: string };
     const back = new URL(home ?? String((await req.formData()).get("callbackUrl")), url.origin).href;
     return {
       redirect: `${list.authorization_endpoint}?redirect_uri=${encodeURIComponent(`${url.origin}/api/auth/callback/${provider}`)}`,
@@ -50,10 +54,12 @@ const only = async (w: SignInStartWiring, ...words: RegExp[]) => {
 describe("signInStartIssues", () => {
   it("finds nothing in a hub that is wired, whatever its front door, and leaves fetch as it was", async () => {
     const before = globalThis.fetch;
+    const log = console.error;
     expect(await signInStartIssues(hub())).toEqual([]);
     expect(await signInStartIssues(hub({ fallback: "/projects" }))).toEqual([]);
     expect(await signInStartIssues(hub({ files: [at(PAGE.replace("{SIGN_IN_START_PATH}", '"/auth/signin/start"').replace("{CALLBACK_URL_FIELD}", '"callbackUrl"'))] }))).toEqual([]);
     expect(globalThis.fetch).toBe(before);
+    expect(console.error).toBe(log);
   });
 
   it("the button is still a Server Action, inline, in a file of its own, or in a component", async () => {
@@ -73,6 +79,8 @@ describe("signInStartIssues", () => {
   it("a form that would post nowhere useful", async () => {
     await only(hub({ files: [at(PAGE.replace(' method="post"', ""))] }), /no method="post"/);
     await only(hub({ files: [at(PAGE.replace("{CALLBACK_URL_FIELD}", '"next"'))] }), /does not carry the page/);
+    for (const none of ["", 'value=""', 'value={""}']) await only(hub({ files: [at(PAGE.replace("value={back}", none))] }), /input has no value/);
+    for (const some of ["defaultValue={back}", "value={a > b ? back : '/'}"]) expect(await signInStartIssues(hub({ files: [at(PAGE.replace("value={back}", some))] }))).toEqual([]);
   });
 
   it("the route names a provider the config does not have", async () => {
@@ -95,9 +103,10 @@ describe("signInStartIssues", () => {
   };
   it("a route of the hub's own that takes every press, answers 307, throws, or never signs in", async () => {
     const to = (status: number) => async (go: Go, req: Request) => new Response(null, { status, headers: { location: String(await go("idp", { redirectTo: await posted(req), redirect: false })) } });
-    await only(own(to(303)), /by Sec-Fetch-Site\) starts/, /by Origin alone\) starts/);
-    await only(own(to(307)), /must be answered 303/, /by Sec-Fetch-Site\) starts/, /by Origin alone\) starts/);
-    await only(own(async (go, req) => { await go("idp", { redirectTo: await posted(req) }); return new Response(); }), /must be answered 303.*an error \(NEXT_REDIRECT\)/, /does not lead/, /by Sec/, /by Origin/);
+    const down = /can't be reached the person must be back/;
+    await only(own(to(303)), /by Sec-Fetch-Site\) starts/, /by Origin alone\) starts/, down);
+    await only(own(to(307)), /must be answered 303/, /by Sec-Fetch-Site\) starts/, /by Origin alone\) starts/, down);
+    await only(own(async (go, req) => { await go("idp", { redirectTo: await posted(req) }); return new Response(); }), /must be answered 303.*an error \(NEXT_REDIRECT\)/, /does not lead/, /by Sec/, /by Origin/, down);
     await only(own(async () => new Response(null, { status: 303 })), /never reached the hub's signIn \(it answered 303 and no address\)/);
   });
   it("a route that refuses the hub's own page where the browser sends no Sec-Fetch-Site, or refuses with a dead end", async () => {
@@ -105,6 +114,6 @@ describe("signInStartIssues", () => {
       if (req.headers.get("sec-fetch-site") !== "same-origin") return new Response("no", { status: 403 });
       return new Response(null, { status: 303, headers: { location: String(await go("idp", { redirectTo: await posted(req), redirect: false })) } });
     });
-    await only(strict, /sends no Sec-Fetch-Site is refused; it answered 403/, /must show the sign-in page/, /must show the sign-in page/);
+    await only(strict, /sends no Sec-Fetch-Site is refused; it answered 403/, /must show the sign-in page/, /must show the sign-in page/, /can't be reached/);
   });
 });

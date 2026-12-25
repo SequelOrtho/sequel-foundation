@@ -30,10 +30,14 @@ export function pressFrom(headers: HeaderReader, siteUrl: string | undefined = p
   const origin = headers.get("origin");
   if (origin === null) return "own";
   const from = hostOf(origin);
-  const configured = hostOf(siteUrl);
   if (from === null) return "unsure";
-  if ([configured, headers.get("x-forwarded-host")?.split(",")[0].trim(), headers.get("host")].includes(from)) return "own";
-  return configured === null ? "unsure" : "other";
+  if (ownHosts(headers, siteUrl).includes(from)) return "own";
+  return hostOf(siteUrl) === null ? "unsure" : "other";
+}
+
+/** The hosts this hub may go by on a request: `siteUrl`'s, the forwarded one and the plain one. */
+export function ownHosts(headers: HeaderReader, siteUrl: string | undefined = process.env.AUTH_URL): string[] {
+  return [hostOf(siteUrl), headers.get("x-forwarded-host")?.split(",")[0].trim(), headers.get("host")].filter((host): host is string => Boolean(host));
 }
 
 function hostOf(url: string | undefined): string | null {

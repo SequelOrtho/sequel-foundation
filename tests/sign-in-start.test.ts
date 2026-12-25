@@ -131,6 +131,51 @@ describe("signInStartRoute", () => {
     expect(onError).toHaveBeenCalledOnce();
   });
 
+  // What next-auth answers with redirect: false when it could not start: it mostly does not throw.
+  const ERROR = "/auth/signin?callbackUrl=%2Fhealth&error=Configuration";
+  it.each([
+    ["its error page (the identity provider can't be reached)", `${ORIGIN}/api/auth/error?error=Configuration`],
+    ["its sign-in address (no secret, or a host it does not trust)", `${ORIGIN}/api/auth/signin/microsoft-entra-id?`],
+    ["its sign-in page (no such provider)", `${ORIGIN}/api/auth/signin?callbackUrl=%2Fhealth`],
+    ["the hub's sign-in page, set as its error page", `${ORIGIN}/auth/signin?error=Configuration`],
+    ["the hub's sign-in page, bare", `${ORIGIN}/auth/signin`],
+    ["an error page of the hub's own", `${ORIGIN}/oops?error=Configuration`],
+    ["its error page, under a base path the hub moved", `${ORIGIN}/login/error?error=Configuration`],
+    ["its sign-in address, under a base path the hub moved", `${ORIGIN}/login/signin/microsoft-entra-id?`],
+    ["a relative address", "/api/auth/error?error=Configuration"],
+    ["something that is no address", "https://"],
+  ])("a signIn that returns %s: a failed start, reported", async (_what, answer) => {
+    signIn.mockResolvedValueOnce(answer);
+    expect(await press(form("/health"))).toEqual({ ...REFUSED, location: ERROR });
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it("knows the hub's own address by AUTH_URL, the forwarded host and the plain host, behind a deploy address", async () => {
+    vi.stubEnv("AUTH_URL", "https://hub.example");
+    for (const [host, failed] of [["hub.example", true], ["front.test", true], ["plain.test", true], ["login.idp.test", false]] as const) {
+      signIn.mockResolvedValueOnce(`https://${host}/api/auth/error?error=Configuration`);
+      const { location } = await press(form("/health"), { "sec-fetch-site": "same-origin", "x-forwarded-host": "front.test", host: "plain.test" });
+      expect(location === ERROR, host).toBe(failed);
+    }
+  });
+
+  it.each([
+    `${AUTHORIZE}&error=none&redirect_uri=${encodeURIComponent(`${ORIGIN}/api/auth/callback/x`)}`,
+    "https://login.idp.test/api/auth/signin/microsoft-entra-id",
+    "https://hub.test:8443/auth/signin",
+    `${ORIGIN}/idp/authorize?client_id=client`,
+  ])("the identity provider's address is never taken for a failure: %s", async (answer) => {
+    signIn.mockResolvedValueOnce(answer);
+    expect((await press(form("/health"))).location).toBe(answer);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("the report names the library's page and its code, and not the page the person asked for", async () => {
+    signIn.mockResolvedValueOnce(`${ORIGIN}/api/auth/signin?callbackUrl=%2Fpeople%2Frobin`);
+    await press(form("/people/robin"));
+    expect(String(onError.mock.calls[0][0])).toBe("Error: the sign-in library answered with a page of the hub's own, /api/auth/signin (error: none given)");
+  });
+
   it("reports to console.error when the hub passes no onError", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const error = new Error("not today");
@@ -226,6 +271,22 @@ describe("the own-site rule", () => {
   it("Sign Out goes through where the Origin names no host: the hub's own page sends that under a no-referrer policy", () => {
     vi.stubEnv("AUTH_URL", ORIGIN);
     expect(isCrossSiteRequest(new Headers({ origin: "null", host: "hub.test" }))).toBe(false);
+  });
+
+  // A known limit, held so a change to it is made on purpose (ADOPTING.md states it).
+  it("known limit: no Sec-Fetch-Site, on an address of the hub's other than AUTH_URL's, where the route sees only a deploy host: Sign Out is refused", async () => {
+    vi.stubEnv("AUTH_URL", ORIGIN);
+    const endSession = vi.fn(async () => undefined);
+    const out = (headers: Record<string, string>) => signOutRoute({ endSession }).POST(new Request("https://deploy-1.internal.test/auth/sign-out", { method: "POST", headers }));
+    const second = { origin: "https://second.hub.test", host: "deploy-1.internal.test", "x-forwarded-host": "deploy-1.internal.test" };
+    const refused = await out(second);
+    expect([refused.status, refused.headers.get("location"), refused.headers.getSetCookie()]).toEqual([303, "/", []]);
+    expect(endSession).not.toHaveBeenCalled();
+    // Any one of the three missing, and it goes through.
+    for (const headers of [{ ...second, "sec-fetch-site": "same-origin" }, { ...second, origin: ORIGIN }, { ...second, "x-forwarded-host": "second.hub.test" }]) {
+      expect((await out(headers)).headers.get("location")).toBe("/auth/signin?signedOut=1");
+    }
+    expect(endSession).toHaveBeenCalledTimes(3);
   });
 
   it("Sign Out on a hub with no configured address answers as it did before v0.55.0", () => {

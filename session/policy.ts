@@ -32,7 +32,7 @@
 //    nothing in a tab left open across a deploy (v0.55.0).
 
 import { isOwnPath } from "./own-path";
-import { pressFrom } from "./own-site";
+import { ownHosts, pressFrom } from "./own-site";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
@@ -299,6 +299,21 @@ export function signOutRoute(options: SignOutRouteOptions): {
   };
 }
 
+// On the hub's own host, an address that means the library did not start: its
+// error page, whatever that page's address (error=), its sign-in address with or
+// without the provider, which is what it falls back to, or anything else under
+// its default base path. The second is told by its ending, so a base path the
+// hub has moved needs no option here.
+function isLibraryPage({ pathname, searchParams }: URL, provider: string): boolean {
+  return (
+    searchParams.has("error") ||
+    pathname === SIGN_IN_PATH ||
+    pathname.startsWith("/api/auth/") ||
+    pathname.endsWith("/signin") ||
+    pathname.endsWith(`/signin/${provider}`)
+  );
+}
+
 export type SignInStartRouteOptions = {
   // The hub's own Auth.js `signIn`. It is asked for the address (`redirect:
   // false`) because the library's own redirect is a 307 in a route handler, and
@@ -316,9 +331,14 @@ export type SignInStartRouteOptions = {
 // The /auth/signin/start route handler (rule 6): where the sign-in button's
 // form posts. POST starts the sign-in and 303s to the identity provider; the
 // library's cookies for the trip go out on the same answer. A press from
-// anywhere but the hub's own pages starts nothing and shows the sign-in page,
-// and a start that fails shows it with the library's own error code, so there is
-// never a blank page. GET (a bookmark, a reload) starts nothing.
+// anywhere but the hub's own pages starts nothing and shows the sign-in page.
+// A start that fails is reported to onError and shows the sign-in page too, with
+// error=Configuration and the page asked for. GET (a bookmark, a reload) starts
+// nothing.
+//
+// A failed start is a throw, no address, or an address on the hub itself
+// (isLibraryPage): next-auth mostly does not throw. When the identity provider
+// can't be reached, or a setting is missing, it returns one of its own pages.
 //
 // A framework redirect thrown by `signIn` (a hub's wrapper that ignores
 // `redirect: false`) is passed on, not taken for a failure.
@@ -338,6 +358,10 @@ export function signInStartRoute({
       try {
         const location = await signIn(provider, { redirectTo: destination, redirect: false });
         if (typeof location !== "string" || !location) throw new Error("signIn gave no address to go to");
+        const to = new URL(location, req.url);
+        if (isLibraryPage(to, provider) && [new URL(req.url).host, ...ownHosts(req.headers)].includes(to.host)) {
+          throw new Error(`the sign-in library answered with a page of the hub's own, ${to.pathname} (error: ${to.searchParams.get("error") ?? "none given"})`);
+        }
         return goTo(location);
       } catch (error) {
         if (String((error as { digest?: unknown } | null)?.digest).startsWith("NEXT_")) throw error;
