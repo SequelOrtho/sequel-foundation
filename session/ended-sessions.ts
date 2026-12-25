@@ -51,6 +51,9 @@ export interface EndedSessionStore {
    * hold that row: the erase can delete it before the update that follows, and
    * the end is lost while this says it was kept. So take hold of the row first
    * (update, insert, update), or use one statement that does both.
+   *
+   * Written one after another in the order of their keys: two ends of the same
+   * people in opposite order would each hold a row the other waits for.
    */
   end(rows: readonly EndedSession[]): Promise<unknown>;
   /** The rows whose key is exactly one of `keys`: equality, never a pattern match. No cache. `endedAt` is never null. */
@@ -184,10 +187,17 @@ async function requestOf(perRequest: EndedSessionsCheck["perRequest"]): Promise<
 
 /**
  * How long Sign Out waits for its row to be written, both tries together. A
- * database that never answers must not keep a person from signing out. Only this
- * write is limited: the read on each request is waited for.
+ * database that never answers must not keep a person from signing out. The
+ * writes are limited; the read on each request is waited for.
  */
 export const SIGN_OUT_WRITE_LIMIT_MS = 4_000;
+
+/**
+ * How long an administrator's end waits for its rows, both tries together
+ * (v0.56.1). The change it follows is already saved: a request the platform
+ * stops while it waits would leave no audit row and no answer on the screen.
+ */
+export const END_PERSON_WRITE_LIMIT_MS = 5_000;
 
 /**
  * Records one Sign Out in the list, from the opened session the library hands
@@ -212,9 +222,11 @@ export function recordSignOut(store: EndedSessionStore): (message: object) => Pr
 
 /**
  * Ends every session of a person that signed in up to now, under each address
- * given: pass all the hub knows. True when it is written; false when it is not
- * (tried twice and logged, or there was no address), and then the caller must
- * say so and never report success.
+ * given: pass all the hub knows. True when it is written; false when that is not
+ * known (tried twice and logged, or there was no address), and then the caller
+ * must say so and never report success. It answers within
+ * END_PERSON_WRITE_LIMIT_MS. A write that lands after that still ends the
+ * sessions, as of the time this was called.
  */
 export async function endPersonSessions(
   store: EndedSessionStore,
@@ -222,18 +234,19 @@ export async function endPersonSessions(
   reason: Exclude<EndedSessionReason, "signed-out">,
 ): Promise<boolean> {
   const endedAt = now();
-  const keys = [...new Set(addresses.map(personKey).filter((k) => k !== null))];
-  return keys.length > 0 && write(store, keys.map((key) => ({ key, endedAt, reason })));
+  // In key order, so that two ends of the same people can't block each other.
+  const keys = [...new Set(addresses.map(personKey).filter((k) => k !== null))].sort();
+  return keys.length > 0 && write(store, keys.map((key) => ({ key, endedAt, reason })), END_PERSON_WRITE_LIMIT_MS);
 }
 
 /** By Date.now, the clock a sign-in's own time is read from. */
 const now = () => new Date(Date.now());
 
-async function write(store: EndedSessionStore, rows: readonly EndedSession[], limitMs?: number): Promise<boolean> {
+async function write(store: EndedSessionStore, rows: readonly EndedSession[], limitMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ranOut = Object.assign(new Error(), { name: "RanOutOfTime" });
   const limit = new Promise<never>((_, reject) => {
-    if (limitMs !== undefined) timer = setTimeout(() => reject(ranOut), limitMs);
+    timer = setTimeout(() => reject(ranOut), limitMs);
   });
   try {
     for (let triesLeft = 2; ; ) {

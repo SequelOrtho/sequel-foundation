@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endedByRows, personKey, sessionKey } from "../session/ended-sessions";
 import {
+  END_PERSON_WRITE_LIMIT_MS,
   ERASE_ENDED_SESSIONS_AFTER_SECONDS,
   LONGEST_SESSION_SECONDS,
   SESSION_ENDED_PARAM,
@@ -205,17 +206,13 @@ describe("Sign Out ends this sign-in only", () => {
       expect(vi.getTimerCount()).toBe(0);
     }
   });
-  it("a write in time leaves no timer behind, and an administrator's end has no limit", async () => {
+  it("a write in time leaves no timer behind, an administrator's end included", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const store = memory();
     await recordSignOut(store)({ token: { sid: "a" } });
-    let done = () => {};
-    store.end.mockImplementation(() => new Promise<void>((resolve) => (done = resolve)));
-    const ending = endPersonSessions(store, ["pat@example.test"], "roles-changed");
     expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(10 * MINUTE);
-    done();
-    expect(await ending).toBe(true);
+    expect(await endPersonSessions(store, ["pat@example.test"], "roles-changed")).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
   it("a session with no id at all, or no session, writes nothing and says so", async () => {
     const store = memory();
@@ -251,6 +248,59 @@ describe("ending all of a person's sessions", () => {
     expect(store.end).toHaveBeenCalledTimes(2);
     expect(lines()).toEqual(["[session] ended sessions could not be written (Error); reason: ended-by-admin"]);
     expect(await endPersonSessions(memory(), ["", null, undefined], "ended-by-admin")).toBe(false);
+  });
+  it("answers false within five seconds, both tries together, when the write never settles; a slow one in time is true", async () => {
+    expect(END_PERSON_WRITE_LIMIT_MS).toBe(5000);
+    for (const [firstFails, tries] of [[false, 1], [true, 2]] as const) {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      errors.mockClear();
+      const store = memory();
+      let settle = () => {};
+      store.end.mockImplementation(() => new Promise<void>((resolve) => (settle = resolve)));
+      // The first try uses up most of the time before it fails: the second gets what is left, not five more seconds.
+      if (firstFails) store.end.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error("first")), 4000)));
+      let answer: boolean | null = null;
+      const ending = endPersonSessions(store, ["pat@example.test"], "ended-by-admin").then((said) => (answer = said));
+      await vi.advanceTimersByTimeAsync(END_PERSON_WRITE_LIMIT_MS - 1);
+      expect(answer).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answer).toBe(false);
+      await ending;
+      settle();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(store.end).toHaveBeenCalledTimes(tries);
+      expect(lines()).toEqual(["[session] ended sessions could not be written (RanOutOfTime); reason: ended-by-admin"]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    const store = memory();
+    store.end.mockImplementation(() => new Promise<void>((resolve) => setTimeout(resolve, END_PERSON_WRITE_LIMIT_MS - 1)));
+    const slow = endPersonSessions(store, ["pat@example.test"], "access-removed");
+    await vi.advanceTimersByTimeAsync(END_PERSON_WRITE_LIMIT_MS - 1);
+    expect(await slow).toBe(true);
+  });
+  it("a write that lands after the limit still ends the sessions, as of the press and no later", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const store = memory();
+    const { signIn, accepts } = hub(store);
+    const before = await signIn();
+    const writeRows = store.end.getMockImplementation()!;
+    store.end.mockImplementation((rows) => new Promise<void>((resolve) => setTimeout(() => resolve(writeRows(rows)), MINUTE)));
+    vi.advanceTimersByTime(1000);
+    const ending = endPersonSessions(store, ["pat@example.test"], "ended-by-admin");
+    await vi.advanceTimersByTimeAsync(END_PERSON_WRITE_LIMIT_MS);
+    expect(await ending).toBe(false);
+    expect(await accepts(before)).toBe(true);
+    const after = await signIn();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(await accepts(before)).toBe(false);
+    expect(await accepts(after)).toBe(true);
+  });
+  it("hands the store its rows in key order, whatever order the addresses came in", async () => {
+    const store = memory();
+    for (const addresses of [["sam@example.test", "Pat@example.test", "alex@example.test"], ["alex@example.test", "pat@example.test", "SAM@example.test"]]) {
+      await endPersonSessions(store, addresses, "ended-by-admin");
+      expect(store.end.mock.lastCall![0].map(({ key }) => key)).toEqual(["person:alex@example.test", "person:pat@example.test", "person:sam@example.test"]);
+    }
   });
 });
 
