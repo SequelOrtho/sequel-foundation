@@ -38,6 +38,73 @@ describe("safeCallbackUrl", () => {
     expect(safeCallbackUrl(undefined)).toBe("/");
     expect(safeCallbackUrl("", "/projects")).toBe("/projects");
   });
+  it("falls back on anything that is not a string", () => {
+    for (const value of [null, 7, {}, ["/projects"]]) {
+      expect(safeCallbackUrl(value as unknown as string, "/home")).toBe("/home");
+    }
+  });
+  it.each([
+    "/.//other.example",
+    "/..//other.example/x",
+    "/a/..//other.example",
+    "/a/b/../..//other.example?q=1#h",
+    "/./\\other.example",
+    "/a\\..\\\\other.example",
+    "/%2e//other.example",
+    "/%2E%2e//other.example",
+    "/a/%2e.//other.example",
+    "/.//",
+    "/.///other.example",
+    `/${"a/../".repeat(2000)}/other.example`,
+  ])("answers with the fallback unless the address is on this site (case %#)", (value) => {
+    expect(safeCallbackUrl(value, "/home")).toBe("/home");
+    expect(signInHref(value)).toBe("/auth/signin");
+  });
+  it("refuses control characters anywhere in the value", () => {
+    for (const value of ["/\t/other.example", "/\r\n/other.example", "/.\t//other.example", "/a#\n", "/a?b=\u0000"]) {
+      expect(safeCallbackUrl(value, "/home")).toBe("/home");
+    }
+  });
+  it("keeps a hub's own paths: dots, encoded characters, query and fragment", () => {
+    const long = `/notes/${"x".repeat(20000)}`;
+    for (const own of [
+      "/",
+      "/a//b",
+      "/files/report.v1.2.pdf",
+      "/.well-known/x",
+      "/...",
+      "/%2fa",
+      "/a%2Fb%20c",
+      "/people/J%C3%BCrgen",
+      "/a?to=%2F%2Fother.example",
+      "/a#//other.example",
+      "/a?x=1&x=2#part",
+      long,
+    ]) {
+      expect(safeCallbackUrl(own, "/home")).toBe(own);
+    }
+    expect(safeCallbackUrl("/a/../projects/./12?tab=risks")).toBe("/projects/12?tab=risks");
+  });
+  it("only ever answers with the fallback or an address on this site (generated values, fixed seed)", () => {
+    const parts = ["/", "/", "/", "\\", ".", "..", "%2e", "%2E", "%2f", "%5c", "a", "other.example", "?", "#", "@", ":", " ", "\t", "\u2215", "\uff0f", "\uff0e"];
+    let seed = 20261225;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const wrong: string[] = [];
+    let kept = 0;
+    for (let i = 0; i < 5000; i++) {
+      const value = "/" + Array.from({ length: 1 + next(7) }, () => parts[next(parts.length)]).join("");
+      const result = safeCallbackUrl(value, "FALLBACK");
+      if (result === "FALLBACK") continue;
+      kept++;
+      const there = URL.canParse(result, "https://hub.example") ? new URL(result, "https://hub.example").origin : "";
+      if (!/^\/(?![/\\])/.test(result) || there !== "https://hub.example") wrong.push(value);
+    }
+    expect(wrong).toEqual([]);
+    expect(kept).toBeGreaterThan(1000);
+  });
 });
 
 describe("signInHref", () => {

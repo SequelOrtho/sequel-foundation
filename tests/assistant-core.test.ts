@@ -190,6 +190,47 @@ describe("renderAnswer", () => {
     expect(isHubPath("/requests/mp_1")).toBe(true);
     expect(isHubPath("/requests/mp_1\u0007")).toBe(false);
   });
+
+  it.each([
+    "/.//other.example",
+    "/..//other.example/x",
+    "/a/..//other.example?q=1#h",
+    "/%2e//other.example",
+    "/a/%2E%2e//other.example",
+    "/.///other.example",
+  ])("accepts only an address on this hub (case %#)", (href) => {
+    expect(isHubPath(href)).toBe(false);
+    expect(linksInToolResult(JSON.stringify({ link: href }))).toEqual([]);
+    expect(renderAnswer(`[Open](${href})`, new Set([href]))).toEqual([
+      { type: "paragraph", inlines: [{ type: "text", text: "Open" }] },
+    ]);
+  });
+
+  it("accepts a hub's own paths: dots, encoded characters, query and fragment", () => {
+    for (const href of ["/", "/a//b", "/a/../b", "/files/report.v1.2.pdf", "/...", "/a%2Fb%20c", "/people/Jürgen", "/a?to=//other.example", "/a#//other.example", "/a?x=1&x=2#part"]) {
+      expect(isHubPath(href)).toBe(true);
+    }
+  });
+
+  it("accepts only addresses on this hub (generated values, fixed seed)", () => {
+    const parts = ["/", "/", "/", "\\", ".", "..", "%2e", "%2E", "%2f", "a", "other.example", "?", "#", "@", ":", " ", "\t", "\u2215", "\uff0f"];
+    let seed = 20261225;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const wrong: string[] = [];
+    let kept = 0;
+    for (let i = 0; i < 5000; i++) {
+      const href = "/" + Array.from({ length: 1 + next(7) }, () => parts[next(parts.length)]).join("");
+      if (!isHubPath(href)) continue;
+      kept++;
+      const there = new URL(href, "https://hub.example");
+      if (there.origin !== "https://hub.example" || there.pathname.startsWith("//")) wrong.push(href);
+    }
+    expect(wrong).toEqual([]);
+    expect(kept).toBeGreaterThan(1000);
+  });
 });
 
 describe("fit", () => {

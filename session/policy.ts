@@ -28,6 +28,7 @@
 // 5. A session this browser signed out of is refused, also when a late answer
 //    puts its cookie back (./signed-out-marker).
 
+import { isOwnPath } from "./own-path";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
@@ -53,9 +54,7 @@ const STRIPPED_PARAMS = ["_rsc"];
 // API or auth route (landing on raw JSON or back on the sign-in page is a dead
 // end of its own). Anything else falls back.
 export function safeCallbackUrl(raw: string | null | undefined, fallback = "/"): string {
-  if (typeof raw !== "string" || raw === "") return fallback;
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return fallback;
-  if (/[\u0000-\u001f]/.test(raw)) return fallback;
+  if (typeof raw !== "string" || !isOwnPath(raw)) return fallback;
   let url: URL;
   try {
     url = new URL(raw, "http://local.invalid");
@@ -69,7 +68,8 @@ export function safeCallbackUrl(raw: string | null | undefined, fallback = "/"):
   }
   for (const p of STRIPPED_PARAMS) url.searchParams.delete(p);
   const search = url.searchParams.toString();
-  return path + (search ? `?${search}` : "") + url.hash;
+  const result = path + (search ? `?${search}` : "") + url.hash;
+  return isOwnPath(result) ? result : fallback;
 }
 
 // The sign-in page URL that returns to `pathAndSearch` afterwards (relative).
