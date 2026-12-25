@@ -56,7 +56,7 @@ describe("safeCallbackUrl", () => {
     "/.//",
     "/.///other.example",
     `/${"a/../".repeat(2000)}/other.example`,
-  ])("a path that parsing would turn into another site's address falls back (case %#)", (value) => {
+  ])("answers with the fallback unless the address is on this site (case %#)", (value) => {
     expect(safeCallbackUrl(value, "/home")).toBe("/home");
     expect(signInHref(value)).toBe("/auth/signin");
   });

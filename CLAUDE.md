@@ -429,5 +429,5 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 ## Lessons learned (Dec 2026, check what is returned: v0.54.2)
 
-- **A check made on the input says nothing about the value after it is parsed: check what is returned.** The address a person is sent to after signing in is now checked after it is parsed as well as before, by one small rule used both times, so the two checks cannot drift apart.
-- **Compared old against new over a generated set before it was settled.** Two things to show: every answer is the fallback or an address on this site, and a hub's own addresses come back unchanged. The script is not kept; a smaller set with a fixed seed is in `tests/session-policy.test.ts`.
+- **Check the value you return, with the same rule as the value you were given.** The after-sign-in address and the Ask the Hub links are held to one small rule in one place (`session/own-path.ts`, private to the package), so the checks cannot drift apart. A rule about a returned value is tested on what is returned.
+- **Compared old against new over a generated set before it was settled.** Two things to show: every answer is the fallback or an address on this site, and a hub's own addresses give the same answer as before. The scripts are not kept; smaller sets with a fixed seed are in `tests/session-policy.test.ts` and `tests/assistant-core.test.ts`.

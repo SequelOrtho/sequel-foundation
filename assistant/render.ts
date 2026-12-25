@@ -7,12 +7,20 @@
 // this conversation (`allowed`). Anything else (another site, `//host`,
 // `/\host`, `javascript:`, a made-up record path) shows as its label text.
 
+import { isOwnPath } from "../session/own-path";
+
 export type Inline = { type: "text"; text: string } | { type: "bold"; text: string } | { type: "link"; text: string; href: string };
 export type Block = { type: "paragraph"; inlines: Inline[] } | { type: "list"; ordered: boolean; items: Inline[][] };
 
-/** A same-origin Hub path: one leading slash, no scheme, no backslash, no control characters. */
+/** A same-origin Hub path, as written and as a browser resolves it: one leading slash, no scheme, no backslash, no spaces or control characters. */
 export function isHubPath(href: string): boolean {
-  return /^\/(?![/\\])[^\s\\]*$/.test(href) && !/[\u0000-\u001f]/.test(href);
+  if (!isOwnPath(href) || /[\s\\]/.test(href)) return false;
+  try {
+    const url = new URL(href, "http://local.invalid");
+    return isOwnPath(url.pathname + url.search + url.hash);
+  } catch {
+    return false;
+  }
 }
 
 /** The Hub links a tool result carries ("link" fields of its JSON). */

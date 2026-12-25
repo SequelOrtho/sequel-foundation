@@ -28,6 +28,7 @@
 // 5. A session this browser signed out of is refused, also when a late answer
 //    puts its cookie back (./signed-out-marker).
 
+import { isOwnPath } from "./own-path";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
@@ -47,12 +48,6 @@ export const SESSION_ENDED_MESSAGE = "Your session has ended. Sign in again to c
 // cache buster on client-side navigations (an RSC fetch that the proxy turned
 // into a sign-in redirect would otherwise carry it back after sign-in).
 const STRIPPED_PARAMS = ["_rsc"];
-
-// A path on this hub: exactly one leading slash and no control characters.
-// Asked of the value that came in and of the address handed back.
-function isOwnPath(value: string): boolean {
-  return /^\/(?![/\\])/.test(value) && !/[\u0000-\u001f]/.test(value);
-}
 
 // A post-sign-in destination the hub can safely send someone to: same-origin
 // path only (no scheme, no protocol-relative "//", no backslash tricks), not an
