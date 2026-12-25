@@ -18,6 +18,23 @@ export const DEFAULT_WARN_BEFORE_SECONDS = 120;
 /** Static files and images never pass the session proxy, so they don't extend it. */
 const NOT_THROUGH_PROXY = /^\/(_next\/(static|image)|favicon\.ico)/;
 
+/** Marks SessionWatch's own check after a refused call, so it never counts as the person's activity. */
+export const REFUSED_CHECK_PARAM = "after-refusal";
+
+type RequestEntry = { name: string; initiatorType: string; responseStatus?: number };
+
+/**
+ * True for one of the page's own `/api/` calls that was answered 401 or 403
+ * (v0.56.0). The sign-in library's addresses are left out: the session check is
+ * one of them. A browser that doesn't report the status never says so.
+ */
+export function isRefusedCall({ name, initiatorType, responseStatus }: RequestEntry, origin: string): boolean {
+  if (initiatorType !== "fetch" && initiatorType !== "xmlhttprequest") return false;
+  if ((responseStatus !== 401 && responseStatus !== 403) || !URL.canParse(name)) return false;
+  const url = new URL(name);
+  return url.origin === origin && url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/auth/");
+}
+
 /** True when a resource-timing entry is a request that extended the session. */
 export function extendsSession(
   entry: { name: string; initiatorType: string; responseStatus?: number },
@@ -38,7 +55,7 @@ export function extendsSession(
   } catch {
     return false;
   }
-  if (url.origin !== origin) return false;
+  if (url.origin !== origin || url.searchParams.has(REFUSED_CHECK_PARAM)) return false;
   // Of the /api/auth/* routes only the session read counts. The others that a
   // page can fetch (csrf, providers) do pass the hub's proxy, which re-issues
   // the cookie, but leaving them out can only make the warning come early.

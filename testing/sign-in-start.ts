@@ -13,6 +13,7 @@
 // proxy.ts (bypassOnSignOut).
 import { CALLBACK_URL_FIELD, SIGN_IN_PATH, SIGN_IN_START_PATH } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
+import { withoutComments } from "./without-comments";
 
 type SignIn = (provider: string, options: { redirectTo?: string; redirect?: boolean }) => Promise<unknown>;
 
@@ -203,10 +204,6 @@ const hasValue = (field: Map<string, string>) => {
   const value = field.get("value") ?? field.get("defaultValue");
   return value === undefined ? field.has("...") : !/^(?:(["'`])\s*\1|undefined|null|)$/.test(value);
 };
-
-/** Comments out, code and strings kept. */
-const withoutComments = (source: string) =>
-  source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) => (found[0] === "/" ? " " : found));
 
 function sourceIssues(files: readonly SourceFile[], allow: Record<string, string>): string[] {
   const issues: string[] = [];

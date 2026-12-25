@@ -23,6 +23,12 @@
 // apart than that, a Sign Out may not hold (see endedBySignOut). Nothing clears
 // the marker at sign-in, so there is no second place where the order of two
 // cookies could go wrong.
+//
+// Since v0.56.0 the same wrapper can also hold a session's longest life and the
+// hub's list of ended sessions (./ended-sessions). Both are off until a hub
+// passes `endedSessions`.
+
+import { SESSION_ID_CLAIM, endedSessionsReader, pastLongestLife, type EndedSessionsCheck } from "./ended-sessions";
 
 /** The cookie the sign-out answer sets. Its value is a time in ms, nothing about the person. */
 export const SIGNED_OUT_AT_COOKIE = "sequel.signed-out-at";
@@ -129,6 +135,17 @@ export type HoldSignOutOptions = {
    * make Auth.js end everybody's session. Default: console.error.
    */
   onError?: (error: unknown) => void;
+  /**
+   * Turns on ending sessions on the server (v0.56.0): each sign-in gets an id, and
+   * a session is refused once it is seven days old. Left out, nothing changes.
+   *
+   * - The set-up the hub's server code uses passes the list, and a session that
+   *   is on it is refused.
+   * - The set-up `proxy.ts` uses passes `"proxy"`: the id is carried and the
+   *   seven days hold, and nothing is read. The proxy may not be able to reach a
+   *   database, and must not carry one.
+   */
+  endedSessions?: EndedSessionsCheck | "proxy";
 };
 
 /** The part of Auth.js's jwt callback arguments this reads. */
@@ -145,12 +162,18 @@ type JwtArgs = { token: object; account?: unknown; trigger?: string };
  * session is over, and otherwise runs the hub's callback and carries the record
  * on, also when that callback builds a new token or an update tries to change
  * it. The hub's own null is kept, and so is an error it throws. The hub's
- * callback is not run for a refused session.
+ * callback is not run for a refused session. `endedSessions` adds the longest
+ * life and the hub's list of ended sessions.
  */
 export function holdSignOut<Args extends JwtArgs, Token extends object>(
-  { readCookie, onError = (error) => console.error("[session] signed-out marker could not be read; not checked", error) }: HoldSignOutOptions,
+  {
+    readCookie,
+    onError = (error) => console.error("[session] signed-out marker could not be read; not checked", error),
+    endedSessions,
+  }: HoldSignOutOptions,
   jwt: (args: Args) => Token | null | Promise<Token | null>,
 ): (args: Args) => Promise<Token | null> {
+  const isEnded = endedSessions && endedSessions !== "proxy" ? endedSessionsReader(endedSessions) : null;
   return async (args) => {
     let raw: string | null | undefined;
     try {
@@ -167,13 +190,21 @@ export function holdSignOut<Args extends JwtArgs, Token extends object>(
       ? // Recorded even when it is too far ahead to act on: it may come within reach later.
         { signedInAt: now, signedOutSeen: parseSignedOutAt(raw, Infinity) ?? undefined }
       : { signedInAt: carried[SIGNED_IN_AT_CLAIM], signedOutSeen: carried[SIGNED_OUT_SEEN_CLAIM] };
-    if (!signingIn && endedBySignOut(record, parseSignedOutAt(raw, now))) return null;
+    if (!signingIn) {
+      if (endedBySignOut(record, parseSignedOutAt(raw, now))) return null;
+      if (endedSessions && pastLongestLife(record.signedInAt, now)) return null;
+      if (await isEnded?.(carried)) return null;
+    }
+    // Made at sign-in and never given to an older session, which goes by its `sub`.
+    const id = endedSessions && (signingIn ? crypto.randomUUID() : carried[SESSION_ID_CLAIM]);
 
     const token = await jwt(args);
     if (token === null) return null;
     const { [SIGNED_IN_AT_CLAIM]: _at, [SIGNED_OUT_SEEN_CLAIM]: _seen, ...rest } = token as Record<string, unknown>;
+    if (endedSessions) delete rest[SESSION_ID_CLAIM];
     return {
       ...rest,
+      ...(id !== undefined && { [SESSION_ID_CLAIM]: id }),
       ...(record.signedInAt !== undefined && { [SIGNED_IN_AT_CLAIM]: record.signedInAt }),
       ...(record.signedOutSeen !== undefined && { [SIGNED_OUT_SEEN_CLAIM]: record.signedOutSeen }),
     } as Token;
