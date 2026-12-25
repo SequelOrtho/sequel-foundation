@@ -14,10 +14,15 @@
 // database. It does not look at whether each page and route asks `auth()`.
 //
 // What it reads from source, and what it can't see there: it counts the calls of
-// next-auth's default export, whatever the file calls it, and every one beyond
-// the set-ups handed in is an issue. A set-up reached another way (a dynamic
-// import, `Auth` of the library itself, a session cookie opened by hand) is not
-// seen, nor is any file left out of `files`. An expression given to
+// next-auth's default export, under whatever name the file imports it, and
+// compares the total with the number of set-ups handed in. It compares totals,
+// not which call is which, so an unlisted set-up is missed where the total still
+// comes out right: two listed set-ups made by one call (a shared helper, a loop),
+// or an entry in `others` with no call of its own, leave room for one more. A
+// call by a second name (`const make = NextAuth`, a re-export from the hub's own
+// module) is not counted, nor is a set-up reached another way (a dynamic import,
+// `Auth` of the library itself, a session cookie opened by hand), nor anything
+// in a file left out of `files`. An expression given to
 // `recheckOnRefusal` is taken at its word; only a written-out `false` is refused.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
 import { LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
@@ -34,7 +39,7 @@ export type EndedSessionsWiring = {
   config: object;
   /** The object the set-up that `proxy.ts` uses passes to `NextAuth(…)`. */
   proxy: object;
-  /** Any further set-up the hub makes with `NextAuth(…)`, by name. One that is made and not listed is an issue. */
+  /** Any further set-up the hub makes with `NextAuth(…)`, by name. The calls in the source are counted against this list; the header says what that misses. */
   others?: Record<string, object>;
   /** `import * as library from "@auth/core"`: the library `next-auth` is built on. */
   library: { Auth: (req: Request, config: never) => Promise<unknown>; raw: symbol; skipCSRFCheck: symbol };
