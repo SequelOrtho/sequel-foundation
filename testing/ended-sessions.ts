@@ -12,9 +12,17 @@
 // sign-in library, and has no React, no next/* and no node:* here. It checks the
 // hub's wiring, not its storage: the hub tests its own store against its own
 // database. It does not look at whether each page and route asks `auth()`.
+//
+// What it reads from source, and what it can't see there: it counts the calls of
+// next-auth's default export, whatever the file calls it, and every one beyond
+// the set-ups handed in is an issue. A set-up reached another way (a dynamic
+// import, `Auth` of the library itself, a session cookie opened by hand) is not
+// seen, nor is any file left out of `files`. An expression given to
+// `recheckOnRefusal` is taken at its word; only a written-out `false` is refused.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
 import { LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
+import { withoutComments } from "./without-comments";
 
 type Args = Record<string, unknown>;
 type Config = { callbacks?: { jwt?: (args: never) => unknown } };
@@ -26,7 +34,7 @@ export type EndedSessionsWiring = {
   config: object;
   /** The object the set-up that `proxy.ts` uses passes to `NextAuth(…)`. */
   proxy: object;
-  /** Any further set-up whose `auth()` the hub's server code calls, by name. */
+  /** Any further set-up the hub makes with `NextAuth(…)`, by name. One that is made and not listed is an issue. */
   others?: Record<string, object>;
   /** `import * as library from "@auth/core"`: the library `next-auth` is built on. */
   library: { Auth: (req: Request, config: never) => Promise<unknown>; raw: symbol; skipCSRFCheck: symbol };
@@ -46,6 +54,8 @@ export type EndedSessionsWiring = {
   files: readonly SourceFile[];
   /** The module holding the proxy's set-up, by the last part of its path. Only `proxy.ts` may import it. */
   proxyModule?: string;
+  /** The module holding the server's set-up, by the last part of its path (`/index` aside). `proxy.ts` must not import it. */
+  serverModule?: string;
 };
 
 const HUB = "https://hub.example";
@@ -55,10 +65,10 @@ let runs = 0;
 
 /** What is wrong with the wiring, in words; empty when a session can be ended on the server. */
 export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<string[]> {
-  const { proxy, others = {}, library, POST, setStore, setRequest, setSignOut, addresses, files, proxyModule = "proxy-auth" } = wiring;
+  const { proxy, others = {}, library, POST, setStore, setRequest, setSignOut, addresses, files, proxyModule = "proxy-auth", serverModule = "auth" } = wiring;
   const main = wiring.config;
   const checked: [string, object][] = [["the server's set-up", main], ...Object.entries(others)];
-  const issues = sourceIssues(files, proxyModule);
+  const issues = sourceIssues(files, { proxyModule, serverModule, setUps: 2 + Object.keys(others).length });
 
   // The list, in memory, with what the hub asked of it.
   const rows = new Map<string, EndedSession>();
@@ -244,21 +254,44 @@ function keepCookies(jar: Jar, answer: Response): void {
 
 const deletesSession = (answer: Response) => answer.headers.getSetCookie().some((cookie) => sessionCookieNames(cookie.split("=")[0] + "=x").length > 0 && /^[^=]+=;/.test(cookie));
 
-const importsOf = (source: string) => [...source.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((found) => found[1]);
+/** The modules a file imports; a type-only import brings no code and is left out. */
+const importsOf = (source: string) =>
+  [...source.replace(/\bimport\s+type\b[^"';]*["'][^"']*["']/g, "").matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((found) => found[1]);
 
-function sourceIssues(files: readonly SourceFile[], proxyModule: string): string[] {
+/** The last part of a module's path, without its extension or `/index`. */
+const moduleName = (specifier: string) => specifier.replace(/\.[cm]?[jt]s$/, "").replace(/\/index$/, "").split("/").pop();
+
+/** How many times a file calls next-auth's default export, by the name it gave it. */
+function setUpsIn(source: string): number {
+  const names = [...source.matchAll(/\bimport\s+(?!type\b)(?:(\w+)|\{[^}]*\bdefault\s+as\s+(\w+)[^}]*\})[^;"']*\bfrom\s*["']next-auth["']/g)].map((found) => found[1] ?? found[2]);
+  return names.reduce((calls, name) => calls + [...source.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].length, 0);
+}
+
+function sourceIssues(given: readonly SourceFile[], { proxyModule, serverModule, setUps }: { proxyModule: string; serverModule: string; setUps: number }): string[] {
   const issues: string[] = [];
+  const files = given.map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), source: withoutComments(source) }));
+  const imports = (source: string, name: string) => importsOf(source).some((specifier) => moduleName(specifier) === name);
   const isProxyFile = (path: string) => /^(?:src\/)?(?:proxy|middleware)\.[cm]?[jt]s$/.test(path);
-  const names = (specifier: string) => specifier.replace(/\.[cm]?[jt]s$/, "").split("/").pop() === proxyModule;
-  const users = files.map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), source })).filter(({ source }) => importsOf(source).some(names));
+  const users = files.filter(({ source }) => imports(source, proxyModule));
   if (!users.some(({ path }) => isProxyFile(path))) {
     issues.push(`proxy.ts does not import ${proxyModule}, or is not in \`files\`: the proxy must use the set-up that reads no list.`);
+  }
+  for (const { path, source } of files) {
+    if (isProxyFile(path) && imports(source, serverModule)) issues.push(`${path} imports ${serverModule}, the server's set-up, which brings the list's store with it: import ${proxyModule} only.`);
   }
   for (const { path } of users) {
     if (!isProxyFile(path)) issues.push(`${path} imports ${proxyModule}, whose auth() never reads the list: an ended session would be let in there. Import the server's auth.`);
   }
-  if (!files.some(({ source }) => (source.match(/<SessionWatch\b[\s\S]*?\/>/g) ?? []).some((tag) => /\brecheckOnRefusal\b/.test(tag)))) {
-    issues.push("No <SessionWatch recheckOnRefusal>: a person whose session was ended would see only the route's own refusal.");
+  const made = files.flatMap(({ path, source }) => Array<string>(setUpsIn(source)).fill(path));
+  if (made.length !== setUps) {
+    issues.push(
+      `The source makes ${made.length} sign-in set-ups with NextAuth(…) (${made.join(", ") || "none"}) and this check was given ${setUps}: ` +
+        (made.length > setUps ? "one that is not checked may let an ended session in. Remove it, or pass its config in `others`." : "call NextAuth once for each set-up, in a file in `files`, so that one more would be seen."),
+    );
+  }
+  const watches = files.flatMap(({ source }) => source.match(/<SessionWatch\b[\s\S]*?\/>/g) ?? []);
+  if (!watches.length || !watches.every((tag) => /\brecheckOnRefusal\b(?!\s*=\s*\{\s*false\s*\})/.test(tag))) {
+    issues.push("No <SessionWatch recheckOnRefusal>, or one without it: a person whose session was ended would see only the route's own refusal.");
   }
   return issues;
 }

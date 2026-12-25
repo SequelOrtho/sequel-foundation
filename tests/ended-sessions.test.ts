@@ -5,12 +5,14 @@ import {
   LONGEST_SESSION_SECONDS,
   SESSION_ENDED_PARAM,
   SIGNED_OUT_AT_COOKIE,
+  SIGN_OUT_WRITE_LIMIT_MS,
   endPersonSessions,
   eraseEndedSessionsBefore,
   holdSignOut,
   recordSignOut,
   safeCallbackUrl,
   signInHref,
+  signOutRoute,
   signedOutResponse,
   type EndedSession,
   type EndedSessionStore,
@@ -96,7 +98,20 @@ describe("the keys and the rows", () => {
     }
     expect(endedByRows(session, [])).toBe(false);
     expect(endedByRows(session, [...row("person:pat", T - 1), ...row("person:other", T)])).toBe(true);
-    expect(() => endedByRows(session, [{ key: "person:pat", endedAt: new Date(NaN) }])).toThrow(/no readable time/);
+  });
+  it("a row with no readable time never hides one that ends the session, in either order; alone it is a failed read", () => {
+    const session = { key: "session:a", people: ["person:pat", "person:other"], signedInAt: T };
+    for (const time of [null, undefined, new Date(NaN), "", "no time", NaN, Infinity, 0, T / 1000, T]) {
+      const bad = { key: "person:pat", endedAt: time as never };
+      for (const good of [{ key: "session:a", endedAt: new Date(T - DAY) }, { key: "session:a", endedAt: null as never }, { key: "person:other", endedAt: new Date(T) }]) {
+        expect(endedByRows(session, [bad, good])).toBe(true);
+        expect(endedByRows(session, [good, bad])).toBe(true);
+      }
+      const earlier = { key: "person:other", endedAt: new Date(T - 1) };
+      for (const rows of [[bad], [bad, earlier], [earlier, bad]]) expect(() => endedByRows(session, rows)).toThrow(/no readable time/);
+      expect(endedByRows(session, [{ ...bad, key: "person:someone else" }])).toBe(false);
+    }
+    expect(endedByRows(session, [{ key: "person:pat", endedAt: new Date(T).toISOString() as never }])).toBe(true); // a store that keeps text
   });
 });
 
@@ -164,6 +179,43 @@ describe("Sign Out ends this sign-in only", () => {
     await recordSignOut(store)({ token: { sid: "secret-id" } });
     expect(store.end).toHaveBeenCalledTimes(2);
     expect(lines()).toEqual(["[session] ended sessions could not be written (DbError P2021); reason: signed-out"]);
+  });
+  it("a write that never settles, or fails and then never settles, holds Sign Out for a few seconds and no longer", async () => {
+    expect(SIGN_OUT_WRITE_LIMIT_MS).toBe(4000);
+    for (const [firstFails, tries] of [[false, 1], [true, 2]] as const) {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      errors.mockClear();
+      const store = memory();
+      let fail: (error: Error) => void = () => {};
+      store.end.mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+      if (firstFails) store.end.mockRejectedValueOnce(new Error("first"));
+      let answer: Response | null = null;
+      const { POST } = signOutRoute({ endSession: () => recordSignOut(store)({ token: { sid: "a" } }) });
+      const asked = POST(new Request("https://hub.example/auth/sign-out", { method: "POST" })).then((res) => (answer = res));
+      await vi.advanceTimersByTimeAsync(SIGN_OUT_WRITE_LIMIT_MS - 1);
+      expect(answer).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await asked;
+      expect(answer!.status).toBe(303);
+      expect(answer!.headers.getSetCookie().some((c) => c.startsWith(SIGNED_OUT_AT_COOKIE))).toBe(true);
+      fail(new Error("late")); // nobody is listening any more, and nothing is reported twice
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(store.end).toHaveBeenCalledTimes(tries);
+      expect(lines()).toEqual(["[session] ended sessions could not be written (RanOutOfTime); reason: signed-out"]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+  it("a write in time leaves no timer behind, and an administrator's end has no limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const store = memory();
+    await recordSignOut(store)({ token: { sid: "a" } });
+    let done = () => {};
+    store.end.mockImplementation(() => new Promise<void>((resolve) => (done = resolve)));
+    const ending = endPersonSessions(store, ["pat@example.test"], "roles-changed");
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    done();
+    expect(await ending).toBe(true);
   });
   it("a session with no id at all, or no session, writes nothing and says so", async () => {
     const store = memory();

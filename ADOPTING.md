@@ -367,27 +367,30 @@ it.each(["", "true"])("Sign Out holds with the frame setting %j", async (setting
 
 For every hub that signs in through Auth.js and already has "Making Sign Out hold" above (v0.56.0; DESIGN-CONVENTIONS §4 "A session can be ended on the server"). Until a hub does this, Sign Out ends the session in that browser only. With it, Sign Out ends that sign-in wherever its cookie is held, and an administrator can end every open session of a person. The rules are here; the hub brings one table. **The pin alone changes nothing:** without `endedSessions` every piece behaves as in v0.55.0. It is a pull request of its own, because it adds a table and a read of the database on each signed-in request.
 
-**1. The table and its store** (`lib/auth/ended-session-store.ts`). One additive table, `EndedSession`: `id`, `key` (text, unique), `endedAt`, `reason`, and an index on `endedAt` for the erase job. A Sign Out row holds a random id and no name. A row an administrator caused holds the person's address. Who did it goes in the hub's audit log, not here.
+**1. The table and its store** (`lib/auth/ended-session-store.ts`). One additive table, `EndedSession`: `id`, `key` (text, unique), `endedAt`, `reason`, and an index on `endedAt` for the erase job. All four are required columns, `endedAt` above all: a person's row with no time ends nothing, and is logged as a failed read. A Sign Out row holds a random id and no name. A row an administrator caused holds the person's address. Who did it goes in the hub's audit log, not here.
 
 ```ts
 import type { EndedSessionStore } from "@sequel/foundation/session/policy";
 import { prisma } from "@/lib/prisma";
 
 export const endedSessionStore: EndedSessionStore = {
-  // All rows or none, and a key already there keeps the later time.
+  // All rows or none, and a key already there keeps the later time. Update, insert,
+  // update: the first takes hold of an old row, so the erase job can't delete it
+  // between the insert that skips it and the last update, and lose the end.
   end: (rows) =>
     prisma.$transaction(
-      rows.flatMap((row) => [
-        prisma.endedSession.createMany({ data: [row], skipDuplicates: true }),
-        prisma.endedSession.updateMany({ where: { key: row.key, endedAt: { lt: row.endedAt } }, data: { endedAt: row.endedAt, reason: row.reason } }),
-      ]),
+      rows.flatMap((row) => {
+        const later = () =>
+          prisma.endedSession.updateMany({ where: { key: row.key, endedAt: { lt: row.endedAt } }, data: { endedAt: row.endedAt, reason: row.reason } });
+        return [later(), prisma.endedSession.createMany({ data: [row], skipDuplicates: true }), later()];
+      }),
     ),
   // Exact keys, straight from the database: no pattern match, no cache, no time limit, no catch.
   find: (keys) => prisma.endedSession.findMany({ where: { key: { in: [...keys] } }, select: { key: true, endedAt: true } }),
 };
 ```
 
-Let both throw. What happens then is decided once, in the foundation: a failed read lets people carry on and writes one log line a minute; a failed Sign Out write is tried twice, logged, and the person is still signed out of that browser. A catch, a time limit or a cache in the store undoes one of those without a word.
+Let both throw. What happens then is decided once, in the foundation: a failed read lets people carry on and writes one log line a minute; a failed Sign Out write is tried twice, logged, and the person is still signed out of that browser. The read is waited for however slow it is. The Sign Out write is not: after four seconds in all (`SIGN_OUT_WRITE_LIMIT_MS`) it counts as failed, so a person can always sign out. A store on a database without `skipDuplicates` keeps the same three steps, or uses one statement that inserts or moves the time forward. A catch, a time limit or a cache in the store undoes one of those without a word.
 
 **2. Two sign-in set-ups from one config.** `proxy.ts` must not carry a database, and may not be able to reach one, so it gets a set-up of its own. Move the object the hub gives `NextAuth` into a function in `lib/auth/config.ts`:
 
@@ -444,13 +447,19 @@ In `proxy.ts`, import `auth` from there, and answer a refused session with `sign
 
 **4. What the person sees.** The sign-in page shows `SESSION_ENDED_MESSAGE` ("Your session has ended. Sign in again to continue.") when its address carries `SESSION_ENDED_PARAM` (`ended`) and no `error`. It must ask the server's `auth()`, or it would greet someone whose session is over. Add `recheckOnRefusal` to `<SessionWatch>`: when a call of the page's own is answered 401 or 403 the tab checks the session, and shows the "You've been signed out" screen if it is over.
 
-**5. An administrator's end.** From the route that removes a person or ends their sessions, once the caller's right to do it is checked:
+**5. An administrator's end.** From the route that removes a person, changes their roles or ends their sessions, once the caller's right to do it is checked:
 
 ```ts
-const ended = await endPersonSessions(endedSessionStore, everyAddressTheHubKnows, "ended-by-admin"); // or "access-removed"
+const ended = await endPersonSessions(endedSessionStore, everyAddressTheHubKnows, "ended-by-admin"); // or "access-removed", "roles-changed"
 ```
 
-`false` means it was not written (tried twice and logged): say so on the screen, and never report it as done. In a removal, call it after the removal and outside its transaction, so a fault here never blocks one. A change of role ends nothing. Say in the confirmation what it does not do: the person can sign in again if they still may, and a lost device also needs their Microsoft sign-ins ended.
+**A change of a person's roles ends their sessions too,** by the owner's word: "A role change should end the person's session" (Mike, 2026-12-25). Which changes count, and what the person is told, are settled in each hub.
+
+**A hub with a Claude connector, or any other lane that takes a token of its own, ends that too, in the same action.** Those requests never pass through this check, so ending a person's sessions does not reach them, and a connection goes on reading as that person until it runs out. For End Sessions the owner has ruled: asked "When an Admin presses End Sessions for a person, should their Claude connections end too?", he answered "G1-agree" (Mike, 2026-12-25; the recommendation shown was yes).
+
+**Pass the addresses the person had before, too.** A session is found by the addresses it signed in with. After an address is changed in the hub, an end under the new one alone answers `true` and misses a session that carries only the old one. End the sessions under the old address when it is changed, or keep it and pass it.
+
+`false` means it was not written (tried twice and logged): say so on the screen, and never report it as done. In a removal or a change of roles, call it afterwards and outside that transaction, so a fault here never blocks one. Say in the confirmation what it does not do: the person can sign in again if they still may, and a lost device also needs their Microsoft sign-ins ended.
 
 **6. Erasing.** In a job the hub already runs, delete the rows with `endedAt` before `eraseEndedSessionsBefore()` (31 days), and never sooner: a row must outlive every session it could have ended, and a session lives up to seven days (`LONGEST_SESSION_SECONDS`). After the database is restored to an earlier time the rows written since are gone, and what they ended would work again: make everyone sign in again.
 
@@ -511,9 +520,9 @@ it("a session can be ended on the server: the wiring from the foundation's ADOPT
 }, 30_000);
 ```
 
-It reports a set-up that never reads the list, a page or route that uses the proxy's `auth`, an answer kept between requests, a second read in one request, an address that is missed, a Sign Out that is not recorded or ends more than that sign-in, a failed read that signs people out or is not logged once, a session that outlives seven days, and two set-ups that do not open each other's cookies. It does not test the hub's store: a test against the hub's own database does (a second end keeps the later time; `j_doe@` never matches `j.doe@`; the erase at 30 and 32 days). It does not see whether each page and route asks (step 3).
+It reports a set-up that never reads the list, a page or route that uses the proxy's `auth`, an answer kept between requests, a second read in one request, an address that is missed, a Sign Out that is not recorded or ends more than that sign-in, a failed read that signs people out or is not logged once, a session that outlives seven days, two set-ups that do not open each other's cookies, a proxy that imports the server's set-up, and a `NextAuth(…)` anywhere in `files` that it was not given. For that last one it counts the calls in the source, so call `NextAuth` once for each set-up and pass a third in `others`. **What it can't see:** a set-up reached another way (a dynamic import, the library's own `Auth`, a session cookie opened by hand), a file left out of `files`, and what an expression given to `recheckOnRefusal` comes to. An ended session is let in wherever such a set-up is asked, with this test green, so look for them when you add it. It does not test the hub's store: a test against the hub's own database does (a second end keeps the later time; `j_doe@` never matches `j.doe@`; the erase at 30 and 32 days; an end and the erase started together on a 32-day-old row, many times, always leave the fresh row). It does not see whether each page and route asks (step 3).
 
-**What the hub sees.** Nobody signed in since v0.54.0 is signed out by the release. A session that is already open has no id of its own and is known by the library's `sub`, a random value for each sign-in, so its own Sign Out ends it too. A session from before v0.54.0 has no sign-in time and signs in once more. The idle timeout, the two-minute warning and Stay Signed In do not change; the seven-day end has no warning. A browser test that makes its own session cookie gives each one a `sid` of its own and `signedInAt: Date.now()`: with `sub` set to the person's address, one test's Sign Out would end every other's session. The test of "Making Sign Out hold" now reaches the store as well, so it mocks the store module too.
+**What the hub sees.** Nobody who signed in within the last seven days, on v0.54.0 or later, is signed out by the release. A session kept busy for longer than that has passed its longest life and signs in once more. A session that is already open has no id of its own and is known by the library's `sub`, a random value for each sign-in, so its own Sign Out ends it too. A session from before v0.54.0 has no sign-in time and signs in once more. The idle timeout, the two-minute warning and Stay Signed In do not change; the seven-day end has no warning. A browser test that makes its own session cookie gives each one a `sid` of its own and `signedInAt: Date.now()`: with `sub` set to the person's address, one test's Sign Out would end every other's session. The test of "Making Sign Out hold" now reaches the store as well, so it mocks the store module too.
 
 **After the deploy, on the hub's `*.netlify.app` address.** Sign in with two browsers, sign out of one: the other still works. End your own sessions from the administrator's screen: both go to sign-in with the message, and signing in works at once. Then read the site's log for "ended sessions could not be read": there should be none.
 

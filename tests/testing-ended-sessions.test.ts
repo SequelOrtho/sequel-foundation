@@ -54,14 +54,15 @@ async function Auth(req: Request, c: never): Promise<unknown> {
 const files = (more: Record<string, string> = {}) =>
   Object.entries({
     "proxy.ts": 'import { auth } from "@/lib/auth/proxy-auth";',
-    "lib/auth/index.ts": 'import { store } from "./store";',
+    "lib/auth/index.ts": 'import NextAuth from "next-auth";\nimport { store } from "./store";\nexport const { auth } = NextAuth({});',
+    "lib/auth/proxy-auth.ts": 'import NextAuth, { type NextAuthConfig } from "next-auth";\nexport const { auth } = NextAuth(authConfig("proxy")); // NextAuth(…) once',
     "app/layout.tsx": "<SessionWatch idleTimeoutSeconds={60 * 60} recheckOnRefusal />",
     ...more,
   }).map(([path, source]) => ({ path, source }));
 
 type Break = {
   server?: Partial<EndedSessionsCheck>; endedSessions?: EndedSessionsCheck | "proxy" | null; proxyEnded?: "proxy" | "store" | null;
-  store?: (real: EndedSessionStore) => EndedSessionStore; signOut?: "none" | "person"; secret?: string; proxySecret?: string;
+  store?: (real: EndedSessionStore) => EndedSessionStore; signOut?: "none" | "person"; secret?: string; proxySecret?: string | string[];
   other?: "unchecked"; session?: (args: { session: Claims; token: Claims }) => Claims; own?: (token: Claims, signingIn: boolean) => Claims | null;
   files?: Record<string, string>; POST?: EndedSessionsWiring["POST"];
 };
@@ -74,7 +75,7 @@ function hub(wrong: Break = {}): EndedSessionsWiring {
   const forward: EndedSessionStore = { end: (rows) => given.end(rows), find: (keys) => given.find(keys) };
   const store = wrong.store?.(forward) ?? forward;
   const check: EndedSessionsCheck = { store, addresses: (t) => [t.email, t.altEmails], perRequest: () => request.headers, ...wrong.server };
-  const setUp = (endedSessions?: EndedSessionsCheck | "proxy", secret?: string) => ({
+  const setUp = (endedSessions?: EndedSessionsCheck | "proxy", secret?: string | string[]) => ({
     providers: [],
     ...(secret && { secret }),
     callbacks: {
@@ -101,7 +102,7 @@ function hub(wrong: Break = {}): EndedSessionsWiring {
     setSignOut: (s) => void (signOut = s),
     signIn: { user: { email: "pat@example.test" }, profile: { upn: "Pat.Upn@example.test" } },
     addresses: ["pat@example.test", "pat.upn@example.test"],
-    files: files(wrong.files),
+    files: files({ ...(wrong.other && { "lib/connector/auth-2.ts": 'import NextAuth from "next-auth";\nNextAuth({});' }), ...wrong.files }),
   };
 }
 const only = async (wrong: Break, ...words: RegExp[]) => {
@@ -123,7 +124,7 @@ describe("endedSessionIssues", () => {
   it("one auth() that forgets the check, in a set-up of its own or by importing the proxy's", async () => {
     await only({ other: "unchecked" }, /^the connector's set-up never reads the list/);
     await only({ files: { "app/api/export/route.ts": 'import { auth } from "../../../lib/auth/proxy-auth";' } }, /^app\/api\/export\/route\.ts imports proxy-auth/);
-    await only({ files: { "proxy.ts": 'import { auth } from "@/lib/auth";' } }, /^proxy\.ts does not import proxy-auth/);
+    await only({ files: { "proxy.ts": 'import { auth } from "@/lib/auth";' } }, /^proxy\.ts does not import proxy-auth/, /^proxy\.ts imports auth, the server's set-up/);
   });
   it("the check not wired at all, or the proxy's half of it in the server", async () => {
     await only({ endedSessions: "proxy" }, /^the server's set-up never reads the list/);
@@ -187,6 +188,58 @@ describe("endedSessionIssues", () => {
   });
   it("no re-check on the page after a refused call", async () => {
     await only({ files: { "app/layout.tsx": "<SessionWatch idleTimeoutSeconds={1} />" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/layout.tsx": "<SessionWatch recheckOnRefusal={ false } />" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/layout.tsx": "<SessionWatch />{/* <SessionWatch recheckOnRefusal /> */}" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/layout.tsx": "// <SessionWatch recheckOnRefusal />" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/two/layout.tsx": "<SessionWatch />" } }, /^No <SessionWatch recheckOnRefusal>/);
+  });
+  it("a set-up the check was not given, whatever the file calls it, and one that can't be counted", async () => {
+    for (const source of [
+      'import NextAuth from "next-auth";\nimport { authConfig } from "@/lib/auth/config";\nconst { auth } = NextAuth(authConfig("proxy"));',
+      "import Make, { type Session } from 'next-auth'\nexport const x = Make ({})",
+      'import { type Session, default as Other } from "next-auth";\nOther({});',
+    ]) {
+      await only({ files: { "app/api/x/route.ts": source } }, /^The source makes 3 sign-in set-ups .*app\/api\/x\/route\.ts.* was given 2: one that is not checked/);
+    }
+    for (const source of ['import type NextAuth from "next-auth";\nNextAuth(', '// import NextAuth from "next-auth"; NextAuth({})', "function NextAuth() {}\nNextAuth();"]) await only({ files: { "app/x.ts": source } });
+    await only({ files: { "lib/auth/index.ts": "export const { auth } = makeAuth();" } }, /^The source makes 1 sign-in set-ups .* call NextAuth once for each/);
+  });
+  it("a proxy that takes from both set-ups", async () => {
+    for (const other of ["@/lib/auth", "./lib/auth/index", "./lib/auth/index.ts"]) {
+      await only({ files: { "proxy.ts": `import { x } from "@/lib/auth/proxy-auth";\nimport { auth } from "${other}";` } }, /^proxy\.ts imports auth, the server's set-up/);
+    }
+    await only({ files: { "proxy.ts": 'import { auth } from "@/lib/auth/proxy-auth";\nimport type { Session } from "@/lib/auth";\nimport { y } from "@/lib/auth/is-public";' } });
+  });
+  it("a proxy that seals with a key only it can open again", async () => {
+    await only({ proxySecret: ["another", "for-this-test-only"] }, /do not open each other's cookies/);
+  });
+  it("a sign-in refused after the person's sessions were ended", async () => {
+    const keepsEnding = (real: EndedSessionStore): EndedSessionStore => ({
+      ...real,
+      find: async (keys) => (await real.find(keys)).map((row) => ({ ...row, endedAt: new Date(row.endedAt.getTime() + 2000) })),
+    });
+    const issues = await endedSessionIssues(hub({ store: keepsEnding }));
+    expect(issues[0]).toBe("A sign-in by pat@example.test after their sessions were ended is refused.");
+  });
+  it("a session refused before its seven days are up", async () => {
+    const sixDays = (token: Claims) => (Date.now() - (token.signedInAt as number) > 6 * 86_400_000 ? null : token);
+    await only({ own: sixDays }, /^The proxy's set-up refuses a session a minute before/, /^the server's set-up refuses a session a minute before/);
+  });
+  it("a failed read that answers who is signed in and deletes the cookie all the same", async () => {
+    const right = hub();
+    let failed = false;
+    const wiring: EndedSessionsWiring = {
+      ...right,
+      setStore: (s) => right.setStore({ ...s, find: (keys) => s.find(keys).catch((e) => { failed = true; throw e; }) }),
+      library: {
+        ...right.library,
+        Auth: async (req, config) => {
+          const answer = await Auth(req, config);
+          return failed && answer instanceof Response ? new Response(await answer.text(), { headers: { "set-cookie": `${COOKIE}=; Max-Age=0` } }) : answer;
+        },
+      },
+    };
+    expect(await endedSessionIssues(wiring)).toEqual([expect.stringMatching(/signs people out when the list can't be read/)]);
   });
   it("never passes without checking: a refused test sign-in, or a session refused at once, is an issue", async () => {
     await only({ own: () => null }, /nothing was checked/);

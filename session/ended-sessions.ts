@@ -35,7 +35,7 @@ export const ERASE_ENDED_SESSIONS_AFTER_SECONDS = 31 * DAY_SECONDS;
 export const SESSION_ID_CLAIM = "sid";
 
 /** Why a row was written. The audit log, not this list, says who did it. */
-export type EndedSessionReason = "signed-out" | "access-removed" | "ended-by-admin";
+export type EndedSessionReason = "signed-out" | "access-removed" | "roles-changed" | "ended-by-admin";
 
 /** One row: `key` is `session:<sign-in id>` or `person:<address, trimmed, lower case>`, and is unique. */
 export type EndedSession = { key: string; endedAt: Date; reason: EndedSessionReason };
@@ -45,9 +45,15 @@ export interface EndedSessionStore {
   /**
    * Adds these rows, all or none. A row whose key is already there keeps the
    * LATER `endedAt` of the two: moved back, it would revive a session.
+   *
+   * When this answers, a row for every key is there, also when the erase job
+   * runs at the same moment. An insert that skips a key already there does not
+   * hold that row: the erase can delete it before the update that follows, and
+   * the end is lost while this says it was kept. So take hold of the row first
+   * (update, insert, update), or use one statement that does both.
    */
   end(rows: readonly EndedSession[]): Promise<unknown>;
-  /** The rows whose key is exactly one of `keys`: equality, never a pattern match. No cache. */
+  /** The rows whose key is exactly one of `keys`: equality, never a pattern match. No cache. `endedAt` is never null. */
   find(keys: readonly string[]): Promise<readonly Pick<EndedSession, "key" | "endedAt">[]>;
 }
 
@@ -64,8 +70,8 @@ export function personKey(address: unknown): string | null {
 /**
  * The key of a session's row. A session from before a hub's first release with
  * this has no id of its own: `sub`, which Auth.js makes at random for each
- * sign-in where there is no database adapter, stands in, so nobody is signed out
- * by the release and an old session can still be ended by its own Sign Out.
+ * sign-in where there is no database adapter, stands in, so a session within its
+ * seven days goes on and can still be ended by its own Sign Out.
  */
 export function sessionKey(token: Claims): string | null {
   const id = text(token[SESSION_ID_CLAIM]) ?? text(token.sub);
@@ -85,20 +91,26 @@ export function pastLongestLife(signedInAt: unknown, now: number): boolean {
  * Whether these rows end the session. Its own row does, whatever its time; a row
  * of one of its people does when the session signed in at or before it. A row
  * for any other key is passed over, also when a store answers with more than it
- * was asked for. Throws on a time it can't read, which counts as a failed read.
+ * was asked for.
+ *
+ * Every row that can be read counts first, in any order. Only when none of them
+ * ends the session and one of its people's rows has a time that can't be read
+ * does this throw, which counts as a failed read.
  */
 export function endedByRows(
   session: { key: string | null; people: readonly string[]; signedInAt: number },
   rows: readonly Pick<EndedSession, "key" | "endedAt">[],
 ): boolean {
-  return rows.some(({ key, endedAt }) => {
-    if (key === session.key) return true;
-    if (!session.people.includes(key)) return false;
-    const at = new Date(endedAt).getTime();
-    if (Number.isNaN(at)) throw new TypeError("an ended-session row has no readable time");
-    return session.signedInAt <= at;
-  });
+  if (rows.some(({ key }) => key === session.key)) return true;
+  const times = rows.filter(({ key }) => session.people.includes(key)).map(({ endedAt }) => timeOf(endedAt));
+  if (times.some((at) => session.signedInAt <= at)) return true;
+  if (times.some(Number.isNaN)) throw new TypeError("an ended-session row has no readable time");
+  return false;
 }
+
+/** NaN for anything but a date, or a date as text: null would read as 1970, and a number may be seconds. */
+const timeOf = (value: unknown): number =>
+  typeof value === "string" || (typeof value === "object" && value !== null) ? new Date(value as string | Date).getTime() : NaN;
 
 /** Rows that ended before this may be erased; a younger row never. For the hub's own purge. */
 export function eraseEndedSessionsBefore(now: Date = new Date()): Date {
@@ -171,20 +183,29 @@ async function requestOf(perRequest: EndedSessionsCheck["perRequest"]): Promise<
 // The writes
 
 /**
+ * How long Sign Out waits for its row to be written, both tries together. A
+ * database that never answers must not keep a person from signing out. Only this
+ * write is limited: the read on each request is waited for.
+ */
+export const SIGN_OUT_WRITE_LIMIT_MS = 4_000;
+
+/**
  * Records one Sign Out in the list, from the opened session the library hands
  * its own `signOut` event. So the library's own sign-out address is covered too,
  * and no hub handles keys or cookie names:
  *
  *   events: { signOut: recordSignOut(store) }
  *
- * Tried twice, then logged. It never throws, and Sign Out goes on either way: the
- * cookie is deleted and the marker set as before.
+ * Tried twice, then logged. It never throws, and it answers within
+ * SIGN_OUT_WRITE_LIMIT_MS, so Sign Out always goes on: the cookie is deleted and
+ * the marker set as before. Running out of time counts as a failed write; the
+ * write may still land later, which does no harm.
  */
 export function recordSignOut(store: EndedSessionStore): (message: object) => Promise<void> {
   return async (message) => {
     const token = (message as { token?: Claims | null }).token;
     const key = token && sessionKey(token);
-    if (key) await write(store, [{ key, endedAt: now(), reason: "signed-out" }]);
+    if (key) await write(store, [{ key, endedAt: now(), reason: "signed-out" }], SIGN_OUT_WRITE_LIMIT_MS);
     else console.error("[session] a Sign Out was not recorded: the session has no id");
   };
 }
@@ -208,16 +229,25 @@ export async function endPersonSessions(
 /** By Date.now, the clock a sign-in's own time is read from. */
 const now = () => new Date(Date.now());
 
-async function write(store: EndedSessionStore, rows: readonly EndedSession[]): Promise<boolean> {
-  for (let triesLeft = 2; ; ) {
-    try {
-      await store.end(rows);
-      return true;
-    } catch (error) {
-      if (--triesLeft) continue;
-      console.error(`[session] ended sessions could not be written (${errorKind(error)}); reason: ${rows[0].reason}`);
-      return false;
+async function write(store: EndedSessionStore, rows: readonly EndedSession[], limitMs?: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ranOut = Object.assign(new Error(), { name: "RanOutOfTime" });
+  const limit = new Promise<never>((_, reject) => {
+    if (limitMs !== undefined) timer = setTimeout(() => reject(ranOut), limitMs);
+  });
+  try {
+    for (let triesLeft = 2; ; ) {
+      try {
+        await Promise.race([store.end(rows), limit]);
+        return true;
+      } catch (error) {
+        if (--triesLeft && error !== ranOut) continue;
+        console.error(`[session] ended sessions could not be written (${errorKind(error)}); reason: ${rows[0].reason}`);
+        return false;
+      }
     }
+  } finally {
+    clearTimeout(timer);
   }
 }
 
