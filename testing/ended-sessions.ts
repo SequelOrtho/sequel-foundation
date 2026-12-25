@@ -20,9 +20,12 @@
 // comes out right: two listed set-ups made by one call (a shared helper, a loop),
 // or an entry in `others` with no call of its own, leave room for one more. A
 // call by a second name (`const make = NextAuth`, a re-export from the hub's own
-// module) is not counted, nor is a set-up reached another way (a dynamic import,
-// `Auth` of the library itself, a session cookie opened by hand), nor anything
-// in a file left out of `files`. An expression given to
+// module) is not counted, nor is a call through the whole module
+// (`import * as Library from "next-auth"`, then `Library.default(…)`), nor one
+// after a comment opener that stands inside a pattern or a template string (the
+// text up to the comment's end is dropped with it), nor a set-up reached another
+// way (a dynamic import, `Auth` of the library itself, a session cookie opened by
+// hand), nor anything in a file left out of `files`. An expression given to
 // `recheckOnRefusal` is taken at its word; only a written-out `false` is refused.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
 import { LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";

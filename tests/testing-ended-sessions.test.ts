@@ -204,6 +204,14 @@ describe("endedSessionIssues", () => {
     for (const source of ['import type NextAuth from "next-auth";\nNextAuth(', '// import NextAuth from "next-auth"; NextAuth({})', "function NextAuth() {}\nNextAuth();"]) await only({ files: { "app/x.ts": source } });
     await only({ files: { "lib/auth/index.ts": "export const { auth } = makeAuth();" } }, /^The source makes 1 sign-in set-ups .* call NextAuth once for each/);
   });
+  it("known limits: two shapes of an unlisted set-up it does not see (ADOPTING.md step 7 names them; closing one changes both)", async () => {
+    for (const source of [
+      'import * as Library from "next-auth";\nLibrary.default({});',
+      'import NextAuth from "next-auth";\nconst files = `app/*`;\nNextAuth({}); /* a comment */',
+    ]) {
+      await only({ files: { "app/api/x/route.ts": source } });
+    }
+  });
   it("a proxy that takes from both set-ups", async () => {
     for (const other of ["@/lib/auth", "./lib/auth/index", "./lib/auth/index.ts"]) {
       await only({ files: { "proxy.ts": `import { x } from "@/lib/auth/proxy-auth";\nimport { auth } from "${other}";` } }, /^proxy\.ts imports auth, the server's set-up/);

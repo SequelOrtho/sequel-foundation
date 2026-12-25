@@ -454,3 +454,9 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 - **A shared clock for two times that are compared.** The sign-in time came from `Date.now()` and the first draft's end time from `new Date()`: the same clock in a hub, not in the wiring test, which moves only the first so that a week-old cookie still opens. That test failed on a right wiring until both read one.
 - **Additive, shown and not assumed.** v0.55.0's own modules beside the new ones over 220,000 generated tokens, markers, callbacks and requests: no difference with nothing wired (script not kept; a table of 5,040 is in `tests/ended-sessions.test.ts`). The wiring test was run over the real library with a hub's real sign-in files in a scratch copy, right and wrong in several ways, and named each.
 - **Not seen:** any hub's own wiring, the hosting platform, a real identity provider, and a real database outage.
+
+## Lessons learned (Dec 2026, an end that can't be confirmed: v0.56.1)
+
+- **A write that follows a saved change needs a limit too.** v0.56.0 limited Sign Out's write and left an administrator's end to wait for ever. The first hub to use it had to add its own five seconds: the roles were already saved, and a request the platform stopped would have left no audit row and no answer. The limit is now here (`END_PERSON_WRITE_LIMIT_MS`; *an engineering choice*), and the Project Hub drops its own at its next pin.
+- **A rule here says no more than the question he answered.** His "G1-agree" was about End Sessions; §4 stretched it to every kind of end. Asked about a change of roles, he said "No. (Agree)" (Mike, 2026-12-25). Name the case an answer covers, and leave the others open, before other hubs build from the text.
+- **A list of what a check can't see is held by a test.** The two shapes the review of v0.56.0 left unlisted are in ADOPTING.md step 7 and in `tests/testing-ended-sessions.test.ts`, so whoever closes one is sent to the words.

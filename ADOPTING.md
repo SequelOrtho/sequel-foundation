@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.56.0"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.56.1"
 ```
 
 ```ts
@@ -376,10 +376,12 @@ import { prisma } from "@/lib/prisma";
 export const endedSessionStore: EndedSessionStore = {
   // All rows or none, and a key already there keeps the later time. Update, insert,
   // update: the first takes hold of an old row, so the erase job can't delete it
-  // between the insert that skips it and the last update, and lose the end.
+  // between the insert that skips it and the last update, and lose the end. In the
+  // order of the keys: two ends of the same people in opposite order would each hold
+  // a row the other waits for, and the database would stop one of them.
   end: (rows) =>
     prisma.$transaction(
-      rows.flatMap((row) => {
+      [...rows].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).flatMap((row) => {
         const later = () =>
           prisma.endedSession.updateMany({ where: { key: row.key, endedAt: { lt: row.endedAt } }, data: { endedAt: row.endedAt, reason: row.reason } });
         return [later(), prisma.endedSession.createMany({ data: [row], skipDuplicates: true }), later()];
@@ -390,7 +392,7 @@ export const endedSessionStore: EndedSessionStore = {
 };
 ```
 
-Let both throw. What happens then is decided once, in the foundation: a failed read lets people carry on and writes one log line a minute; a failed Sign Out write is tried twice, logged, and the person is still signed out of that browser. The read is waited for however slow it is. The Sign Out write is not: after four seconds in all (`SIGN_OUT_WRITE_LIMIT_MS`) it counts as failed, so a person can always sign out. A store on a database without `skipDuplicates` keeps the same three steps, or uses one statement that inserts or moves the time forward. A catch, a time limit or a cache in the store undoes one of those without a word.
+Let both throw. What happens then is decided once, in the foundation: a failed read lets people carry on and writes one log line a minute; a failed Sign Out write is tried twice, logged, and the person is still signed out of that browser. The read is waited for however slow it is. The two writes are not. After four seconds in all (`SIGN_OUT_WRITE_LIMIT_MS`) a Sign Out's counts as failed, so a person can always sign out; after five (`END_PERSON_WRITE_LIMIT_MS`, v0.56.1) an administrator's end does, so the hub can still write its audit row and answer. A hub needs no limit of its own. A store on a database without `skipDuplicates` keeps the same three steps in the same key order, or uses one statement that inserts or moves the time forward. A catch, a time limit or a cache in the store undoes one of those without a word.
 
 **2. Two sign-in set-ups from one config.** `proxy.ts` must not carry a database, and may not be able to reach one, so it gets a set-up of its own. Move the object the hub gives `NextAuth` into a function in `lib/auth/config.ts`:
 
@@ -455,13 +457,27 @@ const ended = await endPersonSessions(endedSessionStore, everyAddressTheHubKnows
 
 **A change of a person's roles ends their sessions too,** by the owner's word: "A role change should end the person's session" (Mike, 2026-12-25). Which changes count, and what the person is told, are settled in each hub.
 
-**A hub with a Claude connector, or any other lane that takes a token of its own, ends that too, in the same action.** Those requests never pass through this check, so ending a person's sessions does not reach them, and a connection goes on reading as that person until it runs out. For End Sessions the owner has ruled: asked "When an Admin presses End Sessions for a person, should their Claude connections end too?", he answered "G1-agree" (Mike, 2026-12-25; the recommendation shown was yes).
+**A hub with a Claude connector, or any other lane that takes a token of its own, decides for each kind of end whether that ends too.** Those requests never pass through this check, so ending a person's sessions does not reach them, and a connection goes on reading as that person until it runs out or the hub ends it.
+
+- **End Sessions ends them, in the same action.** Asked "When an Admin presses End Sessions for a person, should their Claude connections end too?", the owner answered "G1-agree" (Mike, 2026-12-25; the recommendation shown was yes).
+- **A change of roles does not.** His answer, on the Project Hub: "1. Should a role change also end the person's Claude connections? No. (Agree)" (Mike, 2026-12-25).
+- **A removal is settled by each hub.** The Project Hub ends them there.
+
+End the sessions first and the connections second, because a session still open could allow a new one. *An engineering choice:* a route that writes a connection asks who is signed in again after writing it, and takes the connection back when that session is over. Either the end then sees the connection, or the route sees the end. That second `auth()` must read the list again: in one request the answer is remembered on the object `perRequest` gives, so give it another object for that one call. When that read fails the connection stands, as for every read of this list.
 
 **Pass the addresses the person had before, too.** A session is found by the addresses it signed in with. After an address is changed in the hub, an end under the new one alone answers `true` and misses a session that carries only the old one. End the sessions under the old address when it is changed, or keep it and pass it.
 
-`false` means it was not written (tried twice and logged): say so on the screen, and never report it as done. In a removal or a change of roles, call it afterwards and outside that transaction, so a fault here never blocks one. Say in the confirmation what it does not do: the person can sign in again if they still may, and a lost device also needs their Microsoft sign-ins ended.
+It answers within five seconds, both tries together (`END_PERSON_WRITE_LIMIT_MS`; before v0.56.1 it waited without limit). `false` means the end can't be confirmed (the write failed twice or ran out of time, and was logged): say so on the screen, and never report it as done. **Send the administrator to End Sessions.** After a removal or a change of roles, pressing the same button again repairs nothing, because the change is already saved. A write that lands after the five seconds still ends the sessions that were open at the press, and harms nothing. In a removal or a change of roles, call it afterwards and outside that transaction, so a fault here never blocks one. Say in the confirmation what it does not do: the person can sign in again if they still may, and a lost device also needs their Microsoft sign-ins ended.
 
-**6. Erasing.** In a job the hub already runs, delete the rows with `endedAt` before `eraseEndedSessionsBefore()` (31 days), and never sooner: a row must outlive every session it could have ended, and a session lives up to seven days (`LONGEST_SESSION_SECONDS`). After the database is restored to an earlier time the rows written since are gone, and what they ended would work again: make everyone sign in again.
+**6. Erasing.** In a job the hub already runs, delete the rows with `endedAt` before `eraseEndedSessionsBefore()` (31 days), and never sooner: a row must outlive every session it could have ended, and a session lives up to seven days (`LONGEST_SESSION_SECONDS`). **The job passes over a row that is in use, and never waits for one.** An end of several addresses holds some rows while it asks for others; an erase that waited in its turn could stop it, or be stopped. A row passed over is fresh again, or goes at the next run. On Postgres:
+
+```sql
+DELETE FROM "EndedSession" WHERE "id" IN (
+  SELECT "id" FROM "EndedSession" WHERE "endedAt" < $1 FOR UPDATE SKIP LOCKED
+) -- $1: eraseEndedSessionsBefore(), in UTC like the column
+```
+
+After the database is restored to an earlier time the rows written since are gone, and what they ended would work again: make everyone sign in again.
 
 **7. The test that proves the wiring (required).** Every way to get this wrong is silent. `endedSessionIssues` signs in, signs out and reads the session through the library itself, over the hub's real config and sign-out route, with the list in memory. No network and no database:
 
@@ -520,7 +536,7 @@ it("a session can be ended on the server: the wiring from the foundation's ADOPT
 }, 30_000);
 ```
 
-It reports a set-up that never reads the list, a page or route that uses the proxy's `auth`, an answer kept between requests, a second read in one request, an address that is missed, a Sign Out that is not recorded or ends more than that sign-in, a failed read that signs people out or is not logged once, a session that outlives seven days, two set-ups that do not open each other's cookies, a proxy that imports the server's set-up, and a number of `NextAuth(…)` calls in `files` that differs from the number of set-ups it was given. It counts set-ups and does not tell which is which, so call `NextAuth` once for each and pass a third in `others`. **What it can't see:** an unlisted set-up where the total still comes out right, because two listed ones share one call (a helper, a loop) or an entry in `others` has no call of its own; a call by a second name (`const make = NextAuth`, a re-export from the hub's own module); a set-up reached another way (a dynamic import, the library's own `Auth`, a session cookie opened by hand); a file left out of `files`; and what an expression given to `recheckOnRefusal` comes to. An ended session is let in wherever such a set-up is asked, with this test green, so look for them when you add it. It does not test the hub's store: a test against the hub's own database does (a second end keeps the later time; `j_doe@` never matches `j.doe@`; the erase at 30 and 32 days; an end and the erase started together on a 32-day-old row, many times, always leave the fresh row). It does not see whether each page and route asks (step 3).
+It reports a set-up that never reads the list, a page or route that uses the proxy's `auth`, an answer kept between requests, a second read in one request, an address that is missed, a Sign Out that is not recorded or ends more than that sign-in, a failed read that signs people out or is not logged once, a session that outlives seven days, two set-ups that do not open each other's cookies, a proxy that imports the server's set-up, and a number of `NextAuth(…)` calls in `files` that differs from the number of set-ups it was given. It counts set-ups and does not tell which is which, so call `NextAuth` once for each and pass a third in `others`. **What it can't see:** an unlisted set-up where the total still comes out right, because two listed ones share one call (a helper, a loop) or an entry in `others` has no call of its own; a call by a second name (`const make = NextAuth`, a re-export from the hub's own module); a call through the whole module (`import * as Library from "next-auth"`, then `Library.default(…)`); a call after a comment opener (`/*` or `//`) that stands inside a pattern or a template string, where the text up to `*/` or the end of the line is taken for a comment; a set-up reached another way (a dynamic import, the library's own `Auth`, a session cookie opened by hand); a file left out of `files`; and what an expression given to `recheckOnRefusal` comes to. An ended session is let in wherever such a set-up is asked, with this test green, so look for them when you add it. It does not test the hub's store: a test against the hub's own database does (a second end keeps the later time; `j_doe@` never matches `j.doe@`; the erase at 30 and 32 days; an end and the erase started together on a 32-day-old row, many times, always leave the fresh row; two ends of the same two addresses in opposite order both land; the erase finishes while an end holds a row). It does not see whether each page and route asks (step 3).
 
 **What the hub sees.** Nobody who signed in within the last seven days, on v0.54.0 or later, is signed out by the release. A session kept busy for longer than that has passed its longest life and signs in once more. A session that is already open has no id of its own and is known by the library's `sub`, a random value for each sign-in, so its own Sign Out ends it too. A session from before v0.54.0 has no sign-in time and signs in once more. The idle timeout, the two-minute warning and Stay Signed In do not change; the seven-day end has no warning. A browser test that makes its own session cookie gives each one a `sid` of its own and `signedInAt: Date.now()`: with `sub` set to the person's address, one test's Sign Out would end every other's session. The test of "Making Sign Out hold" now reaches the store as well, so it mocks the store module too.
 
@@ -683,7 +699,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.56.0`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.56.1`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links
