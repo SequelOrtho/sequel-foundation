@@ -16,7 +16,8 @@
 // The foundation's own CLAUDE.md was slimmed with (v0.58.1), and is again with:
 //   node scripts/slim-claude-md.mjs . --keep "What this repo is" --keep "Commands" \
 //     --keep "Releasing" --keep "The fleet" --under 110000
-//// As that file grows, entries too short to move add up, and the run then says
+//
+// As that file grows, entries too short to move add up, and the run then says
 // the result is not under the size asked for: raise --under (to the limit at
 // most), or leave it out.
 //
