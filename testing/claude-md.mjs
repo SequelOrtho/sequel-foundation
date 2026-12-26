@@ -270,7 +270,9 @@ export function splitClaudeMd(src, options = {}) {
       const tail = [];
       while (blk.length && blk[blk.length - 1] === "") tail.push(blk.pop());
       const text = blk.join("\n");
-      if (!blk.length || bytes(text) <= threshold) {
+      // An index line already there stays where it is, whatever its length: one
+      // lengthened by hand to carry a ruling is still a pointer, never an entry.
+      if (!blk.length || bytes(text) <= threshold || claudeIndexLines(text).some((line) => line.name in existing)) {
         out.push(...blk, ...tail);
         continue;
       }

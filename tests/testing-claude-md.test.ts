@@ -515,6 +515,32 @@ describe("scripts/slim-claude-md.mjs --keep and --under: what the options rest o
     expect(claudeSectionHeadings(src)).toEqual(["Alpha", "Beta"]);
   });
 
+  // An index line lengthened by hand, to carry a ruling its first words stopped short of, is
+  // longer than the entries a later run moves. It is a pointer: it stays.
+  it("a later run never moves an index line, however long it has been made", () => {
+    const first = ["# CLAUDE.md", "", ...entries("Alpha", 3, 4000)].join("\n");
+    const root = checkout(first);
+    expect(run(root).status).toBe(0);
+    const lines = read(root).split("\n");
+    const at = lines.findIndex((line) => line.startsWith("- Alpha entry 1 ") && line.endsWith(" → `alpha`"));
+    expect(at).toBeGreaterThan(-1);
+    // The entry's own next words, in place of the cut: still the start of that entry and of no other.
+    const long = `- Alpha entry 1 ${"word ".repeat(400).trim()}… → \`alpha\``;
+    expect(Buffer.byteLength(long)).toBeGreaterThan(1500);
+    lines[at] = long;
+    const grown = [...lines, "", ...entries("Later", 180, 150), ...entries("Much later", 3, 4000)].join("\n");
+    writeFileSync(join(root, "CLAUDE.md"), grown);
+    // Too large again, and nothing else wrong: the lengthened line is still its entry's index line.
+    expect(claudeMdIssues(root)).toEqual([expect.stringMatching(/^CLAUDE\.md is \d+ bytes; the limit is/)]);
+    for (const args of [[], ["--under", "100000"]]) {
+      const again = checkout(grown, Object.fromEntries(readdirSync(join(root, "docs", "claude")).map((name) => [name.slice(0, -3), readFileSync(join(root, "docs", "claude", name), "utf8")])));
+      const r = run(again, ...args);
+      expect([args, r.status, r.stderr]).toEqual([args, 0, ""]);
+      expect(read(again).split("\n")).toContain(long);
+      expect(claudeMdIssues(again)).toEqual([]);
+    }
+  });
+
   it("a heading given without its quotes is refused, not read as a shorter heading and a folder", () => {
     const src = ["# CLAUDE.md", "", ...entries("The fleet", 2, 4000), ...entries("The rest", 2, 4000)].join("\n");
     const root = checkout(src);

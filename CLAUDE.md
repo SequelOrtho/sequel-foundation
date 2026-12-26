@@ -488,5 +488,5 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 ## Lessons learned (Dec 2026, this file slimmed: v0.58.1)
 
-- **The script wanted to move standing sections too.** Run as it stood, it took entries out of "Releasing" and "The fleet". It gained `--keep` and `--under`; the command for this file is in the script's header. Run it that way again.
-- **An index line cut before a ruling can read as its opposite.** One ended at "neither…", short of the owner's answer. Four were lengthened by hand to carry the ruling; the check accepts a longer line, and the script never rewrites one.
+- **The script wanted to move standing sections too.** Run as it stood, it took entries out of "Releasing" and "The fleet". It gained `--keep` and `--under`; the command for this file is in the script's header. Run it that way again, with a larger `--under` once the short entries that stay have added up.
+- **An index line cut before a ruling can read as its opposite.** One ended at "neither…", short of the owner's answer. Four were lengthened by hand to carry the ruling; the check accepts a longer line, and the script never rewrites or moves one, whatever its length.
