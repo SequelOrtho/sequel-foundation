@@ -5,6 +5,7 @@ import {
   getNavProgress,
   resetNavProgress,
   startNavProgress,
+  transitionStartsNavigation,
   type NavClickInfo,
 } from "../ui/nav-progress";
 
@@ -149,5 +150,53 @@ describe("clickStartsNavigation", () => {
   it("rejects a missing or malformed href", () => {
     expect(clickStartsNavigation({ ...base, href: null })).toBe(false);
     expect(clickStartsNavigation({ ...base, href: "/x", currentHref: "not a url" })).toBe(false);
+  });
+});
+
+// v0.58.2. Next's <Link> prevents the default of every press it takes, and the
+// bar's listener runs after React's: to the click predicate a <Link> press and
+// a click some handler cancelled are the same, and both are "no". The <Link>
+// starts the bar from Next's router hook; this is that hook's pure half.
+describe("clickStartsNavigation: a prevented click is never a start, whoever prevented it", () => {
+  it.each([
+    ["a <Link> Next is navigating itself", "/projects"],
+    ["a <Link> whose own onClick cancelled it", "/projects"],
+    ["a guard that asked and was answered No", "/projects/12/edit"],
+    ["a menu toggle written as a link", "/menu"],
+  ])("%s", (_what, href) => {
+    expect(clickStartsNavigation({ ...base, href, defaultPrevented: true })).toBe(false);
+    expect(clickStartsNavigation({ ...base, href, defaultPrevented: false })).toBe(true);
+  });
+});
+
+describe("transitionStartsNavigation", () => {
+  const at = (url: string, navigationType = "push", currentHref = "https://hub.example.com/projects?tab=open") =>
+    transitionStartsNavigation({ url, navigationType, currentHref });
+
+  it("a push or a replace to another page of the hub starts the bar, in every form Next hands the address", () => {
+    for (const type of ["push", "replace"]) {
+      expect(at("/projects/12", type)).toBe(true);
+      expect(at("https://hub.example.com/projects/12", type)).toBe(true);
+      expect(at("12", type)).toBe(true); // relative to the page shown
+      expect(at("/projects?tab=closed", type)).toBe(true); // tabs are addresses
+      expect(at("?tab=closed", type)).toBe(true);
+    }
+  });
+  it("a hash-only jump and the page already shown start nothing", () => {
+    expect(at("#notes")).toBe(false);
+    expect(at("/projects?tab=open")).toBe(false);
+    expect(at("/projects?tab=open#notes")).toBe(false);
+    expect(at("https://hub.example.com/projects?tab=open")).toBe(false);
+  });
+  it("back and forward are left to the popstate listener, and an unknown kind starts nothing", () => {
+    expect(at("/projects/12", "traverse")).toBe(false);
+    expect(at("/projects/12", "")).toBe(false);
+    expect(at("/projects/12", "prefetch")).toBe(false);
+  });
+  it("another site, and an address that can't be read, start nothing", () => {
+    expect(at("https://elsewhere.example/projects/12")).toBe(false);
+    expect(at("mailto:person@example.test")).toBe(false);
+    expect(at("http://[bad")).toBe(false);
+    expect(at("/projects/12", "push", "not an address")).toBe(false);
   });
 });

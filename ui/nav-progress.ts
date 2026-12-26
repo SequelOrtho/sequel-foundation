@@ -124,6 +124,14 @@ export type NavClickInfo = {
   currentHref: string;
 };
 
+// A prevented click starts nothing here, and that is right for both things it
+// can mean. A handler cancelled it (a guard answered "No", a menu toggle in an
+// <a>): nothing is going to happen. Or Next's <Link> prevented it because it is
+// doing the navigation itself: the bar then starts from onRouterTransitionStart
+// below, when Next says the navigation began. The two look the same to a click
+// listener (v0.58.2: measured in Chromium on Next 14, 15 and 16; the listener
+// runs after React's, so every <Link> press had been discarded here, and the
+// bar never showed for one).
 export function clickStartsNavigation(info: NavClickInfo): boolean {
   if (info.defaultPrevented) return false;
   // Modified/middle clicks open new tabs — the current view never leaves.
@@ -147,4 +155,49 @@ export function clickStartsNavigation(info: NavClickInfo): boolean {
   // current page — neither blocks on server work.
   if (dest.pathname + dest.search === current.pathname + current.search) return false;
   return true;
+}
+
+// Pure half of onRouterTransitionStart: does this router transition leave the
+// page being shown? `url` is what Next hands the hook: a path, a hash, or a
+// whole address.
+export type RouterTransitionInfo = {
+  url: string;
+  /** "push" | "replace" | "traverse", as Next names them. */
+  navigationType: string;
+  /** window.location.href when the transition starts. */
+  currentHref: string;
+};
+
+export function transitionStartsNavigation({ url, navigationType, currentHref }: RouterTransitionInfo): boolean {
+  // Back and forward: the popstate listener in <NavProgress/> has it, and knows
+  // the route that was rendered, which this does not.
+  if (navigationType !== "push" && navigationType !== "replace") return false;
+  let current: URL;
+  let dest: URL;
+  try {
+    current = new URL(currentHref);
+    dest = new URL(url, current);
+  } catch {
+    return false;
+  }
+  if (dest.origin !== current.origin) return false;
+  // As for a click: a hash-only jump and the page already shown wait on nothing.
+  return dest.pathname + dest.search !== current.pathname + current.search;
+}
+
+/**
+ * Next's router-transition hook (Next 15.3 and later): called when the router
+ * begins a navigation, from a `<Link>` press or a `router.push()`, and not when
+ * a handler cancelled the click. A hub exports it from the file Next reads at
+ * its root, `instrumentation-client.ts`:
+ *
+ *   export { onRouterTransitionStart } from "@sequel/foundation/nav-progress";
+ *
+ * Without that file the bar shows for plain `<a>` links, back and forward, and
+ * `startNavProgress()` calls only. A bar that is already crawling is left to
+ * crawl (a fetch-then-push flow started it next to its fetch).
+ */
+export function onRouterTransitionStart(url: string, navigationType: string): void {
+  if (typeof window === "undefined" || snapshot.phase === "active") return;
+  if (transitionStartsNavigation({ url, navigationType, currentHref: window.location.href })) startNavProgress();
 }

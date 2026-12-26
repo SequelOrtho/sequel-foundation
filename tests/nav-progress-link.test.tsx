@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import type { MouseEvent, ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NavProgress } from "../ui/NavProgress";
+import { getNavProgress, onRouterTransitionStart, resetNavProgress, startNavProgress } from "../ui/nav-progress";
+
+// The bar and Next's <Link> (v0.58.2). What was wrong: the bar started from a
+// click listener on the document, which runs after React's own. Next's <Link>
+// has by then prevented the click's default, to navigate itself, and the
+// listener took every such click for one a handler had cancelled: the bar never
+// showed for a <Link>. Seen in Chromium on Next 14, 15 and 16 (CLAUDE.md,
+// v0.58.2); this file holds the same order of events, with a stand-in for the
+// <Link> that does what Next's does, in Next's order.
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
+
+/**
+ * Next's <Link> in miniature (next/dist/client/app-dir/link.js): the caller's
+ * onClick first; if that prevented the default, nothing more; otherwise prevent
+ * it and begin the navigation, which is when Next calls the router hook.
+ * `wired` is whether the hub exports the hook from instrumentation-client.ts.
+ */
+function Link({ href, onClick, wired, children }: { href: string; onClick?: (e: MouseEvent) => void; wired: boolean; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // the browser opens a tab
+        e.preventDefault();
+        if (wired) onRouterTransitionStart(href, "push");
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+const phase = () => getNavProgress().phase;
+/** What the bar's own listener saw of the last click: React's handlers have run by then. */
+let seenByDocument: boolean | null = null;
+const record = (e: Event) => void (seenByDocument = e.defaultPrevented);
+
+beforeEach(() => {
+  resetNavProgress();
+  seenByDocument = null;
+  // jsdom has no navigation: a plain link's click must not try one.
+  document.addEventListener("click", record);
+});
+afterEach(() => {
+  document.removeEventListener("click", record);
+  cleanup();
+  resetNavProgress();
+});
+
+function page(link: ReactNode) {
+  const view = render(
+    <>
+      <NavProgress />
+      {link}
+    </>,
+  );
+  const anchor = view.container.querySelector("a")!;
+  return { press: (init: MouseEventInit = {}) => act(() => void fireEvent.click(anchor, init)) };
+}
+
+describe("a press of Next's <Link>", () => {
+  it("is already prevented when the bar's listener sees it, so the listener starts nothing: the hook does", () => {
+    page(<Link href="/projects" wired>Projects</Link>).press();
+    expect(seenByDocument).toBe(true);
+    expect(phase()).toBe("active");
+  });
+
+  it("without the hook exported the bar never starts for a <Link>: what every hub had", () => {
+    page(<Link href="/projects" wired={false}>Projects</Link>).press();
+    expect(seenByDocument).toBe(true);
+    expect(phase()).toBe("idle");
+  });
+
+  it("a <Link> whose own onClick cancels the press starts nothing", () => {
+    page(<Link href="/projects" wired onClick={(e) => e.preventDefault()}>Projects</Link>).press();
+    expect(seenByDocument).toBe(true);
+    expect(phase()).toBe("idle");
+  });
+
+  it.each([
+    [false, "idle"],
+    [true, "active"],
+  ] as const)("a guard that asks before leaving, answered %s: %s", (leave, expected) => {
+    const ask = vi.fn(() => leave);
+    page(<Link href="/projects" wired onClick={(e) => void (ask() || e.preventDefault())}>Projects</Link>).press();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(phase()).toBe(expected);
+  });
+
+  it("a press with a modifier key opens a tab and starts nothing", () => {
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) {
+      const { press } = page(<Link href="/projects" wired>Projects</Link>);
+      // Not prevented by anyone: the browser's own new-tab gesture.
+      press(init);
+      expect(seenByDocument).toBe(false);
+      expect(phase()).toBe("idle");
+      cleanup();
+    }
+  });
+
+  it("a hash-only <Link>, and one to the page already shown, call the hook and start nothing", () => {
+    page(<Link href="#notes" wired>Notes</Link>).press();
+    expect(phase()).toBe("idle");
+    cleanup();
+    page(<Link href={window.location.pathname + window.location.search} wired>Here</Link>).press();
+    expect(phase()).toBe("idle");
+  });
+});
+
+describe("what the bar's own listener still does", () => {
+  it("a plain <a> nobody prevented starts the bar, and one a handler cancelled does not", () => {
+    // Stopped at the window, after the bar's listener: jsdom must not try to navigate.
+    const stop = (e: Event) => e.preventDefault();
+    window.addEventListener("click", stop);
+    page(<a href="/projects">Projects</a>).press();
+    expect(seenByDocument).toBe(false);
+    expect(phase()).toBe("active");
+    cleanup();
+    resetNavProgress();
+    page(<a href="/projects" onClick={(e) => e.preventDefault()}>Projects</a>).press();
+    expect(phase()).toBe("idle");
+    window.removeEventListener("click", stop);
+  });
+});
+
+describe("onRouterTransitionStart", () => {
+  it("router.push to another page starts the bar; a bar already crawling is left to crawl", () => {
+    onRouterTransitionStart("/projects/12", "push");
+    expect(phase()).toBe("active");
+    const { generation } = getNavProgress();
+    // A fetch-then-push flow started the bar beside its fetch: the push does not restart it.
+    onRouterTransitionStart("/projects/13", "push");
+    expect(getNavProgress().generation).toBe(generation);
+    resetNavProgress();
+    startNavProgress();
+    const started = getNavProgress().generation;
+    onRouterTransitionStart("/projects/12", "replace");
+    expect(getNavProgress()).toEqual({ phase: "active", generation: started });
+  });
+
+  it("back and forward, a hash and another site start nothing here", () => {
+    for (const [url, type] of [["/projects", "traverse"], ["#notes", "push"], ["https://elsewhere.example/x", "push"]]) {
+      onRouterTransitionStart(url, type);
+      expect(phase()).toBe("idle");
+    }
+  });
+});

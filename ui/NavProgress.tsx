@@ -10,11 +10,20 @@ import {
 } from "./nav-progress";
 
 // Global route-transition indicator: a thin brand-blue bar fixed to the top of
-// the viewport that starts on any internal link click (or back/forward) and
+// the viewport that starts when a navigation inside the app begins and
 // completes when the rendered route changes. Mount ONCE in the root layout,
 // anywhere in <body>:
 //
 //   <NavProgress />
+//
+// and, for presses of Next's <Link> and for router.push(), export Next's hook
+// from instrumentation-client.ts at the hub's root (v0.58.2):
+//
+//   export { onRouterTransitionStart } from "@sequel/foundation/nav-progress";
+//
+// This component's own listeners cover a plain <a>, and back and forward. They
+// cannot cover a <Link>: Next prevents that click's default to navigate itself,
+// and to a listener that looks the same as a click a handler cancelled.
 //
 // Fetch-then-push flows (create → router.push) can call startNavProgress()
 // imperatively next to the fetch; the pathname change completes it the same
@@ -45,7 +54,9 @@ function NavProgressBinding() {
   // navigation, in a component mounted once in the root layout.
   useEffect(() => {
     // Bubble phase (not capture) so a handler that preventDefault()s — menus,
-    // in-page toggles wrapped in <a> — has already run.
+    // in-page toggles wrapped in <a>, a guard answered "No" — has already run.
+    // So has Next's <Link>, which prevents the default of every press it takes:
+    // those start from onRouterTransitionStart, never from here.
     const onClick = (e: MouseEvent) => {
       const target = e.target instanceof Element ? e.target : null;
       const anchor = target?.closest("a[href]");
