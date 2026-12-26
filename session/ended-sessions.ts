@@ -20,6 +20,8 @@
 // sign in can come straight back. And it does not end the identity provider's
 // own sign-ins, so a lost device needs those ended too.
 
+import { newerSignInHere } from "./newest-sign-in";
+
 const DAY_SECONDS = 24 * 60 * 60;
 
 /** Seven days from the sign-in, however much the session is used. Fixed on purpose: a hub's idle setting never moves it. */
@@ -231,8 +233,12 @@ export const END_PERSON_WRITE_LIMIT_MS = 5_000;
 export function recordSignOut(store: EndedSessionStore): (message: object) => Promise<void> {
   return async (message) => {
     const token = (message as { token?: Claims | null }).token;
-    const key = token && sessionKey(token);
-    if (key) await write(store, [{ key, endedAt: now(), reason: "signed-out" }], SIGN_OUT_WRITE_LIMIT_MS);
+    // The library opens the cookie it was sent. When a late answer had put an
+    // older sign-in's there, the person is signing out of the newer one as well.
+    const newer = token && (await newerSignInHere(token, Date.now()));
+    const keys = [token, newer].map((claims) => claims && sessionKey(claims)).filter((key) => key != null);
+    const endedAt = now();
+    if (keys.length) await write(store, [...new Set(keys)].sort().map((key) => ({ key, endedAt, reason: "signed-out" as const })), SIGN_OUT_WRITE_LIMIT_MS);
     else console.error("[session] a Sign Out was not recorded: the session has no id");
   };
 }

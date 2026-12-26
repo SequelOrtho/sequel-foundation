@@ -32,7 +32,10 @@
 //    nothing in a tab left open across a deploy (v0.55.0).
 // 7. A hub that keeps a list of ended sessions refuses what is on it, and any
 //    session seven days after its sign-in (./ended-sessions, v0.56.0).
+// 8. A sign-in made while an older one is still good wins over it, also when a
+//    late answer puts the older one's cookie back (./newest-sign-in, v0.57.1).
 
+import { AUTHJS_SESSION_COOKIE, NEWEST_SIGN_IN_COOKIE } from "./newest-sign-in";
 import { isOwnPath } from "./own-path";
 import { isOwnHost, pressFrom } from "./own-site";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
@@ -221,10 +224,9 @@ export function isCrossSiteRequest(headers: HeaderReader): boolean {
   return pressFrom(headers) === "other";
 }
 
-// Auth.js session cookies (all chunks, secure-prefixed or not). Used to clear
-// the session by hand when the library's own signOut throws, so Sign Out
-// still ends the session instead of failing.
-const AUTHJS_SESSION_COOKIE = /^(__Secure-)?(authjs|next-auth)\.session-token(\.\d+)?$/;
+// The session's cookies on a request, Auth.js's unless `match` says otherwise.
+// Used to clear the session by hand when the library's own signOut throws, so
+// Sign Out still ends the session instead of failing.
 
 export function sessionCookieNames(cookieHeader: string | null, match: RegExp = AUTHJS_SESSION_COOKIE): string[] {
   if (!cookieHeader) return [];
@@ -238,7 +240,9 @@ export function sessionCookieNames(cookieHeader: string | null, match: RegExp = 
 function expireCookie(name: string, sameSite: SignOutSameSite): string {
   const none = sameSite === "none";
   const secure = none || name.startsWith("__Secure-") ? "; Secure" : "";
-  return `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=${none ? "None" : "Lax"}${secure}`;
+  // Expires says it again: when the route also changed a cookie through Next, Next
+  // writes this one out anew and leaves a Max-Age of 0 off.
+  return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${none ? "None" : "Lax"}${secure}`;
 }
 
 // Whether the browser is on https. Behind a host that ends TLS in front of the
@@ -318,6 +322,9 @@ export function signOutRoute(options: SignOutRouteOptions): {
         for (const name of sessionCookieNames(req.headers.get("cookie"), options.sessionCookie)) {
           headers.append("set-cookie", expireCookie(name, sameSite));
         }
+      }
+      if (req.headers.get("cookie")?.includes(`${NEWEST_SIGN_IN_COOKIE}=`)) {
+        headers.append("set-cookie", expireCookie(NEWEST_SIGN_IN_COOKIE, sameSite));
       }
       headers.append("set-cookie", signedOutAtCookie(signedOutAt, { secure: isHttps(req), sameSite }));
       return new Response(null, { status: 303, headers });

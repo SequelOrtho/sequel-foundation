@@ -3,12 +3,13 @@
 // left, at page load and in each session check, and this keeps the newest such
 // reading, shared with the hub's other tabs.
 //
-// The newest reading wins, not the latest end. Signing in again moves the end a
-// week on, and an answer already on its way can put the older cookie back: the
-// browser then holds the older sign-in, and its end is the true one. So readings
-// are ordered by when their answer arrived, which is when its cookie did.
+// The newest reading wins, not the latest end, and the newest is the one asked
+// for last (v0.57.1; before, the one that arrived last). Once someone has signed
+// in again the server goes by that sign-in, whatever cookie a late answer leaves
+// (./newest-sign-in). So an answer to an older question, however late, tells of a
+// sign-in that is no longer this browser's.
 
-/** localStorage: the newest reading, `arrived:endsAt`, both in ms. Two times, nothing about the person. */
+/** localStorage: the newest reading, `asked:endsAt`, both in ms. Two times, nothing about the person. */
 export const SESSION_END_KEY = "sequel.session.end";
 /** sessionStorage: the Not Now pressed in this tab, `stage:endsAt`. */
 export const NOT_NOW_KEY = "sequel.session.endNotNow";
@@ -22,7 +23,7 @@ export const LAST_MINUTES_MS = 10 * MINUTE;
 const SAME_END_MS = MINUTE;
 
 export type EndStage = "hour" | "minutes" | "over";
-type Reading = { arrived: number; endsAt: number };
+type Reading = { asked: number; endsAt: number };
 
 /** Null until 60 minutes are left. */
 export function endStage(endsAt: number, now: number): EndStage | null {
@@ -57,17 +58,17 @@ export function currentEnd(now: number): number | null {
 }
 
 function newest(now: number): Reading | null {
-  const [arrived, endsAt] = (read("localStorage", SESSION_END_KEY) ?? "").split(":").map(Number);
+  const [asked, endsAt] = (read("localStorage", SESSION_END_KEY) ?? "").split(":").map(Number);
   // One dated ahead of now was written before the computer's clock was put back:
   // it would beat every later reading, so it is passed over.
-  const usable = [{ arrived, endsAt }, own].filter((r): r is Reading => !!r && r.arrived > 0 && r.arrived <= now && Number.isFinite(r.endsAt));
-  return usable.sort((a, b) => b.arrived - a.arrived)[0] ?? null;
+  const usable = [{ asked, endsAt }, own].filter((r): r is Reading => !!r && r.asked > 0 && r.asked <= now && Number.isFinite(r.endsAt));
+  return usable.sort((a, b) => b.asked - a.asked)[0] ?? null;
 }
 
-/** A reading from the server: when it was asked for and when the answer arrived, on this computer's clock. */
-function note(secondsLeft: number, asked: number, arrived: number): void {
+/** A reading from the server, and when it was asked for, on this computer's clock. */
+function note(secondsLeft: number, asked: number): void {
   const before = newest(Date.now());
-  if (before && before.arrived > arrived) return;
+  if (before && before.asked > Math.floor(asked)) return;
   const now = Date.now();
   // Counted from the asking, so a slow answer makes the end early, never late.
   // But seconds left mean the session was still alive: its end is then ahead.
@@ -75,8 +76,8 @@ function note(secondsLeft: number, asked: number, arrived: number): void {
   // The same end read again keeps its first value while that is ahead, so the
   // line does not change its words, and is not announced again, for a second or two.
   const same = before && before.endsAt > now && Math.abs(before.endsAt - endsAt) < SAME_END_MS;
-  own = { arrived: Math.floor(arrived), endsAt: same ? before.endsAt : endsAt };
-  write("localStorage", SESSION_END_KEY, `${own.arrived}:${own.endsAt}`);
+  own = { asked: Math.floor(asked), endsAt: same ? before.endsAt : endsAt };
+  write("localStorage", SESSION_END_KEY, `${own.asked}:${own.endsAt}`);
   for (const listener of listeners) listener();
 }
 
@@ -88,17 +89,15 @@ export function notePageSeconds(secondsLeft: number): void {
   const first = pageNumbers.size === 0;
   pageNumbers.add(secondsLeft);
   const now = Date.now();
-  if (!first) return note(secondsLeft, now, now); // the layout was drawn again
-  const opened = now - performance.now();
+  if (!first) return note(secondsLeft, now); // the layout was drawn again: nothing says when it was asked for
   const page = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
-  note(secondsLeft, opened + (page?.requestStart ?? 0), opened + (page?.responseStart ?? 0));
+  note(secondsLeft, now - performance.now() + (page?.requestStart ?? 0));
 }
 
 /** The number in a session check's answer. Give it a copy: reading uses the answer up. */
 export async function noteAnswer(copy: Response, asked: number): Promise<void> {
-  const arrived = Date.now();
   const body = (await copy.json().catch(() => null)) as { secondsLeft?: unknown } | null;
-  if (copy.ok && isSeconds(body?.secondsLeft)) note(body.secondsLeft, asked, arrived);
+  if (copy.ok && isSeconds(body?.secondsLeft)) note(body.secondsLeft, asked);
 }
 
 /** Called when a reading arrives, in this tab or in another. */
