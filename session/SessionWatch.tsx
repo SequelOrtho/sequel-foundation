@@ -25,6 +25,7 @@ import {
 import { CALLBACK_URL_FIELD, SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "./policy";
 import { SessionEndWarning } from "./SessionEndWarning";
 import { noteAnswer } from "./session-end";
+import { trackSameOriginWrites } from "./saves";
 
 // Notices when the session behind an open page has ended — signed out in
 // another tab, or expired while the tab sat idle — and says so with a way
@@ -52,6 +53,12 @@ import { noteAnswer } from "./session-end";
 // With `secondsLeft` (v0.57.0), for a hub whose sessions end seven days after
 // the sign-in, a line shows during the last hour (./SessionEndWarning), and when
 // the time is up the tab asks the server once whether the session is over.
+//
+// It also counts the page's own writes while they are under way (v0.58.3,
+// ./saves.ts), so SignOutForm can wait for a save before it signs out. That
+// replaces the page's fetch with a pass-through for as long as this is
+// mounted; `trackSaves={false}` leaves fetch alone, and `ignoreSavePaths`
+// names long calls that are not saves.
 
 export type SessionCheck = (response: Response) => Promise<boolean>;
 
@@ -77,6 +84,8 @@ export function SessionWatch({
   warnBeforeSeconds = DEFAULT_WARN_BEFORE_SECONDS,
   recheckOnRefusal = false,
   secondsLeft,
+  trackSaves = true,
+  ignoreSavePaths,
 }: {
   // null turns the on-focus check off (the cross-tab signal still works).
   sessionUrl?: string | null;
@@ -91,6 +100,13 @@ export function SessionWatch({
   // What `withSecondsLeft` put on the session: turns the line in the last hour
   // on. For a hub that passes `endedSessions`.
   secondsLeft?: number | null;
+  // Count this page's own writes (fetch to this site, not GET) while they are
+  // under way, so Sign Out can wait for them. False leaves the page's fetch
+  // untouched; a hub then wraps its saves in `trackSave` itself.
+  trackSaves?: boolean;
+  // Paths, or the start of paths, whose calls Sign Out does not wait for: a
+  // long call that is not a save (an AI draft, an export, a long poll).
+  ignoreSavePaths?: readonly string[];
 }) {
   const [ended, setEnded] = useState(false);
   // Why it ended: "confirmed" (another tab signed out, or the server said so —
@@ -113,6 +129,12 @@ export function SessionWatch({
   const timeUpRef = useRef<() => void>(() => {});
   const endKnown = typeof secondsLeft === "number";
   const warnOn = !!sessionUrl && !!idleTimeoutSeconds && idleTimeoutSeconds > 0;
+
+  const ignoredPaths = (ignoreSavePaths ?? []).join("\n");
+  useEffect(() => {
+    if (!trackSaves) return;
+    return trackSameOriginWrites({ ignore: ignoredPaths ? ignoredPaths.split("\n") : [] });
+  }, [trackSaves, ignoredPaths]);
 
   useEffect(() => {
     endedRef.current = ended;

@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.58.1"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.58.3"
 ```
 
 ```ts
@@ -56,7 +56,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/assistant` (+ `/server`, `/panel`) | Ask the Hub: the header button and side panel where a signed-in person asks a question and Claude answers from read-only tools with links into the hub. The foundation gives the conversation parser, the step loop (step budget, last-step no tools, nothing logged), the request reader, the rate budget, the off switch and `AskHubPanel`; your hub writes its tools (each through its page's own access rule), its prompt and its help text, and a route in the order 404 off → 401 → 413/422 → 429 → `streamJob(runAssistantStep)`; every step is held to the family `APPROVED_MODELS`, and a hub may pass a narrower `allowedModels`; a tool that leaves fields out by rule returns `withheld(fields, howToSee?)`, and `AskHubPanel` shows a standing `privacyNote` under the question box saying details are left out on purpose (on by default; a hub may pass its own sentence, or `false` to hide it) ; a hub may give the assistant its own name with `AskHubPanel name="Ask the …"` (the button, heading, privacy line and error lines follow) — AI-CRAFT §2.6 (v0.33.0; lock, `allowedModels`, `withheld` and `privacyNote` v0.34.0; `name` v0.37.0) Since v0.43.0 a hub may let it offer wording for a form: name the tool in `offerTools`, answer with `offerResult(…)`, pass `offers` through the step route's answer, and have the form take it with `onAssistantOffer(kind, handler)` (AI-CRAFT §2.6 "An offer is added by a click"; the assistant still saves nothing). |
 | `…/connector` (+ `/server`) | The Claude connector: people use the hub's read tools from their own Claude. The foundation gives the OAuth server pieces (signed client ids, PKCE, codes, rotating refresh tokens, reuse detection), the connection rules over your store, the MCP server, the scope that makes `auth()` answer as the connected person, the notices and an optional Claude member check; your hub writes the routes, the consent page, the grant table and the tools. See "Adding the Claude connector" below (AI-CRAFT §2.7, v0.35.0) |
 | `…/access` | The no-role sign-in policy for apps on Microsoft sign-in: the family "no role yet" message, the 403 page body with a **Request access** button, the access-request log (your app supplies the one store), and the once-a-day email to every System Administrator (your app supplies its mail sender). Wiring: DESIGN-CONVENTIONS §4 "No role, no entry" |
-| `…/session` | One sign-out flow for every hub: the header Sign Out button, the `/auth/sign-out` route, the proxy's answer when a session has ended (back to the same page after signing in, a clean 401 for background fetches), and a "You've been signed out" dialog for other open tabs. On Auth.js, wrap the proxy as `export default bypassOnSignOut(auth(…))` or Sign Out silently fails on Netlify, and wrap the `jwt` callback in `holdSignOut(…)`, or a request answered just after Sign Out can sign the person back in (v0.54.0; "Making Sign Out hold" below). The sign-in button is a plain form that posts to `signInStartRoute`, so it works in a tab left open across a deploy (v0.55.0; "Making the sign-in button survive a deploy" below). A hub with one small table can also end a session on the server, on Sign Out or by an administrator, and holds every session to seven days, with a line on the page during the last hour (v0.56.0, the line v0.57.0; "Ending a session on the server" below). Wiring: DESIGN-CONVENTIONS §4 "Signing out and ended sessions". Pass `idleTimeoutSeconds` to `SessionWatch` for the two-minute warning before an idle sign-out (v0.29.0). Sign Out asks before it discards unsaved edits, on any page whose editors use `useUnsavedGuard`; nothing to wire (v0.53.4). **Sign In Again**, on the screen shown once the session has ended, drops them without asking (v0.53.5); a hub with a link guard of its own lets a link marked `data-discard` through. Since v0.58.0 the proxy asks `signedOutHere` before it says a session "has ended", so a person who has just signed out is not told so (a hub with a `lib/auth/signed-out-here.ts` of its own deletes it); the proxy's API 401 is `private, no-cache`, and `settleRefusal` is for a call that reads only a refusal's status ("Ending a session on the server", steps 2 and 4). |
+| `…/session` | One sign-out flow for every hub: the header Sign Out button, the `/auth/sign-out` route, the proxy's answer when a session has ended (back to the same page after signing in, a clean 401 for background fetches), and a "You've been signed out" dialog for other open tabs. On Auth.js, wrap the proxy as `export default bypassOnSignOut(auth(…))` or Sign Out silently fails on Netlify, and wrap the `jwt` callback in `holdSignOut(…)`, or a request answered just after Sign Out can sign the person back in (v0.54.0; "Making Sign Out hold" below). The Sign Out button waits, five seconds at most, for a save the page still has under way, so the save is not refused by the sign-out (v0.58.3; nothing to do at the pin; "Sign Out waits for a save" below for `ignoreSavePaths`, `onBeforeSignOut` and `trackSave`). The sign-in button is a plain form that posts to `signInStartRoute`, so it works in a tab left open across a deploy (v0.55.0; "Making the sign-in button survive a deploy" below). A hub with one small table can also end a session on the server, on Sign Out or by an administrator, and holds every session to seven days, with a line on the page during the last hour (v0.56.0, the line v0.57.0; "Ending a session on the server" below). Wiring: DESIGN-CONVENTIONS §4 "Signing out and ended sessions". Pass `idleTimeoutSeconds` to `SessionWatch` for the two-minute warning before an idle sign-out (v0.29.0). Sign Out asks before it discards unsaved edits, on any page whose editors use `useUnsavedGuard`; nothing to wire (v0.53.4). **Sign In Again**, on the screen shown once the session has ended, drops them without asking (v0.53.5); a hub with a link guard of its own lets a link marked `data-discard` through. Since v0.58.0 the proxy asks `signedOutHere` before it says a session "has ended", so a person who has just signed out is not told so (a hub with a `lib/auth/signed-out-here.ts` of its own deletes it); the proxy's API 401 is `private, no-cache`, and `settleRefusal` is for a call that reads only a refusal's status ("Ending a session on the server", steps 2 and 4). |
 | `…/dates` | One set of date helpers for every hub (v0.53.0): an instant's day, month and year in Central time (or a zone you pass last), a picked day read as written, "now" against a due date by either rule (`pastDue`: overdue from the day after; `dueOrPastDue`: overdue on the due date), the instant a day begins with its own daylight-saving offset, and today for a date box. Pure and client-safe. "Adopting the shared date helpers and clock guard" below |
 | `…/testing/clock-guard` | One unit test fails on a date read off the machine's clock, in UTC or with no zone named, outside a reasoned allow-list, and on an allow-list entry that has gone stale (v0.53.0; same section below) |
 | `…/testing/a11y` | The shared rules for a CI accessibility + dead-link check: which WCAG tags axe scans, what fails the build, readable reports, same-origin link collection, and a light/dark theme pin for Playwright. Your app's Playwright test brings `@axe-core/playwright` |
@@ -66,7 +66,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/testing/fonts` | One unit test keeps `next/font/google` out for good: `const hits = findGoogleFontImports(collectSourceFiles(process.cwd(), ["app", "components", "lib"])); expect(hits, formatGoogleFontImports(hits)).toEqual([])` — catches static, dynamic and `require` imports in any quote style (v0.36.0) |
 | `…/testing/model-lock` | One unit test keeps every Anthropic SDK call inside the model lock: `expect(findUnlockedModelCalls(collectSourceFiles(process.cwd(), ["app", "lib", "scripts", "netlify"]), { lockWrappers: ["tracedModelCall"] })).toEqual([])` — each `messages.create` / `parse` / `stream` / `toolRunner` / `batches.create` must sit inside a `withModelFallback` callback (or a wrapper named in `lockWrappers` whose own definition hands its callback to `withModelFallback(primary, call)`) and use that callback's `model`, with no later spread, second `model` key or reassignment that could replace it; `.mts` Netlify functions are scanned; a reviewed exception goes in `allow` with a reason (v0.34.0) |
 | `…/testing/claude-md` | One unit test keeps `CLAUDE.md` small enough to load: `expect(claudeMdIssues(process.cwd())).toEqual([])` — under 150 KB, and its index lines and the files under `docs/claude/` in step. When it fails on size, run `node node_modules/@sequel/foundation/scripts/slim-claude-md.mjs` in the app's folder: it moves the long entries to `docs/claude/` word for word, leaves one index line each, adds a short section that explains the layout, and writes nothing it cannot check. Review the change like any other; nothing is reworded. A new long note then goes straight into the `docs/claude/` file where its neighbours are, with one index line in `CLAUDE.md`: the check fails an entry that has none (a paragraph that continues an entry is indented, or it reads as a new entry). Since v0.53.6 an index line keeps an underscore that has a letter or digit on both sides, so a search for `user_id` finds it (the back-quotes are still dropped); lines written before still pass, and nothing rewrites them. (v0.49.0) Since v0.58.1 the script takes `--keep "A section's heading"` (repeatable) for a section that must stay in `CLAUDE.md` whole, and `--under <bytes>` for a smaller result; without them it splits as it did. An option it does not know, and a second folder, are now refused, where an unknown option used to be ignored. |
-| `…/testing/sign-out` | One unit test proves a hub's Sign Out is wired to hold: `expect(await signOutHoldsIssues({ config, POST, setCookies })).toEqual([])`, required on every hub that signs in through Auth.js ("Making Sign Out hold" below, step 4; v0.54.0) |
+| `…/testing/sign-out` | One unit test proves a hub's Sign Out is wired to hold: `expect(await signOutHoldsIssues({ config, POST, setCookies })).toEqual([])`, required on every hub that signs in through Auth.js ("Making Sign Out hold" below, step 4; v0.54.0). `signOutWaitIssues(files)` reads the hub's source for a Sign Out that would not wait for a save (v0.58.3; "Sign Out waits for a save" below) |
 | `…/testing/ended-sessions` | One unit test proves a hub's list of ended sessions is wired everywhere it must be: `expect(await endedSessionIssues({ config, proxy, library, POST, … })).toEqual([])`, required on every hub that keeps one ("Ending a session on the server" below, step 7; v0.56.0) |
 | `…/testing/sign-in-start` | One unit test proves a hub's sign-in button works across a deploy: `expect(await signInStartIssues({ POST, config, library, setSignIn, files })).toEqual([])`, required on every hub that signs in through Auth.js ("Making the sign-in button survive a deploy" below, step 3; v0.55.0) |
 | `…/testing/unread-badge` | Tests that mount `UnreadBadge` call `resetUnreadBadgeForTests()` from here between cases; a restore test that sets "(2) Page · Hub" by hand marks it with `rememberBadgedTitleForTests` first (v0.31.0) |
@@ -631,6 +631,69 @@ It reports a set-up that never reads the list, a page or route that uses the pro
 
 **After the deploy, on the hub's `*.netlify.app` address.** Sign in with two browsers, sign out of one: the other still works. End your own sessions from the administrator's screen: both go to sign-in with the message, and signing in works at once. Then read the site's log for "ended sessions could not be read": there should be none.
 
+## Sign Out waits for a save
+
+For every hub (v0.58.3; DESIGN-CONVENTIONS §4 "Sign Out waits for a save under way"). A save sent just before Sign Out is pressed could be handled after it and refused, on a hub that ends sessions on the server, and the edit was lost with no word. The Sign Out button now waits for the page's saves, five seconds at most from the press, reading "Signing Out…", and then signs out whatever they answered.
+
+**At the pin a hub does nothing** when its header renders `SignOutForm` and `SessionWatch`, as every hub's does: `SessionWatch` counts each request the page sends to the hub's own site with `fetch` that is not a read, server actions included, and the button waits for those. What a person notices: Sign Out takes as long as a save that is still under way, with a busy button, and is as quick as before with none.
+
+**Three things to look for, each only where it applies.**
+
+1. **A long call that is not a save** (an AI draft that answers only when it is finished, an export made by POST, a long poll). Sign Out would wait up to five seconds for it. Name its path, or the start of it:
+
+   ```tsx
+   <SessionWatch idleTimeoutSeconds={…} ignoreSavePaths={["/api/assistant/", "/api/export"]} />
+   ```
+
+   A streamed answer needs no entry: it is counted only until its first bytes arrive.
+
+2. **A page that holds an edit and sends it later** (it saves on a timer, or when the page is left). Register the function that sends it; the press calls it and waits for what it sends:
+
+   ```tsx
+   import { onBeforeSignOut } from "@sequel/foundation/session";
+
+   useEffect(() => onBeforeSignOut(() => saveNow()), [saveNow]); // may return the save's promise
+   ```
+
+   Do not also mark that edit with `useUnsavedGuard`, or the person is asked about unsaved changes before anything is sent.
+
+3. **A save that does not use `fetch`** (`XMLHttpRequest`, a library with its own transport): `trackSave(promise)` from the same import, around the save. The same goes for every save of a hub that passes `trackSaves={false}` because it wants its `fetch` left alone.
+
+**A Sign Out button of the hub's own does not wait.** A second form that posts to `/auth/sign-out` (a menu, a settings page) is replaced by `SignOutForm`. One unit test reads the source for that and for counting switched off with nothing wrapped:
+
+```ts
+import { collectSourceFiles } from "@sequel/foundation/testing/scrollers";
+import { signOutWaitIssues } from "@sequel/foundation/testing/sign-out";
+
+it("Sign Out waits for a save under way", () => {
+  expect(signOutWaitIssues(collectSourceFiles(process.cwd(), ["app", "components", "lib"]))).toEqual([]);
+});
+```
+
+It reports only what the source says for certain. The wait itself is shown by one browser test, on a page of the hub's that saves without a Save button (a box that saves as it is left, a tick, a list). The save's answer is held back, so the press comes while it is under way:
+
+```ts
+test("Sign Out waits for a save under way", async ({ page }) => {
+  // …signed in, on the page, with SAVE the address its save goes to.
+  const order: string[] = [];
+  await page.route(SAVE, async (route) => {
+    await new Promise((r) => setTimeout(r, 500));
+    await route.continue();
+  });
+  page.on("response", (res) => res.url().includes(SAVE_PATH) && order.push(`save ${res.status()}`));
+  page.on("request", (req) => req.url().endsWith("/auth/sign-out") && order.push("sign-out"));
+  await page.getByLabel("Notes").fill("an edit");
+  await page.getByRole("button", { name: "Sign Out" }).click(); // the box is left, then the button is pressed
+  await page.waitForURL(/\/auth\/signin/);
+  expect(order).toEqual(["save 200", "sign-out"]);
+  // …and the edit is there after signing in again.
+});
+```
+
+A test that presses Sign Out while a save is under way and then looks for the button by its name finds "Signing Out…" during the wait, and Playwright's `click()` waits on a button marked `aria-disabled`: assert the attribute, or wait for the sign-in page.
+
+**Not covered** (DESIGN-CONVENTIONS has the list): a press before the page's script loads, a save in another tab, a sign-out sent by anything but `SignOutForm`, a save refused for its own reason, a save slower than five seconds.
+
 ## Making the sign-in button survive a deploy
 
 For every hub that signs in through Auth.js (v0.55.0; DESIGN-CONVENTIONS §4 "The sign-in button is a plain form"). A Server Action's id changes with every fresh build, so a sign-in button that is one does nothing when it is pressed in a tab left open across a deploy, until the page is reloaded. A plain form to a fixed address has nothing to go stale. Who may sign in, where they land and how the page looks do not change.
@@ -788,7 +851,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.58.1`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.58.3`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links

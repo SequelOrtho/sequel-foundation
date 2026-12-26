@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, buttonClasses } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "../ui/UnreadBadge";
@@ -8,6 +8,7 @@ import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
 import { SIGN_OUT_PATH } from "./policy";
+import { SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
 // HTML form POST to the hub's /auth/sign-out route, never a Server Action, so it
@@ -31,16 +32,41 @@ import { SIGN_OUT_PATH } from "./policy";
 // The other tabs are told at the submit and not later (on `pagehide`, say): a
 // background poll of theirs that is answered after the sign-out would re-issue
 // the session cookie, and their stores stop polling on this message.
+//
+// A save under way is waited for (v0.58.3, ./saves.ts). A hub that ends the
+// session on the server refuses every request after the sign-out, so a save
+// sent just before the press and handled after it lost the edit. With a save
+// under way, or a page that registered something to send first
+// (onBeforeSignOut), the press is held: the button reads busy, a second press
+// does nothing, and the form is submitted when the saves are answered or
+// SIGN_OUT_SAVE_WAIT_MS after the press, whichever is first. With nothing to
+// wait for the press is the plain submit it always was.
+//
+// Once a press is taken, the sign-out is sent, whatever the saves answered
+// and whatever goes wrong while waiting (decided here, not an owner ruling):
+//   - a save refused, failed or never answered: sent when the wait ends;
+//   - an error in a page's flush: caught, then as above;
+//   - the page closed, reloaded or sent elsewhere while waiting: sent as the
+//     page goes, in a request that outlives it. The edit may be lost; the
+//     person is signed out;
+//   - this form taken off the page while waiting: sent from a form of its own.
+// The one thing that still keeps a person signed in is the question about
+// unsaved changes, asked at the press and before anything is waited for, as
+// since v0.53.4. A page's flush is not called once that question has been
+// answered "without saving": the person chose to drop the edit.
 
 export function SignOutForm({
   children,
   label = "Sign Out",
+  busyLabel = "Signing Out…",
   action = SIGN_OUT_PATH,
   className = "flex items-center gap-2",
   buttonClassName = buttonClasses({ variant: "ghost", size: "sm", className: "whitespace-nowrap" }),
 }: {
   children?: ReactNode;
   label?: string;
+  /** The button's words while it waits for a save to be answered. */
+  busyLabel?: string;
   action?: string;
   className?: string;
   buttonClassName?: string;
@@ -48,6 +74,73 @@ export function SignOutForm({
   const formRef = useRef<HTMLFormElement>(null);
   const sentAt = useRef(0);
   const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const waiting = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const leaving = () => {
+    sentAt.current = Date.now();
+    clearUnreadBadge({ untilInput: true });
+    clearRememberedViews();
+    announceSignOut();
+  };
+
+  // The sign-out goes now. Through the form where it is still on the page, so
+  // a hub's own submit listener hears it; otherwise from a form made for it.
+  const send = () => {
+    try {
+      const form = formRef.current;
+      if (form?.isConnected) {
+        form.requestSubmit();
+        return;
+      }
+    } catch {
+      // The form could not be submitted as it stands: the other way.
+    }
+    leaving();
+    const own = document.createElement("form");
+    own.method = "post";
+    own.action = action;
+    own.hidden = true;
+    document.body.appendChild(own);
+    own.submit();
+  };
+
+  // Holds the press until the page's saves are answered, or the limit. Every
+  // way out of it ends in the sign-out being sent.
+  const waitThenSend = async (flush: boolean) => {
+    if (waiting.current) return;
+    waiting.current = true;
+    setBusy(true);
+    // The page going away is the only thing that can stop the code below.
+    const onHide = () => {
+      leaving();
+      sendAsThePageGoes(action);
+    };
+    window.addEventListener("pagehide", onHide);
+    try {
+      if (flush) flushBeforeSignOut();
+      await waitForSaves(SIGN_OUT_SAVE_WAIT_MS);
+    } catch {
+      // Nothing here may keep the person signed in.
+    } finally {
+      window.removeEventListener("pagehide", onHide);
+      waiting.current = false;
+    }
+    send();
+    // Still busy while the page goes. A page that is still here after that
+    // has stayed (the browser's Stop button), and the button is itself again.
+    setTimeout(() => {
+      if (mounted.current && !waiting.current) setBusy(false);
+    }, SIGN_OUT_RESUME_GRACE_MS);
+  };
+
   return (
     <>
       <form
@@ -56,19 +149,26 @@ export function SignOutForm({
         action={action}
         className={className}
         {...{ [SIGN_OUT_FORM_ATTR]: "" }}
-        onSubmit={() => {
-          sentAt.current = Date.now();
-          clearUnreadBadge({ untilInput: true });
-          clearRememberedViews();
-          announceSignOut();
-        }}
+        onSubmit={leaving}
       >
         {children}
         <button
           type="submit"
           className={buttonClassName}
+          // Not `disabled`: the button keeps the focus that pressed it.
+          aria-busy={busy || undefined}
+          aria-disabled={busy || undefined}
           onClick={(e) => {
-            if (!hasUnsavedChanges()) return;
+            if (waiting.current) {
+              e.preventDefault();
+              return;
+            }
+            if (!hasUnsavedChanges()) {
+              if (!signOutMustWait()) return;
+              e.preventDefault();
+              void waitThenSend(true);
+              return;
+            }
             e.preventDefault();
             // Sent moments ago and still leaving (a slow answer): asking again would offer a
             // Keep Editing that can't stop it. Later than this the page has most likely stayed.
@@ -76,8 +176,12 @@ export function SignOutForm({
             setAsking(true);
           }}
         >
-          {label}
+          {busy ? busyLabel : label}
         </button>
+        {/* Kept in the page (empty) so the wait is announced when it begins. */}
+        <span role="status" className="sr-only">
+          {busy ? "Finishing a save, then signing out." : ""}
+        </span>
       </form>
       {/* Outside the form, so its buttons can never submit it. */}
       <Dialog
@@ -98,7 +202,9 @@ export function SignOutForm({
               onClick={() => {
                 setAsking(false);
                 allowNextUnload();
-                formRef.current?.requestSubmit();
+                // The edit on the page is dropped; a save already sent is still waited for.
+                if (savesInFlight() > 0) void waitThenSend(false);
+                else formRef.current?.requestSubmit();
               }}
             >
               Sign Out Without Saving
@@ -108,4 +214,19 @@ export function SignOutForm({
       />
     </>
   );
+}
+
+// A request that outlives the page: the person pressed Sign Out and then
+// closed the tab, or left, before the wait was over.
+function sendAsThePageGoes(action: string): void {
+  try {
+    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(action)) return;
+  } catch {
+    // Try the other way.
+  }
+  try {
+    void fetch(action, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {});
+  } catch {
+    // Nothing more a closing page can do.
+  }
 }

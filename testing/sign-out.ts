@@ -125,3 +125,48 @@ async function refusedWordsIssues({ signInAddress, sessionCookie }: NonNullable<
   }
   return issues;
 }
+
+// "Sign Out waits for a save" (v0.58.3), as far as a hub's source can say it.
+// The wait is the browser's: `SignOutForm` holds the press while a save the
+// page has under way is answered, and `SessionWatch` is what counts the saves.
+// A hub whose Sign Out is a form of its own, or that turned the counting off
+// and wraps nothing itself, builds and passes its tests, and loses the edit.
+// This reads the source and reports only what is certain; ADOPTING.md has the
+// one browser test that shows the wait itself.
+
+/** A file as `collectSourceFiles` from `testing/scrollers` gives it. */
+export type SignOutSourceFile = { path: string; source: string };
+
+// Comments say what the code used to do; they are not the code.
+const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+
+/**
+ * What in the hub's source keeps Sign Out from waiting for a save; empty when
+ * nothing does. Not read, and so never reported: a `trackSaves` that is not
+ * written as `{false}`, a sign-out sent by script, and whether a save that
+ * does not use fetch is wrapped in `trackSave`.
+ */
+export function signOutWaitIssues(files: readonly SignOutSourceFile[]): string[] {
+  const read = files.map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), code: withoutComments(source) }));
+  const any = (pattern: RegExp) => read.some(({ code }) => pattern.test(code));
+  const issues: string[] = [];
+  if (!any(/<SignOutForm\b/)) {
+    issues.push("No file renders SignOutForm: a Sign Out button of the hub's own posts at once, and a save still on its way can be refused.");
+  }
+  for (const { path, code } of read) {
+    if (/\baction=\{?\s*(?:["'`]\/auth\/sign-out\/?["'`]|SIGN_OUT_PATH)\s*\}?/.test(code)) {
+      issues.push(`${path}: a form of the hub's own posts the sign-out. It does not wait for a save; use SignOutForm.`);
+    }
+  }
+  const wraps = any(/\btrackSave\s*\(/);
+  if (!any(/<SessionWatch\b/)) {
+    if (!wraps) issues.push("No file renders SessionWatch and none calls trackSave: nothing counts the page's saves, so Sign Out has nothing to wait for.");
+  } else if (!wraps) {
+    for (const { path, code } of read) {
+      if (/<SessionWatch\b[^>]*\btrackSaves=\{\s*false\s*\}/.test(code)) {
+        issues.push(`${path}: SessionWatch has trackSaves={false} and no file calls trackSave: nothing counts the page's saves, so Sign Out has nothing to wait for.`);
+      }
+    }
+  }
+  return issues;
+}
