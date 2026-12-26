@@ -63,6 +63,13 @@ export function claudeIndexLines(claudeMd) {
     .filter((l) => l.name !== "name");
 }
 
+/** The file's section headings ("## " lines outside code fences), without the marks: what `splitClaudeMd` splits at. */
+export function claudeSectionHeadings(claudeMd) {
+  const lines = claudeMd.split(/\r?\n/);
+  const inFence = fenced(lines);
+  return lines.filter((line, i) => line.startsWith("## ") && !inFence[i]).map((line) => line.slice(3).trim());
+}
+
 /** Text with its markdown marks taken off and its spacing collapsed, so an index line can be compared with the entry it was cut from. */
 export function plainText(s) {
   return s

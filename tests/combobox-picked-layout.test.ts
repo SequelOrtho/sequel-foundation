@@ -8,7 +8,7 @@ import { compileClasses } from "./_tailwind";
 //
 // What the layout looks like is a browser's call, and vitest has none (jsdom
 // draws nothing; the foundation does not depend on Playwright). The browser
-// measurements are recorded in CLAUDE.md, "Lessons learned (Dec 2026, the
+// measurements are recorded in docs/claude/lessons-learned-s26.md, "Lessons learned (Dec 2026, the
 // chosen card in a table cell: v0.49.3)". The one geometric rule a class
 // string can carry is pinned here: the name column's basis is its min-content
 // width, never a fixed length. A fixed basis (the PR's first `basis-40`) made

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CLAUDE_INDEX_HEADING, CLAUDE_MD_LIMIT_BYTES, claudeIndexLines, claudeMdIssues, plainText, splitClaudeMd } from "../testing/claude-md.mjs";
+import { CLAUDE_INDEX_HEADING, CLAUDE_MD_LIMIT_BYTES, claudeIndexLines, claudeMdIssues, claudeSectionHeadings, plainText, splitClaudeMd } from "../testing/claude-md.mjs";
 
 // A CLAUDE.md the way the hubs write them: sections of bullets, some with
 // sub-lines, some paragraphs, bold openings, links and code marks.
@@ -460,6 +460,67 @@ describe("scripts/slim-claude-md.mjs --keep and --under", () => {
       expect([value, bad.status, bad.stderr]).toEqual([value, 1, expect.stringMatching(/--under (takes a number of bytes|needs a value)/)]);
     }
     expect(read(root)).toBe(small);
+    expect(tree(root)).toBeNull();
+  });
+});
+
+describe("scripts/slim-claude-md.mjs --keep and --under: what the options rest on", () => {
+  const script = join(process.cwd(), "scripts", "slim-claude-md.mjs");
+  const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [script, root, ...args], { encoding: "utf8" });
+  const read = (root: string) => readFileSync(join(root, "CLAUDE.md"), "utf8");
+  const tree = (root: string) => (existsSync(join(root, "docs")) ? readdirSync(join(root, "docs", "claude")).sort() : null);
+  const entries = (heading: string, count: number, words: number) => [`## ${heading}`, "", ...Array.from({ length: count }, (_, i) => [`- ${heading} entry ${i} ${"word ".repeat(words)}`, ""]).flat()];
+
+  // Long entries that the first rungs move, and middling ones that only a later rung does.
+  const mixed = ["# CLAUDE.md", "", ...entries("Long", 12, 800), ...entries("Middling", 60, 180), ...entries("Short", 80, 40)].join("\n");
+
+  it("--under decides where the run stops: the usual run stops sooner on the same file", () => {
+    const usual = checkout(mixed);
+    expect(run(usual).status).toBe(0);
+    const usualBytes = Buffer.byteLength(read(usual));
+    expect(usualBytes).toBeLessThan(CLAUDE_MD_LIMIT_BYTES * 0.8);
+    expect(usualBytes).toBeGreaterThan(60_000);
+    const root = checkout(mixed);
+    expect(run(root, "--under", "60000").status).toBe(0);
+    expect(Buffer.byteLength(read(root))).toBeLessThan(60_000);
+    expect(claudeMdIssues(root)).toEqual([]);
+  });
+
+  it("--keep adds to the sections that always stay: it never frees one of them", () => {
+    const src = ["# CLAUDE.md", "", ...entries("Working with the owner", 2, 4000), ...entries("The review gate", 2, 4000), ...entries("Beta", 2, 4000), ...entries("Gamma", 2, 4000)].join("\n");
+    const root = checkout(src);
+    expect(run(root, "--keep", "Beta").status).toBe(0);
+    expect(tree(root)).toEqual(["gamma.md"]);
+    for (const line of src.split("\n").filter((l) => /^- (Working with the owner|The review gate|Beta) /.test(l))) expect(read(root)).toContain(line);
+  });
+
+  it("an --under that is not met fails also when nothing is left to move", () => {
+    const short = ["# CLAUDE.md", "", ...entries("Short", 150, 40)].join("\n");
+    expect(Buffer.byteLength(short)).toBeGreaterThan(30_000);
+    const root = checkout(short);
+    const r = run(root, "--under", "30000");
+    expect([r.status, r.stderr]).toEqual([1, expect.stringMatching(/nothing long enough to move, and the file is \d+ bytes, not under 30000/)]);
+    expect(read(root)).toBe(short);
+    const met = run(root, "--under", String(CLAUDE_MD_LIMIT_BYTES));
+    expect([met.status, met.stdout]).toEqual([0, expect.stringContaining("Nothing to move.")]);
+  });
+
+  it("--keep goes by the file's real headings: one that is only quoted in a code block names no section", () => {
+    const src = ["# CLAUDE.md", "", ...entries("Alpha", 2, 4000), "```", "## Quoted", "```", "", ...entries("Beta", 2, 4000)].join("\n");
+    const root = checkout(src);
+    const r = run(root, "--keep", "Quoted");
+    expect([r.status, r.stderr]).toEqual([1, expect.stringMatching(/--keep names no section of CLAUDE\.md: Quoted/)]);
+    expect(read(root)).toBe(src);
+    expect(tree(root)).toBeNull();
+    expect(claudeSectionHeadings(src)).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("a heading given without its quotes is refused, not read as a shorter heading and a folder", () => {
+    const src = ["# CLAUDE.md", "", ...entries("The fleet", 2, 4000), ...entries("The rest", 2, 4000)].join("\n");
+    const root = checkout(src);
+    const r = spawnSync(process.execPath, [script, root, "--keep", "The", "fleet"], { encoding: "utf8" });
+    expect([r.status, r.stderr]).toEqual([1, expect.stringMatching(/"fleet" is a second folder; put a heading of more than one word in quotes/)]);
+    expect(read(root)).toBe(src);
     expect(tree(root)).toBeNull();
   });
 });

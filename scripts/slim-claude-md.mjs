@@ -9,14 +9,20 @@
 // --keep names a section that stays in CLAUDE.md whole, beside the ones that
 // always do (the heading's first words are enough; give it once per section).
 // --under asks for a smaller result than the usual four fifths of the limit,
-// and lets shorter entries move to get there. Without them it does what it did.
+// and lets shorter entries move to get there. Without them it splits as it
+// did. An option it does not know, and a second folder, are refused (before
+// v0.58.1 an unknown option was ignored).
+//
+// The foundation's own CLAUDE.md was slimmed with (v0.58.1), and is again with:
+//   node scripts/slim-claude-md.mjs . --keep "What this repo is" --keep "Commands" \
+//     --keep "Releasing" --keep "The fleet" --under 110000
 //
 // It writes nothing unless the original can be rebuilt byte for byte from
 // the result, the result is under the limit, and every check a hub's test
 // makes passes on what it wrote. Review the change and open a pull request.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CLAUDE_MD_LIMIT_BYTES, CLAUDE_NOTES_DIR, DEFAULT_KEPT_SECTIONS, claudeMdIssues, splitClaudeMd } from "../testing/claude-md.mjs";
+import { CLAUDE_MD_LIMIT_BYTES, CLAUDE_NOTES_DIR, DEFAULT_KEPT_SECTIONS, claudeMdIssues, claudeSectionHeadings, splitClaudeMd } from "../testing/claude-md.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
@@ -37,7 +43,11 @@ for (let i = 0; i < args.length; i += 1) {
   } else if (arg.startsWith("--")) {
     console.error(`slim-claude-md: unknown option ${arg}`);
     process.exit(1);
-  } else dir ??= arg;
+  } else if (dir !== null) {
+    // A heading given without its quotes: `--keep The fleet` would keep every section that starts "The".
+    console.error(`slim-claude-md: "${arg}" is a second folder; put a heading of more than one word in quotes`);
+    process.exit(1);
+  } else dir = arg;
 }
 const root = resolve(dir ?? ".");
 const file = join(root, "CLAUDE.md");
@@ -69,7 +79,8 @@ const enough = under ?? CLAUDE_MD_LIMIT_BYTES * 0.8;
 // A kept section is named for this run only: a later run without --keep may move it.
 const kept = keep.length ? { exempt: [...DEFAULT_KEPT_SECTIONS, ...keep] } : {};
 if (keep.length) {
-  const headings = src.split("\n").filter((line) => line.startsWith("## ")).map((line) => line.slice(3).trim());
+  // As the split reads them: a "## " line inside a code fence is no section.
+  const headings = claudeSectionHeadings(src);
   const unknown = keep.filter((name) => !headings.some((heading) => heading.startsWith(name)));
   if (unknown.length) fail(`--keep names no section of CLAUDE.md: ${unknown.join("; ")}`);
 }
@@ -88,6 +99,7 @@ console.log(`CLAUDE.md: ${before} -> ${after} bytes; ${result.moved} entries mov
 for (const [name, content] of Object.entries(result.files)) console.log(`  ${CLAUDE_NOTES_DIR}/${name}.md  ${Buffer.byteLength(content)} bytes`);
 if (result.moved === 0) {
   if (before >= CLAUDE_MD_LIMIT_BYTES) fail("nothing long enough to move, and the file is still over the limit: its sections are made of short entries. Split it by hand.");
+  if (under !== null && before >= under) fail(`nothing long enough to move, and the file is ${before} bytes, not under ${under}.`);
   console.log("Nothing to move.");
   process.exit(0);
 }

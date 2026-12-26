@@ -3,7 +3,7 @@ import { signInStartRoute } from "../session/policy";
 import { signInStartIssues, type SignInStartWiring } from "../testing/sign-in-start";
 
 // A hub in miniature. `Auth` answers as the library's does in raw mode; the
-// check was also run by hand over the real library (CLAUDE.md, v0.55.0).
+// check was also run by hand over the real library (docs/claude/lessons-learned-s40.md, v0.55.0).
 type Config = { provider: string; authorize: string; home?: string; fixed?: boolean; trustHost?: boolean };
 const library = {
   raw: Symbol("raw"),

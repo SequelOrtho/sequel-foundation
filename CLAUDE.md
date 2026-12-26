@@ -310,7 +310,7 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 ## Lessons learned (Dec 2026, tables without sideways scroll — v0.51.0)
 
-- The owner's words. Mike, 2026-12-17: "audit each connected hub in this session for tables that \"side-scroll\". I'd like to fully eliminate the need to table side scrolling.… → `lessons-learned-s28`
+- The owner's words. Mike, 2026-12-17: "audit each connected hub in this session for tables that \"side-scroll\". I'd like to fully eliminate the need to table side scrolling. Conduct the audit, conduct research externally, and apply the fixes." His four answers, each by option label: "Fewer at a time (Recommended)" for the wide grids, "Replace all five (Recommended)" for the five earlier decisions that chose scrolling, "Hold for her (Recommended)" for the compliance scorecard, "Shared component (Recommended)" for where the card-per-row behaviour lives.… → `lessons-learned-s28`
 - **Two patterns, both CSS over one DOM, both keyed to the box's width.** A record table stacks under its box's stack width (`TableBox`, `StackCell`, `data-stack`); a true grid windows its column axis (`ColumnWindowBox`, `useColumnWindow`, `ColumnWindowControls`). The only script is the window's start index. One DOM is what lets a server component, a stored-node renderer and a file opened from disk use them, and what keeps a detail row's state through a rotate.
 - **A container query cannot read a variable, so the rules are generated.** Five stack widths and 30 column-count bands each need a block of their own: 22.2 KB of theme source (1.7 KB gzipped; `brand/theme.css` went from 22.6 to 46.7 KB). `scripts/table-css.mjs` writes them between two markers and `tests/table-css.test.ts` fails when the file and the generator disagree. Edit the generator, never the block.
 - What the browser showed (headless Chromium 158, the theme compiled with the pinned Tailwind, Montserrat loaded, light and dark, boxes of 358 / 720 / 976 / 1232px, fixtures with… → `lessons-learned-s28`
@@ -327,7 +327,7 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 ## Lessons learned (Dec 2026, print as a table and cards in columns: v0.52.0)
 
-- The owner's words. Mike, 2026-12-18. Shown, under "Follow-ups": "Shared package candidates: the print-as-table rule and Missed Punch's three-across card layout live in that hub… → `lessons-learned-s29`
+- The owner's words. Mike, 2026-12-18. Shown, under "Follow-ups": "Shared package candidates: the print-as-table rule and Missed Punch's three-across card layout live in that hub for now; they belong in the shared package if another hub wants them.", he wrote: "Then after these, take this on: • Shared package candidates: the print-as-table rule and Missed Punch's three-across card layout live in that hub for now; they belong in the shared package if another hub wants them." Earlier the same day, of the print rule itself, asked whether the printed Workday Entry list should be forced to a table: "4-forced to a table for printing (only for printing - please keep the cards on the screen)".… → `lessons-learned-s29`
 - Owning the rules changes the answer. The hub could only undo the theme's card rules from outside, so its print rule handed back each property with revert-layer: seventeen… → `lessons-learned-s29`
 - Taking the container away also answers the hub's own classes, which is the better print. The hub needed a padding reset on paper because its @max-[45rem]:px-3 wrapper class… → `lessons-learned-s29`
 - **A hub rule written for one stack width is generalised by its bounds, and one of them makes it a no-op.** Cards in columns applies from 36rem of box up to the table's stack width, so the generator writes a band for 40, 45, 61 and 76 and none for 30. The hub's rule puts the actions cell in the grid at the foot of its line, not across the card; that was kept, because the adopter must draw as before, and `span` on the cell gives the other.
@@ -337,7 +337,7 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 ## Lessons learned (Dec 2026, one set of date helpers and a clock guard: v0.53.0)
 
-- The owner's words. Sixteen date items were put to him, each with a recommendation. Item 13, as put: "On-screen timestamps in Market Expansion, and the shared "Approved" badge.… → `lessons-learned-s30`
+- The owner's words. Sixteen date items were put to him, each with a recommendation. Item 13, as put: "On-screen timestamps in Market Expansion, and the shared "Approved" badge. Today these show in the viewer's device zone, and the badge can show tomorrow's date for a moment on first paint. I recommend Central everywhere except Missed Punch, which keeps your viewer-zone ruling. The badge change reaches every hub." Item 14, as put: "One shared set of date helpers and a guard test. Incident, Scheduler and Missed Punch each wrote their own; the other hubs have none. I recommend lifting Incident's into the shared package so a new clock fault fails a test in every hub. It is a larger piece of work: a release plus a pin per hub." His answer (Mike, 2026-12-19): "I will take your recommendations on all 16".… → `lessons-learned-s30`
 - Seven hubs had written the same function seven ways, so the lift was read against all of them first. centralDay, centralDayKey, centralDayOf, calendarDateIn, ymdIn… → `lessons-learned-s30`
 - **Naming a zone made "midnight" a question.** Incident's `centralDayStart` tried the two Central offsets, which is right for one zone. With any zone allowed, midnight does not exist on some days (Santiago's clocks go from 23:59:59 to 01:00), so `dayStart` verifies its answer (that moment reads the wanted day and the millisecond before does not) and otherwise searches for the first moment the day reads. Central's answers are byte for byte Incident's (its own cases are ported).
 - A badge that takes "a date" was being handed both kinds. The Scheduler passes a picked day as local noon ( ${day}T12:00:00 ) so the device's zone would show that day, and… → `lessons-learned-s30`
@@ -421,7 +421,7 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 ## Lessons learned (Dec 2026, CI without a downloaded database)
 
 - A required check that downloads an image fails when the registry says so. On 2026-12-25 the test job failed before its checkout: the public mirror refused the postgres:16 pull… → `lessons-learned-s39`
-- The ruling, and what it covers. His "Option A" (2026-12-19) moved the Project Hub's CI to the runner's own Postgres and his "C1-all" (2026-12-20) moved the other hubs'; neither… → `lessons-learned-s39`
+- The ruling, and what it covers. His "Option A" (2026-12-19) moved the Project Hub's CI to the runner's own Postgres and his "C1-all" (2026-12-20) moved the other hubs'; neither question named this repository. Asked about this one, the owner (Mike, 2026-12-25) answered: "Use runner Postgres". That replaces "Use the mirror" for this job.… → `lessons-learned-s39`
 
 ## Lessons learned (Dec 2026, check what is returned: v0.54.2)
 
@@ -485,3 +485,8 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 - **A variable that is deliberately unset in one state needs a twin.** `--seq-floating-save-h` is not set while a notice shows, so "add the notice's room" alone left Back to Top inside a Save bar standing on the line.
 - **A source reader passes only what it is certain of.** What it cannot read is listed as not read, never passed and never guessed.
 - **A mutation pass finds the rules nobody tested; most survivors are not rules.** Each survivor gets a test or a one-line reason (the pull request lists them).
+
+## Lessons learned (Dec 2026, this file slimmed: v0.58.1)
+
+- **The script wanted to move standing sections too.** Run as it stood, it took entries out of "Releasing" and "The fleet". It gained `--keep` and `--under`; the command for this file is in the script's header. Run it that way again.
+- **An index line cut before a ruling can read as its opposite.** One ended at "neither…", short of the owner's answer. Four were lengthened by hand to carry the ruling; the check accepts a longer line, and the script never rewrites one.
