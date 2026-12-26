@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 const runner = (over: Partial<SaveRunner> = {}): SaveRunner => ({ saving: false, savedAt: null, error: null, run: async () => true, ...over });
-const isSticky = (el: Element) => el.classList.contains("sticky") && el.classList.contains("bottom-[var(--seq-notice-room,0px)]");
+const isSticky = (el: Element) => el.classList.contains("sticky") && el.classList.contains("bottom-0");
 
 function Bar({ active, h = 56, children = <button type="button">Save</button> }: { active: boolean; h?: number; children?: React.ReactNode }) {
   return (
@@ -122,7 +122,7 @@ describe("1. inactive: in flow, and the root untouched", () => {
 });
 
 describe("2. active: sticky on the same node, opaque, not printed, one Save", () => {
-  it("carries sticky, the bottom of the window or of a notice there, an opaque ground and data-no-print", () => {
+  it("carries sticky bottom-0, an opaque ground and data-no-print", () => {
     const { container } = render(<Bar active />);
     const bar = container.firstElementChild!;
     expect(isSticky(bar)).toBe(true);
@@ -509,6 +509,38 @@ describe("the observer", () => {
 });
 
 describe("a notice docked at the window's foot (v0.57.0)", () => {
+  // A class a hub's test finds the bar by is markup: these are v0.56.1's, to the letter.
+  const V0561 =
+    "pt-3 pb-3 data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.18)] dark:data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.6)] motion-safe:transition-[box-shadow] motion-safe:duration-150";
+  it("the bar is raised onto it by an inline bottom, only while it floats and the notice is there; its classes never change", () => {
+    const { container, rerender } = render(<Bar active />);
+    const bar = container.firstElementChild as HTMLElement;
+    const floating = `${V0561} sticky bottom-0 z-10 bg-white dark:bg-zinc-900 flex gap-3`;
+    const now = () => [bar.className, bar.getAttribute("style")];
+    expect(now()).toEqual([floating, null]);
+    act(() => reserveNoticeRoom(100));
+    expect(now()).toEqual([floating, "bottom: var(--seq-notice-room, 0px);"]);
+    rerender(<Bar active={false} />);
+    expect([bar.className, bar.style.bottom]).toEqual([`${V0561} flex gap-3`, ""]);
+    rerender(<Bar active />);
+    expect(bar.style.bottom).toBe("var(--seq-notice-room, 0px)");
+    act(() => reserveNoticeRoom(0));
+    expect([bar.className, bar.style.bottom]).toEqual([floating, ""]);
+  });
+
+  it("where the browser gives no root bounds (inside another site's frame), held is still told from the notice's top edge", () => {
+    const { container } = render(<Bar active />);
+    const bar = container.firstElementChild!;
+    const say = (bottom: number) => {
+      const io = FakeIO.all.filter((o) => o.el === bar && !o.disconnected).pop()!;
+      act(() => io.cb([{ intersectionRatio: 0.98, boundingClientRect: { bottom }, rootBounds: null }]));
+      return bar.hasAttribute("data-floating");
+    };
+    expect([say(800), say(798)]).toEqual([true, false]);
+    act(() => reserveNoticeRoom(100));
+    expect([say(700), say(698)]).toEqual([true, false]);
+  });
+
   it("publishes its height, adds it to the scroll-padding with a bar and without one, and takes the stack's lift away; the page's own values come back", () => {
     const root = document.createElement("div");
     root.style.cssText = "scroll-padding-bottom: 12px; --seq-floating-save-h: 3px;";

@@ -34,8 +34,11 @@ export function keepDockRoom(stack: HTMLElement): () => void {
   block.style.flexShrink = "0"; // a hub's <body> may be a flex column
   document.body.append(block);
   let room = 0;
-  // On a very short window it would leave no room to work in. A floating Save
-  // row then stays at the foot and the notice stands on it, as a toast does.
+  // On a window less than twice as tall it would leave no room to work in, so
+  // it is not published there. Tab can then leave a field under the notice, and
+  // scrolling clears it. A Save bar does not float on a window under 400px, so
+  // only with two or more toasts up can this meet one that does: the bar then
+  // stays at the foot and the notice stands on it, as a toast does.
   const publish = () => reserveNoticeRoom(room <= window.innerHeight / 2 ? room : 0);
   // It grows and does not shrink: a page that sank back each time a toast left
   // would move under the pointer.

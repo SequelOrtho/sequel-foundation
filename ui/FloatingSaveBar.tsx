@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+import { NOTICE_ROOM_VAR, currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
 
 // The Save row follows you while there is something to save (DESIGN-CONVENTIONS
 // §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
@@ -24,7 +24,9 @@ import { currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtB
 // sets `--seq-floating-save-h`, which lifts BackToTop and the toast stack.
 //
 // While a notice stays at the foot of the window (a session's last-hour line) it
-// rides on that notice's top edge instead: `bottom: var(--seq-notice-room, 0px)`.
+// rides on that notice's top edge instead: an inline
+// `bottom: var(--seq-notice-room, 0px)`, there only while the notice is, so the
+// classes hubs' tests read stay as they were.
 //
 // It does not float on a window under 400px tall, when it is taller than a
 // quarter of the window (a row wrapped to several lines), or while a text box has
@@ -54,8 +56,8 @@ export const FLOATING_SAVE_BASE_CLASS = "pt-3 pb-3";
 export const FLOATING_SAVE_STUCK_CLASS =
   "data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.18)] dark:data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.6)] motion-safe:transition-[box-shadow] motion-safe:duration-150";
 
-/** While active: sticky to the bottom of the box it is in, or to the top of a notice docked there (`--seq-notice-room`, v0.57.0), above a held table column (z-10 is shared: popovers at z-20 and up draw over it). */
-export const FLOATING_SAVE_ACTIVE_CLASS = "sticky bottom-[var(--seq-notice-room,0px)] z-10";
+/** While active: sticky to the bottom of the box it is in, above a held table column (z-10 is shared: popovers at z-20 and up draw over it). */
+export const FLOATING_SAVE_ACTIVE_CLASS = "sticky bottom-0 z-10";
 
 function useWindowRoom(enabled: boolean, bar: RefObject<HTMLElement | null>): boolean {
   const [room, setRoom] = useState(true);
@@ -186,7 +188,7 @@ export function FloatingSaveBar({
     className,
   });
   return (
-    <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined}>
+    <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined} style={floating && notice ? { bottom: `var(${NOTICE_ROOM_VAR}, 0px)` } : undefined}>
       {children}
     </div>
   );
