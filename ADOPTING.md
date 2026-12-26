@@ -639,23 +639,27 @@ For every hub (v0.58.3; DESIGN-CONVENTIONS §4 "Sign Out waits for a save under 
 
 **Three things to look for, each only where it applies.**
 
-1. **A long call that is not a save** (an AI draft that answers only when it is finished, an export made by POST, a long poll). Sign Out would wait up to five seconds for it. Name its path, or the start of it:
+1. **A long call that is not a save** (a report built on request that answers only when it is finished, an export made by POST, a long poll). Sign Out would wait up to five seconds for it. Name its path:
 
    ```tsx
-   <SessionWatch idleTimeoutSeconds={…} ignoreSavePaths={["/api/assistant/", "/api/export"]} />
+   <SessionWatch idleTimeoutSeconds={…} ignoreSavePaths={["/api/reports/build", "/api/export"]} />
    ```
 
-   A streamed answer needs no entry: it is counted only until its first bytes arrive.
+   An entry names whole path segments: `/api/export` covers `/api/export` and `/api/export/7`, not `/api/exports`; `/` alone names nothing. A streamed answer (the family's assistant route) needs no entry: it is counted only until its first bytes arrive.
+
+   **An entry can bring the lost edit back.** Every write under it stops being waited for, so name the one call, never a folder that also holds saves. A server action's path is its page's own: naming a page there, for a long action on it, stops the wait for every save that page sends as an action. Move the long work to a route of its own before naming it.
 
 2. **A page that holds an edit and sends it later** (it saves on a timer, or when the page is left). Register the function that sends it; the press calls it and waits for what it sends:
 
    ```tsx
    import { onBeforeSignOut } from "@sequel/foundation/session";
 
-   useEffect(() => onBeforeSignOut(() => saveNow()), [saveNow]); // may return the save's promise
+   useEffect(() => onBeforeSignOut(() => saveNow()), [saveNow]); // return the save's promise
    ```
 
-   Do not also mark that edit with `useUnsavedGuard`, or the person is asked about unsaved changes before anything is sent.
+   Return the promise. A flush that returns nothing is given 150 ms to begin its save; one it begins later is not waited for. While a flush is registered the press is always held for that moment, with the button busy, even when there was nothing to send.
+
+   Do not also mark that edit with `useUnsavedGuard`, or the person is asked about unsaved changes before anything is sent. The page then has no warning from the browser when its tab is closed, so it must send the held edit itself as the page goes (on `pagehide`, in a request that outlives the page).
 
 3. **A save that does not use `fetch`** (`XMLHttpRequest`, a library with its own transport): `trackSave(promise)` from the same import, around the save. The same goes for every save of a hub that passes `trackSaves={false}` because it wants its `fetch` left alone.
 
@@ -670,18 +674,30 @@ it("Sign Out waits for a save under way", () => {
 });
 ```
 
-It reports only what the source says for certain. The wait itself is shown by one browser test, on a page of the hub's that saves without a Save button (a box that saves as it is left, a tick, a list). The save's answer is held back, so the press comes while it is under way:
+It reports three things only (no `SignOutForm`, a `<form>` of the hub's own that posts the sign-out, counting switched off with nothing wrapped) and only what the source says for certain; it does not find a single save that skips the wait. The wait itself is shown by one browser test, on a page of the hub's that saves without a Save button (a box that saves as it is left, a tick, a list). The save's answer is held back, so the press comes while it is under way:
 
 ```ts
+// The path the page's save goes to. For a save sent as a server action it is the page's own path.
+const SAVE_PATH = "/api/notes";
+
 test("Sign Out waits for a save under way", async ({ page }) => {
-  // …signed in, on the page, with SAVE the address its save goes to.
+  // …signed in, and on the page.
+  const isSave = (url: string, method: string) => method !== "GET" && new URL(url).pathname.startsWith(SAVE_PATH);
   const order: string[] = [];
-  await page.route(SAVE, async (route) => {
-    await new Promise((r) => setTimeout(r, 500));
-    await route.continue();
+  await page.route(
+    (url) => url.pathname.startsWith(SAVE_PATH),
+    async (route) => {
+      // Only the save is held back: the page's reads of the same address go straight on.
+      if (route.request().method() !== "GET") await new Promise((r) => setTimeout(r, 500));
+      await route.continue();
+    },
+  );
+  page.on("response", (res) => {
+    if (isSave(res.url(), res.request().method())) order.push(`save ${res.status()}`);
   });
-  page.on("response", (res) => res.url().includes(SAVE_PATH) && order.push(`save ${res.status()}`));
-  page.on("request", (req) => req.url().endsWith("/auth/sign-out") && order.push("sign-out"));
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/auth/sign-out") order.push("sign-out");
+  });
   await page.getByLabel("Notes").fill("an edit");
   await page.getByRole("button", { name: "Sign Out" }).click(); // the box is left, then the button is pressed
   await page.waitForURL(/\/auth\/signin/);

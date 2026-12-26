@@ -8,7 +8,7 @@ import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
 import { SIGN_OUT_PATH } from "./policy";
-import { SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
+import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
 // HTML form POST to the hub's /auth/sign-out route, never a Server Action, so it
@@ -40,7 +40,10 @@ import { SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, savesInFlight, signOutMustWa
 // (onBeforeSignOut), the press is held: the button reads busy, a second press
 // does nothing, and the form is submitted when the saves are answered or
 // SIGN_OUT_SAVE_WAIT_MS after the press, whichever is first. With nothing to
-// wait for the press is the plain submit it always was.
+// wait for the press is the plain submit it always was. A page that has
+// registered a flush is the exception: its press is always held, for the
+// moment the flush is given to begin its save (SAVE_SETTLE_MS), and the
+// button reads busy for that moment even when the flush sent nothing.
 //
 // Once a press is taken, the sign-out is sent, whatever the saves answered
 // and whatever goes wrong while waiting (decided here, not an owner ruling):
@@ -76,6 +79,8 @@ export function SignOutForm({
   const sentAt = useRef(0);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Whether a save was under way when the press was held: the words follow it.
+  const [saving, setSaving] = useState(false);
   const waiting = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -95,6 +100,11 @@ export function SignOutForm({
   // The sign-out goes now. Through the form where it is still on the page, so
   // a hub's own submit listener hears it; otherwise from a form made for it.
   const send = () => {
+    // The page may have become unsaved since the press (the person typed on, a
+    // save failed and its form took the edit back). The press was taken with
+    // nothing unsaved, or after "Sign Out Without Saving": the browser's own
+    // "Leave site?" must not stop the post now and leave the person signed in.
+    allowNextUnload();
     try {
       const form = formRef.current;
       if (form?.isConnected) {
@@ -128,6 +138,12 @@ export function SignOutForm({
       if (gone) return;
       gone = true;
       leaving();
+      // A page that comes straight back (a reload) asks at once whether it is still signed in.
+      try {
+        window.sessionStorage.setItem(SIGNED_OUT_AS_PAGE_WENT_KEY, String(Date.now()));
+      } catch {
+        // No storage: the next refused call, or a return to the tab, says so.
+      }
       sendAsThePageGoes(action);
     };
     const onHidden = () => {
@@ -136,8 +152,10 @@ export function SignOutForm({
     window.addEventListener("pagehide", onHide);
     document.addEventListener("visibilitychange", onHidden);
     try {
-      if (flush) flushBeforeSignOut();
-      await waitForSaves(SIGN_OUT_SAVE_WAIT_MS);
+      const flushed = flush ? flushBeforeSignOut() : 0;
+      if (mounted.current) setSaving(savesInFlight() > 0);
+      // After a flush the page is given a moment to begin its save, even with none begun yet.
+      await waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: flushed > 0 });
     } catch {
       // Nothing here may keep the person signed in.
     } finally {
@@ -176,6 +194,7 @@ export function SignOutForm({
               return;
             }
             if (!hasUnsavedChanges()) {
+              restoreSaveCounting();
               if (!signOutMustWait()) return;
               e.preventDefault();
               void waitThenSend(true);
@@ -192,7 +211,7 @@ export function SignOutForm({
         </button>
         {/* Kept in the page (empty) so the wait is announced when it begins. */}
         <span role="status" className="sr-only">
-          {busy ? "Finishing a save, then signing out." : ""}
+          {!busy ? "" : saving ? "Finishing a save, then signing out." : "Signing out."}
         </span>
       </form>
       {/* Outside the form, so its buttons can never submit it. */}

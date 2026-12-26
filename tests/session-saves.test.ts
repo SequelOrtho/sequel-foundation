@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as session from "../session";
 import {
   SAVE_LAPSE_MS,
+  SAVE_SETTLE_MS,
+  restoreSaveCounting,
   SIGN_OUT_SAVE_WAIT_MS,
   flushBeforeSignOut,
   onBeforeSignOut,
@@ -163,10 +165,12 @@ describe("waitForSaves", () => {
     const done = vi.fn();
     void waitForSaves().then(done);
     first.resolve();
-    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS + 10);
     expect(done).not.toHaveBeenCalled();
     second.resolve();
-    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS - 1);
+    expect(done).not.toHaveBeenCalled(); // quiet, but not yet for long enough
+    await vi.advanceTimersByTimeAsync(2);
     expect(done).toHaveBeenCalledWith("answered");
   });
 
@@ -194,7 +198,84 @@ describe("waitForSaves", () => {
     void waitForSaves().then(done);
     await vi.advanceTimersByTimeAsync(999);
     expect(done).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(2);
+    await vi.advanceTimersByTimeAsync(2 + SAVE_SETTLE_MS);
+    expect(done).toHaveBeenCalledWith("answered");
+  });
+
+  // The page reads the first answer's body, and only then sends its next save:
+  // the count is at zero in between. Looking again at once missed that save.
+  it("waits for a save the page sends only after reading the first one's answer", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    const second = deferred();
+    void trackSave(first.promise).then(() => setTimeout(() => trackSave(second.promise), 20)); // the body, 20 ms later
+    const done = vi.fn();
+    void waitForSaves().then(done);
+    first.resolve();
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS + 100);
+    expect(done).not.toHaveBeenCalled();
+    second.resolve();
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS + 1);
+    expect(done).toHaveBeenCalledWith("answered");
+  });
+
+  it("held: keeps the quiet time first, for a flush that sends its save a step later", async () => {
+    vi.useFakeTimers();
+    const late = deferred();
+    const done = vi.fn();
+    void waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: true }).then(done);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS - 50);
+    expect(done).not.toHaveBeenCalled();
+    trackSave(late.promise); // the flush's save begins inside the quiet time
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(done).not.toHaveBeenCalled();
+    late.resolve();
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS + 1);
+    expect(done).toHaveBeenCalledWith("answered");
+  });
+
+  it("held with nothing sent: over after the quiet time, and says nothing was saved", async () => {
+    vi.useFakeTimers();
+    const done = vi.fn();
+    void waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: true }).then(done);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS - 1);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledWith("none");
+  });
+
+  it("takes a quiet time of its own", async () => {
+    vi.useFakeTimers();
+    const save = deferred();
+    trackSave(save.promise);
+    const done = vi.fn();
+    void waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { settleMs: 0 }).then(done);
+    save.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalledWith("answered");
+  });
+
+  it("leaves no timer behind once it is over", async () => {
+    vi.useFakeTimers();
+    const save = deferred();
+    trackSave(save.promise);
+    const done = vi.fn();
+    void waitForSaves().then(done);
+    save.resolve();
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0); // the limit's timer among them
+  });
+
+  it("does not wait for a save whose age cannot be known (the clock was set back)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
+    trackSave(new Promise(() => {}));
+    const done = vi.fn();
+    void waitForSaves().then(done);
+    vi.setSystemTime(new Date("2026-12-26T11:00:00Z"));
+    expect(savesInFlight()).toBe(0);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLE_MS + 1);
     expect(done).toHaveBeenCalledWith("answered");
   });
 
@@ -369,14 +450,24 @@ describe("trackSameOriginWrites", () => {
     expect(unhandled).not.toHaveBeenCalled();
   });
 
-  it("leaves out the paths a hub names, by their start", () => {
+  it("leaves out the paths a hub names, by whole segments", () => {
     trackSameOriginWrites({ ignore: ["/api/ai/", "/api/export"] });
     void window.fetch("/api/ai/draft", { method: "POST" });
+    void window.fetch("/api/ai", { method: "POST" });
     void window.fetch("/api/export", { method: "POST" });
-    void window.fetch("/api/exports/7", { method: "POST" });
+    void window.fetch("/api/export/7/rows", { method: "POST" });
     expect(savesInFlight()).toBe(0);
+    // Not a bare start of the path: a neighbour with a longer name is still a save.
     void window.fetch("/api/aid", { method: "POST" });
-    expect(savesInFlight()).toBe(1);
+    void window.fetch("/api/exports-settings", { method: "POST" });
+    expect(savesInFlight()).toBe(2);
+  });
+
+  it.each([["/"], ["//"], [""]])("an entry that names no segment (%j) turns nothing off", (entry) => {
+    trackSameOriginWrites({ ignore: [entry] });
+    void window.fetch("/api/things", { method: "POST" });
+    void window.fetch("/", { method: "POST" });
+    expect(savesInFlight()).toBe(2);
   });
 
   it("drops an ignore entry that is not a path, so it can never turn everything off", () => {
@@ -450,6 +541,71 @@ describe("trackSameOriginWrites", () => {
     expect(savesInFlight()).toBe(1);
     again();
     window.fetch = ours;
+  });
+
+  it.each([
+    ["/authors/7", 1],
+    ["/api/authorize", 1],
+    ["/auth", 0],
+    ["/api/auth", 0],
+  ])("the sign-in library's addresses are whole segments too: POST %s counts %i", (url, counted) => {
+    trackSameOriginWrites();
+    void window.fetch(url, { method: "POST" });
+    expect(savesInFlight()).toBe(counted);
+  });
+
+  describe("when something replaces the page's fetch afterwards", () => {
+    it("puts the count back on at the next look, and says so once", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const undo = trackSameOriginWrites();
+      expect(restoreSaveCounting()).toBe(false); // nothing replaced: nothing to do
+      window.fetch = real as unknown as typeof fetch; // a library put back the fetch it had saved earlier
+      void window.fetch("/api/things", { method: "POST" });
+      expect(savesInFlight()).toBe(0); // gone uncounted
+      expect(restoreSaveCounting()).toBe(true);
+      void window.fetch("/api/things", { method: "POST" });
+      expect(savesInFlight()).toBe(1);
+      window.fetch = real as unknown as typeof fetch;
+      expect(restoreSaveCounting()).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      undo();
+      expect(window.fetch).toBe(real);
+      warn.mockRestore();
+    });
+
+    it("counts a request once when it now passes two wrappers", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      trackSameOriginWrites();
+      const ours = window.fetch;
+      window.fetch = ((...args: Parameters<typeof fetch>) => ours(...args)) as typeof fetch; // wrapped over, ours still inside
+      expect(restoreSaveCounting()).toBe(true);
+      void window.fetch("/api/things", { method: "POST" });
+      expect(real).toHaveBeenCalledTimes(1);
+      expect(savesInFlight()).toBe(1);
+      warn.mockRestore();
+    });
+
+    it("does nothing when nobody is counting", () => {
+      const undo = trackSameOriginWrites();
+      const ours = window.fetch;
+      window.fetch = ((...args: Parameters<typeof fetch>) => ours(...args)) as typeof fetch;
+      undo();
+      const theirs = window.fetch;
+      expect(restoreSaveCounting()).toBe(false);
+      expect(window.fetch).toBe(theirs);
+      window.fetch = ours;
+    });
+  });
+
+  // A known limit, held so that a change to it shows: watching a promise marks
+  // it handled, and whether the page handles it too cannot be seen.
+  it("a failed write nobody looks at is not reported as unhandled while it is counted", async () => {
+    trackSameOriginWrites();
+    void window.fetch("/api/things", { method: "POST" });
+    answers[0].reject(new TypeError("Failed to fetch"));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(savesInFlight()).toBe(0);
   });
 
   it("the ignore list of a caller that has gone no longer applies", () => {

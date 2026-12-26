@@ -25,7 +25,7 @@ import {
 import { CALLBACK_URL_FIELD, SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "./policy";
 import { SessionEndWarning } from "./SessionEndWarning";
 import { noteAnswer } from "./session-end";
-import { trackSameOriginWrites } from "./saves";
+import { SIGNED_OUT_AS_PAGE_WENT_KEY, trackSameOriginWrites } from "./saves";
 
 // Notices when the session behind an open page has ended — signed out in
 // another tab, or expired while the tab sat idle — and says so with a way
@@ -186,6 +186,18 @@ export function SessionWatch({
     };
     const onVisible = () => recheck(lastCheck, sessionUrl);
     document.addEventListener("visibilitychange", onVisible);
+    // Sign Out was pressed here and sent as the page went, moments ago (a
+    // reload during its wait): this page may have been drawn before the
+    // sign-out was handled. Ask now, once, without counting as activity.
+    try {
+      const sent = Number(window.sessionStorage.getItem(SIGNED_OUT_AS_PAGE_WENT_KEY));
+      if (sent) {
+        window.sessionStorage.removeItem(SIGNED_OUT_AS_PAGE_WENT_KEY);
+        if (Date.now() - sent < SIGN_OUT_LEAVE_MS) void recheck(lastCheck, url);
+      }
+    } catch {
+      // No storage: the next refused call, or a return to the tab, says so.
+    }
     let refusals: PerformanceObserver | undefined;
     if (recheckOnRefusal && url) {
       try {

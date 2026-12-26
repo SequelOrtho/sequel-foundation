@@ -70,6 +70,36 @@ describe("signOutWaitIssues", () => {
     }
   });
 
+  it.each([
+    [`<SignOutForm action={SIGN_OUT_PATH}>{email}</SignOutForm>`],
+    [`<SignOutForm action="/auth/sign-out" />`],
+    [`<SignOutForm\n  label="Log Out"\n  action={SIGN_OUT_PATH}\n/>`],
+  ])("does not take the shared button's own action prop for a form of the hub's: %s", (button) => {
+    expect(signOutWaitIssues([layout(`<SessionWatch />${button}`)])).toEqual([]);
+  });
+
+  it("finds a form whose action is on a later line of the tag", () => {
+    const source = `export const Door = () => (\n  <form\n    method="post"\n    action="/auth/sign-out"\n  >\n    <button>Sign Out</button>\n  </form>\n);`;
+    expect(signOutWaitIssues([right, { path: "app/door.tsx", source }])).toHaveLength(1);
+  });
+
+  it("a comment mark inside a string is not a comment", () => {
+    const source = `const glob = "/api/*"; export const H = () => <><SessionWatch /><SignOutForm /></>; const other = "*/";`;
+    expect(signOutWaitIssues([{ path: "app/h.tsx", source }])).toEqual([]);
+    const second = `const a = '/* not a comment'; export const D = () => <form method="post" action="/auth/sign-out"></form>; // */`;
+    expect(signOutWaitIssues([right, { path: "app/d.tsx", source: second }])).toHaveLength(1);
+  });
+
+  it("reads a block comment over several lines as a comment", () => {
+    const source = `/*\n<form action="/auth/sign-out">\n<SessionWatch trackSaves={false} />\n*/\nexport const x = 1;`;
+    expect(signOutWaitIssues([right, { path: "app/x.tsx", source }])).toEqual([]);
+  });
+
+  it("says nothing of what it cannot read: a setting or an action after a prop with an arrow in it", () => {
+    const files = [layout(`<SessionWatch check={(res) => res.ok} trackSaves={false} /><SignOutForm />`), { path: "app/door.tsx", source: `<form onSubmit={(e) => go(e)} action="/auth/sign-out"></form>` }];
+    expect(signOutWaitIssues(files)).toEqual([]);
+  });
+
   it("keeps what follows an address on the same line", () => {
     const source = `const help = "https://example.org/help"; export const H = () => <><SessionWatch /><SignOutForm /></>;`;
     expect(signOutWaitIssues([{ path: "app/h.tsx", source }])).toEqual([]);

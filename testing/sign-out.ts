@@ -137,14 +137,58 @@ async function refusedWordsIssues({ signInAddress, sessionCookie }: NonNullable<
 /** A file as `collectSourceFiles` from `testing/scrollers` gives it. */
 export type SignOutSourceFile = { path: string; source: string };
 
-// Comments say what the code used to do; they are not the code.
-const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+// Comments say what the code used to do; they are not the code. A comment
+// mark inside a string ("/api/*", "https://…") is not a comment: one that
+// follows an odd number of quote marks on its line is left alone.
+function withoutComments(source: string): string {
+  const inString = (before: string) => ['"', "'", "`"].some((quote) => before.split(quote).length % 2 === 0);
+  let out = "";
+  let block = false;
+  for (const line of source.split("\n")) {
+    let rest = line;
+    let kept = "";
+    for (;;) {
+      if (block) {
+        const end = rest.indexOf("*/");
+        if (end < 0) break;
+        block = false;
+        rest = rest.slice(end + 2);
+        continue;
+      }
+      const at = rest.search(/\/\/|\/\*/);
+      if (at < 0) {
+        kept += rest;
+        break;
+      }
+      if (inString(kept + rest.slice(0, at))) {
+        // A mark inside a string is kept, and the search goes on after it.
+        kept += rest.slice(0, at + 2);
+        rest = rest.slice(at + 2);
+        continue;
+      }
+      kept += rest.slice(0, at);
+      if (rest.startsWith("//", at)) break;
+      block = true;
+      rest = rest.slice(at + 2);
+    }
+    out += `${kept}\n`;
+  }
+  return out;
+}
 
 /**
  * What in the hub's source keeps Sign Out from waiting for a save; empty when
- * nothing does. Not read, and so never reported: a `trackSaves` that is not
- * written as `{false}`, a sign-out sent by script, and whether a save that
- * does not use fetch is wrapped in `trackSave`.
+ * nothing does. It reports three things and no others: no `SignOutForm`
+ * anywhere; a `<form>` of the hub's own whose `action` is the sign-out
+ * address; `trackSaves={false}` on `SessionWatch` with no call of `trackSave`
+ * in any file. It does not find a single save that skips the wait.
+ *
+ * Not read, and so never reported: a `trackSaves` that is not written as
+ * `{false}`, or that follows a prop with a `>` in it (an arrow function); a
+ * `<form>` whose `action` follows such a prop, or is a name other than
+ * `SIGN_OUT_PATH`; a sign-out sent by script; whether a save that does not
+ * use fetch is wrapped in `trackSave`; and a comment on a line where an
+ * apostrophe in the page's words comes before it (it is read as code).
  */
 export function signOutWaitIssues(files: readonly SignOutSourceFile[]): string[] {
   const read = files.map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), code: withoutComments(source) }));
@@ -154,7 +198,8 @@ export function signOutWaitIssues(files: readonly SignOutSourceFile[]): string[]
     issues.push("No file renders SignOutForm: a Sign Out button of the hub's own posts at once, and a save still on its way can be refused.");
   }
   for (const { path, code } of read) {
-    if (/\baction=\{?\s*(?:["'`]\/auth\/sign-out\/?["'`]|SIGN_OUT_PATH)\s*\}?/.test(code)) {
+    // Inside a <form> tag only: `action` is also a prop of SignOutForm itself.
+    if (/<form\b[^>]*\baction=\{?\s*(?:["'`]\/auth\/sign-out\/?["'`]|SIGN_OUT_PATH)\s*\}?/.test(code)) {
       issues.push(`${path}: a form of the hub's own posts the sign-out. It does not wait for a save; use SignOutForm.`);
     }
   }

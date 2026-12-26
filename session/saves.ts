@@ -30,21 +30,41 @@ export const SIGN_OUT_SAVE_WAIT_MS = 5000;
  */
 export const SAVE_LAPSE_MS = 30_000;
 
+/**
+ * How long the page must stay quiet, once its saves are answered, before the
+ * wait is over. A page that reads a save's answer and then sends the next
+ * save, or a flush that sends after a step of its own, begins that save
+ * within this time.
+ */
+export const SAVE_SETTLE_MS = 150;
+
+/**
+ * Set in the tab's session storage when the sign-out was sent as the page
+ * went. A page that comes straight back (a reload can be answered before the
+ * sign-out is handled) reads it, in SessionWatch, and asks at once whether it
+ * is still signed in.
+ */
+export const SIGNED_OUT_AS_PAGE_WENT_KEY = "sequel.signed-out-as-page-went";
+
 /** Never waited for, whatever a hub says: the sign-out itself, and the sign-in library's own calls. */
-const NEVER_TRACKED = ["/auth/", "/api/auth/"];
+const NEVER_TRACKED = ["/auth", "/api/auth"];
 
 type Flush = () => unknown;
 
 type FetchWrap = {
+  /** What `fetch` was when the newest wrapper went on, and that wrapper. */
   original: typeof fetch;
   wrapper: typeof fetch;
-  /** One entry per caller that asked for the wrap. With none left the wrapper passes everything through. */
+  /** One entry per caller that asked for the wrap. With none left a wrapper passes everything through. */
   users: Set<{ ignore: readonly string[] }>;
+  /** Promises already counted, so a request that passes two wrappers is counted once. */
+  counted: WeakSet<object>;
+  warned: boolean;
 };
 
 type Registry = {
   /** Each save still counted: when it began, and a promise that resolves when it is answered. */
-  saves: Map<object, { began: number; gone: Promise<void> }>;
+  saves: Map<object, { began: number; gone: Promise<void>; done: () => void }>;
   flushes: Set<Flush>;
   fetchWrap: FetchWrap | null;
 };
@@ -65,6 +85,13 @@ function registry(): Registry | null {
  * promise back. A save that throws, is aborted, or whose component has gone
  * still leaves the count right; one that never settles stops counting after
  * SAVE_LAPSE_MS.
+ *
+ * One thing watching changes, and it cannot be helped: a failed save whose
+ * promise the page never looks at (no `await`, no `then`, no `catch`) is no
+ * longer reported by the browser as an unhandled rejection. Any way of
+ * watching a promise marks it as handled, and whether the page handles it too
+ * cannot be seen (an `await` leaves no trace), so reporting it here instead
+ * would report every failed save the page did handle.
  */
 export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
   const reg = registry();
@@ -77,10 +104,9 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
     reg.saves.delete(entry);
     answered();
   };
-  reg.saves.set(entry, { began: Date.now(), gone });
+  reg.saves.set(entry, { began: Date.now(), gone, done });
   try {
-    // Both arms handled here, so this adds no unhandled rejection of its own;
-    // the caller's promise is untouched and still theirs to handle.
+    // Both arms handled here, so this adds no unhandled rejection of its own.
     save.then(done, done);
   } catch {
     done();
@@ -93,9 +119,9 @@ export function savesInFlight(): number {
   const reg = registry();
   if (!reg) return 0;
   const now = Date.now();
-  for (const [entry, { began }] of reg.saves) {
+  for (const { began, done } of Array.from(reg.saves.values())) {
     // `began > now`: the clock was set back; the save's age is unknown, so it is not waited for.
-    if (now - began >= SAVE_LAPSE_MS || began > now) reg.saves.delete(entry);
+    if (now - began >= SAVE_LAPSE_MS || began > now) done();
   }
   return reg.saves.size;
 }
@@ -126,11 +152,15 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   return !!value && (typeof value === "object" || typeof value === "function") && typeof (value as { then?: unknown }).then === "function";
 }
 
-/** Sends what the page was holding. A flush that throws does not stop the others, or the sign-out. */
-export function flushBeforeSignOut(): void {
+/**
+ * Sends what the page was holding, and says how many flushes were called. A
+ * flush that throws does not stop the others, or the sign-out.
+ */
+export function flushBeforeSignOut(): number {
   const reg = registry();
-  if (!reg) return;
-  for (const flush of Array.from(reg.flushes)) {
+  if (!reg) return 0;
+  const flushes = Array.from(reg.flushes);
+  for (const flush of flushes) {
     try {
       const sent = flush();
       if (isThenable(sent)) trackSave(sent);
@@ -138,22 +168,31 @@ export function flushBeforeSignOut(): void {
       // The page's own fault; the person still pressed Sign Out.
     }
   }
+  return flushes.length;
 }
 
 export type SaveWaitResult = "none" | "answered" | "limit";
 
 /**
- * Resolves when no save is under way, or `limitMs` after it was called,
- * whichever is first. It never rejects. After the saves it knew of are
- * answered it looks again, for one queued behind them, until none is left:
- * the limit is counted from the call, so saves that keep coming cannot hold
- * it past the limit.
+ * Resolves when the page's saves are answered and it has then stayed quiet
+ * for `settleMs`, or `limitMs` after the call, whichever is first. It never
+ * rejects. The quiet time is what catches a save queued behind another: one
+ * the page sends only once it has read the first one's answer. The limit is
+ * counted from the call, so saves that keep coming cannot hold it longer.
+ *
+ * With nothing under way at the call it is over at once ("none"), unless
+ * `held`: then the quiet time is kept first, for a flush that has just been
+ * called and sends its save a step later.
  */
-export function waitForSaves(limitMs: number = SIGN_OUT_SAVE_WAIT_MS): Promise<SaveWaitResult> {
+export function waitForSaves(
+  limitMs: number = SIGN_OUT_SAVE_WAIT_MS,
+  { settleMs = SAVE_SETTLE_MS, held = false }: { settleMs?: number; held?: boolean } = {},
+): Promise<SaveWaitResult> {
   const reg = registry();
-  if (!reg || savesInFlight() === 0) return Promise.resolve("none");
+  if (!reg || (!held && savesInFlight() === 0)) return Promise.resolve("none");
   return new Promise<SaveWaitResult>((resolve) => {
     let settled = false;
+    let sawSave = false;
     let look: ReturnType<typeof setTimeout> | undefined;
     const finish = (result: SaveWaitResult) => {
       if (settled) return;
@@ -166,19 +205,20 @@ export function waitForSaves(limitMs: number = SIGN_OUT_SAVE_WAIT_MS): Promise<S
     const round = () => {
       if (settled) return;
       try {
-        if (savesInFlight() === 0) return finish("answered");
+        clearTimeout(look);
+        if (savesInFlight() === 0) {
+          // Quiet now. Over only if it is still quiet when the time is up.
+          look = setTimeout(() => (savesInFlight() === 0 ? finish(sawSave ? "answered" : "none") : round()), Math.max(0, settleMs));
+          return;
+        }
+        sawSave = true;
         const now = Date.now();
         const known = Array.from(reg.saves.values());
         // The first of the known saves to stop counting on its own ends the round too.
         const lapse = Math.min(...known.map(({ began }) => began + SAVE_LAPSE_MS - now));
         const answered = Promise.all(known.map(({ gone }) => gone));
         const lapsed = new Promise<void>((done) => (look = setTimeout(done, Math.max(0, lapse))));
-        void Promise.race([answered, lapsed]).then(() => {
-          clearTimeout(look);
-          // A task later, not a microtask: a save started from the answer's own
-          // handler (the next in a queue) has begun by then.
-          look = setTimeout(round, 0);
-        });
+        void Promise.race([answered, lapsed]).then(round);
       } catch {
         finish("limit");
       }
@@ -199,8 +239,10 @@ function pathOfOwnWrite(input: unknown, init: unknown): string | null {
  * Counts every request this page sends to its own site with fetch that is
  * not a read (GET, HEAD, OPTIONS), from the call until its answer begins, so
  * Sign Out can wait for it. The sign-in library's and the sign-out's own
- * addresses are never counted, nor is a path that starts with one of
- * `ignore` (a long call that is not a save: a draft being written, an export).
+ * addresses are never counted, nor is a path a hub names in `ignore` (a long
+ * call that is not a save: a draft being written, an export). An entry names
+ * whole path segments: "/api/export" leaves out "/api/export" and
+ * "/api/export/7", not "/api/exports". "/" alone names nothing.
  *
  * The page's fetch is replaced by a function that calls the real one with
  * the same arguments and returns the very promise it returned: no request,
@@ -216,24 +258,10 @@ function pathOfOwnWrite(input: unknown, init: unknown): string | null {
 export function trackSameOriginWrites({ ignore = [] }: { ignore?: readonly string[] } = {}): () => void {
   const reg = registry();
   if (!reg || typeof window.fetch !== "function") return () => {};
-  const user = { ignore: ignore.filter((path) => typeof path === "string" && path.startsWith("/")) };
+  const user = { ignore: ignore.flatMap((path) => (typeof path === "string" && path.startsWith("/") && wholeSegments(path) ? [wholeSegments(path)] : [])) };
   if (!reg.fetchWrap) {
-    const original = window.fetch;
-    const users: FetchWrap["users"] = new Set();
-    const wrapper = function (this: unknown, ...args: Parameters<typeof fetch>) {
-      const answer = original.apply(this as typeof globalThis, args);
-      try {
-        if (users.size > 0) {
-          const path = pathOfOwnWrite(args[0], args[1]);
-          if (path !== null && !isIgnored(path, users)) trackSave(answer);
-        }
-      } catch {
-        // An address that can't be read: the request went as it was, uncounted.
-      }
-      return answer;
-    } as typeof fetch;
-    reg.fetchWrap = { original, wrapper, users };
-    window.fetch = wrapper;
+    reg.fetchWrap = { original: window.fetch, wrapper: window.fetch, users: new Set(), counted: new WeakSet(), warned: false };
+    putOn(reg.fetchWrap);
   }
   const wrap = reg.fetchWrap;
   wrap.users.add(user);
@@ -246,9 +274,58 @@ export function trackSameOriginWrites({ ignore = [] }: { ignore?: readonly strin
   };
 }
 
+// Puts a counting wrapper over whatever `fetch` is now.
+function putOn(wrap: FetchWrap): void {
+  const original = window.fetch;
+  const { users, counted } = wrap;
+  const wrapper = function (this: unknown, ...args: Parameters<typeof fetch>) {
+    const answer = original.apply(this as typeof globalThis, args);
+    try {
+      if (users.size > 0 && answer && typeof answer === "object" && !counted.has(answer)) {
+        const path = pathOfOwnWrite(args[0], args[1]);
+        if (path !== null && !isIgnored(path, users)) {
+          counted.add(answer);
+          trackSave(answer);
+        }
+      }
+    } catch {
+      // An address that can't be read: the request went as it was, uncounted.
+    }
+    return answer;
+  } as typeof fetch;
+  wrap.original = original;
+  wrap.wrapper = wrapper;
+  window.fetch = wrapper;
+}
+
+/**
+ * Something has replaced the page's fetch since the wrapper went on. If it
+ * wrapped ours, nothing is lost; if it put back a fetch it had saved earlier,
+ * saves have gone uncounted since, and nothing said so. The two cannot be
+ * told apart, so the wrapper goes on again, over whatever is there (a request
+ * that passes both is counted once), and it is said once in the console.
+ * Sign Out calls this at the press: it helps a save sent from then on.
+ */
+export function restoreSaveCounting(): boolean {
+  const wrap = registry()?.fetchWrap;
+  if (!wrap || wrap.users.size === 0 || typeof window.fetch !== "function" || window.fetch === wrap.wrapper) return false;
+  putOn(wrap);
+  if (!wrap.warned) {
+    wrap.warned = true;
+    console.warn("[session] The page's fetch was replaced after SessionWatch began counting saves. Counting is back on; a save sent in between may not have been waited for by Sign Out.");
+  }
+  return true;
+}
+
+// "/api/export/" and "/api/export" are one entry; "/" names nothing.
+function wholeSegments(path: string): string {
+  return path.replace(/\/+$/, "");
+}
+
 function isIgnored(path: string, users: FetchWrap["users"]): boolean {
-  if (NEVER_TRACKED.some((start) => path.startsWith(start))) return true;
-  for (const { ignore } of users) if (ignore.some((start) => path.startsWith(start))) return true;
+  const under = (start: string) => path === start || path.startsWith(`${start}/`);
+  if (NEVER_TRACKED.some(under)) return true;
+  for (const { ignore } of users) if (ignore.some(under)) return true;
   return false;
 }
 
@@ -256,7 +333,7 @@ function isIgnored(path: string, users: FetchWrap["users"]): boolean {
 export function resetSavesForTests(): void {
   const reg = registry();
   if (!reg) return;
-  reg.saves.clear();
+  for (const { done } of Array.from(reg.saves.values())) done();
   reg.flushes.clear();
   if (reg.fetchWrap) {
     if (window.fetch === reg.fetchWrap.wrapper) window.fetch = reg.fetchWrap.original;
