@@ -8,7 +8,11 @@ import { useSyncExternalStore } from "react";
 // over once React has it, never found by a query, so nothing is put into server
 // markup React has yet to take over. Package-internal, not on the `ui` barrel.
 
-/** Where the stack sits: bottom right, above a floating Save bar. */
+/**
+ * Where the stack sits: bottom right, above a floating Save bar. It does not add
+ * `--seq-notice-room` as other things fixed to the foot do: the notice is in it,
+ * at its foot, and that room is measured from this stack's own height.
+ */
 export const TOAST_STACK_CLASS =
   "fixed bottom-[calc(1rem+var(--seq-floating-save-h,0px))] right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2";
 

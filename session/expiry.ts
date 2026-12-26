@@ -73,6 +73,16 @@ export function endsAt(lastActive: number, idleTimeoutMs: number): number {
   return lastActive + idleTimeoutMs;
 }
 
+/** The signed-out screen's words (SessionWatch). DESIGN-CONVENTIONS §4 quotes both; a test holds the two together. */
+export const SIGNED_OUT_SCREEN_TEXT = "Your session ended, here or in another tab. Sign in again to pick up on this page.";
+
+/**
+ * Added to the signed-out screen when the page had unsaved edits as the session
+ * ended (`useUnsavedGuard`): Sign In Again leaves the page without a question,
+ * so what was typed and not saved is gone (v0.58.0; words only).
+ */
+export const SIGNED_OUT_UNSAVED_TEXT = "Changes you had not saved on this page are lost.";
+
 /** "1:59" — minutes and seconds left, never negative. */
 export function formatCountdown(msLeft: number): string {
   const total = Math.max(0, Math.ceil(msLeft / 1000));

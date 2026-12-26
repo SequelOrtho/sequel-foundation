@@ -10,4 +10,6 @@ export type { SessionCheck } from "./SessionWatch";
 export { SignedInNotice, MicrosoftSignOutOffer } from "./SignedInNotice";
 export { ForgetSignedInState } from "./ForgetSignedInState";
 // The idle-timeout warning's pure half (owner ruling 2026-10-21, "add the warning").
-export { DEFAULT_WARN_BEFORE_SECONDS, LAST_ACTIVE_KEY, expiryWarningText, formatCountdown } from "./expiry";
+export { DEFAULT_WARN_BEFORE_SECONDS, LAST_ACTIVE_KEY, SIGNED_OUT_SCREEN_TEXT, SIGNED_OUT_UNSAVED_TEXT, expiryWarningText, formatCountdown } from "./expiry";
+// For a browser call that looks only at a refused answer's status (v0.58.0).
+export { REFUSAL_BODY_WAIT_MS, settleRefusal } from "./refused-call";

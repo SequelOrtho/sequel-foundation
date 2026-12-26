@@ -11,6 +11,7 @@ import {
   signInHref,
   signOutRoute,
   signedOutRequestKind,
+  REFUSED_API_CACHE_CONTROL,
   signedOutResponse,
 } from "../session/policy";
 
@@ -123,6 +124,26 @@ describe("signedOutResponse", () => {
     expect(res.status).toBe(401);
     expect(res.headers.get("content-type")).toBe("application/json");
     expect(await res.json()).toEqual({ error: SESSION_ENDED_MESSAGE, signIn: "/auth/signin" });
+  });
+  // v0.58.0: an unread "no-store" refusal is not reported to the page in Chromium, so
+  // <SessionWatch recheckOnRefusal> never heard of it. The API 401 alone changed.
+  it("the API 401 may be kept by the browser and is asked for again every time; every other answer is still no-store", () => {
+    expect(REFUSED_API_CACHE_CONTROL).toBe("private, no-cache");
+    for (const method of ["GET", "POST", "PATCH", "DELETE"]) {
+      for (const options of [undefined, { sayEnded: true }]) {
+        const api = signedOutResponse(req("https://hub.example/api/projects", { method, headers: { cookie: "authjs.session-token=x" } }), options);
+        expect(api.status).toBe(401);
+        expect(api.headers.get("cache-control")).toBe("private, no-cache");
+      }
+    }
+    const action = signedOutResponse(req("https://hub.example/admin", { method: "POST", headers: { "next-action": "abc" } }));
+    const page = signedOutResponse(req("https://hub.example/projects"));
+    const download = signedOutResponse(req("https://hub.example/api/export", { headers: { "sec-fetch-mode": "navigate" } }));
+    for (const other of [action, page, download]) expect(other.headers.get("cache-control")).toBe("no-store");
+    // Nothing in the body is about anyone, and nothing lets a cache answer in the hub's place.
+    for (const name of ["etag", "last-modified", "expires", "vary", "set-cookie"]) {
+      expect(signedOutResponse(req("https://hub.example/api/projects")).headers.get(name)).toBeNull();
+    }
   });
   it("answers a Server Action with Next's x-action-redirect back to this page", () => {
     const res = signedOutResponse(

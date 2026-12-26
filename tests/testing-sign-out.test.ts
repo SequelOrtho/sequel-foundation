@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { holdSignOut, signOutRoute, type HoldSignOutOptions } from "../session/policy";
+import { holdSignOut, signOutRoute, signedOutHere, signedOutResponse, type HoldSignOutOptions } from "../session/policy";
 import { signOutHoldsIssues, type SignOutWiring } from "../testing/sign-out";
 
 type Args = { token: Record<string, unknown>; account?: object | null; profile?: { email?: string; oid?: string } };
@@ -57,5 +57,43 @@ describe("signOutHoldsIssues", () => {
     await only(picky, /nothing was checked/);
     expect(await signOutHoldsIssues({ ...picky, signIn: { profile: { oid: "1" } } })).toEqual([]);
     await only(hub({ own: ({ token, account }) => (account ? token : null) }), /before any Sign Out/);
+  });
+});
+
+// v0.58.0: what a refused person is told. A proxy in miniature, and a stand-in for the library's seal.
+describe("signOutHoldsIssues, with `refused`", () => {
+  const sessionCookie = (claims: Record<string, unknown>) => `authjs.session-token=${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
+  const getToken = async ({ req }: { req: { headers: Headers } }) => {
+    const value = /authjs\.session-token=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
+    return value ? (JSON.parse(Buffer.from(value, "base64url").toString()) as object) : null;
+  };
+  const proxy = (sayEnded: (req: Request) => boolean | Promise<boolean>) => async (cookie: string) => {
+    const req = new Request("https://hub.example/projects", { headers: { cookie, "sec-fetch-mode": "navigate" } });
+    return signedOutResponse(req, { sayEnded: await sayEnded(req) }).headers.get("location");
+  };
+  const withProxy = (sayEnded: Parameters<typeof proxy>[0], cookie = sessionCookie): SignOutWiring => ({ ...hub(), refused: { signInAddress: proxy(sayEnded), sessionCookie: cookie } });
+  const asked = async (req: Request) => !(await signedOutHere(req, { getToken: getToken as never, secret: "s" }));
+
+  it("finds nothing in a proxy that asks signedOutHere, and checks nothing without `refused`", async () => {
+    expect(await signOutHoldsIssues(withProxy(asked))).toEqual([]);
+    expect(await signOutHoldsIssues(hub())).toEqual([]);
+  });
+  it("a proxy that always says ended: a person who signed out is told their session has ended", async () => {
+    await only(withProxy(() => true), /just signed out is told "Your session has ended".*signedOutHere\(req, \{ getToken, secret \}\)/);
+  });
+  it("a file of the hub's own that goes by the marker alone, or opens no cookie", async () => {
+    const markerOnly = (req: Request) => !req.headers.get("cookie")?.includes("sequel.signed-out-at=");
+    const issues = await signOutHoldsIssues(withProxy(markerOnly));
+    expect(issues).toHaveLength(2);
+    expect(issues[0]).toMatch(/signed in after this browser's last Sign Out/);
+    expect(issues[1]).toMatch(/can't be opened is taken for one this browser signed out of/);
+  });
+  it("never passes without checking: a proxy that never says ended, a cookie it does not take, or no address", async () => {
+    await only(withProxy(() => false), /was not checked: the proxy passes no `sayEnded`/);
+    await only(withProxy(asked, () => "theme=dark"), /was not checked/);
+    await only({ ...hub(), refused: { signInAddress: () => null, sessionCookie } }, /gave no sign-in address/);
+  });
+  it("the first checks still come first: an unwrapped callback is the one issue", async () => {
+    await only({ ...hub({ wrapped: false }), refused: { signInAddress: proxy(asked), sessionCookie } }, /not wrapped in holdSignOut/);
   });
 });
