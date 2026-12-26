@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import {
   clickStartsNavigation,
   endNavProgress,
+  samePage,
   startNavProgress,
   useNavProgress,
 } from "./nav-progress";
@@ -80,8 +81,9 @@ function NavProgressBinding() {
     // track it when the URL actually differs from the rendered route (a
     // hash-only popstate never re-renders, so the bar would hang).
     const onPop = () => {
-      const moved =
-        window.location.pathname + window.location.search !== routeRef.current;
+      // Compared as the router tells pages apart: a query the router spells
+      // another way ("a%20b", "a+b") is the page already shown.
+      const moved = !samePage(window.location.href, routeRef.current, window.location.href);
       if (moved) startNavProgress();
     };
     document.addEventListener("click", onClick);

@@ -13,7 +13,8 @@ import { getNavProgress, onRouterTransitionStart, resetNavProgress, startNavProg
 // v0.58.2); this file holds the same order of events, with a stand-in for the
 // <Link> that does what Next's does, in Next's order.
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
+// The route as rendered: the address when the page was drawn (always "/" but in the back-and-forward cases).
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useSearchParams: () => new URLSearchParams(window.location.search) }));
 
 /**
  * Next's <Link> in miniature (next/dist/client/app-dir/link.js): the caller's
@@ -209,9 +210,63 @@ describe("a transition that leaves nowhere, while the bar crawls", () => {
     expect(getNavProgress()).toEqual({ phase: "active", generation });
   });
 
+  // The hub's fetch has ended and its push is under way: the bar is that
+  // navigation's now. Without this it crawled to the fail-safe when the person
+  // then pressed the tab they were already on.
+  it("ends a bar the hub started once a push to another page has followed it", () => {
+    vi.useFakeTimers();
+    startNavProgress();
+    const { generation } = getNavProgress();
+    onRouterTransitionStart("/projects/12", "push");
+    expect(getNavProgress()).toEqual({ phase: "active", generation }); // marked, not restarted
+    vi.advanceTimersByTime(500);
+    onRouterTransitionStart(here(), "push");
+    expect(phase()).toBe("done");
+    vi.useRealTimers();
+  });
+
+  it("keeps a bar the hub started while its fetch still runs, whatever leaves nowhere meanwhile", () => {
+    startNavProgress();
+    onRouterTransitionStart(here(), "replace");
+    onRouterTransitionStart("#notes", "push");
+    expect(phase()).toBe("active");
+    // …and a hub's start after its own push takes the bar back.
+    onRouterTransitionStart("/projects/12", "push");
+    startNavProgress();
+    onRouterTransitionStart(here(), "replace");
+    expect(phase()).toBe("active");
+  });
+
   it("with no bar crawling, a transition that leaves nowhere does nothing at all", () => {
     onRouterTransitionStart(here(), "replace");
     onRouterTransitionStart("#notes", "push");
     expect(getNavProgress()).toEqual({ phase: "idle", generation: 0 });
   });
+});
+
+// Back and forward (the popstate listener). The address has already moved when
+// it fires; the bar starts only when it differs from the page drawn, told the
+// way the router tells pages apart.
+describe("back and forward", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("starts the bar when the address is another page than the one drawn", () => {
+    render(<NavProgress />);
+    window.history.pushState(null, "", "/projects/12");
+    // Read before React draws again: the stand-in route follows the address, which would end the bar.
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(phase()).toBe("active");
+    act(() => {});
+  });
+
+  it.each(["/list?q=a%20b", "/list?q=a+b", "/list/?q=a%20b", "/list?q=a%20b#notes"])(
+    "starts nothing coming back to the page drawn, however the address spells it: %s",
+    (address) => {
+      window.history.replaceState(null, "", "/list?q=a%20b");
+      render(<NavProgress />);
+      window.history.replaceState(null, "", address);
+      act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+      expect(phase()).toBe("idle");
+    },
+  );
 });

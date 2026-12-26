@@ -130,14 +130,6 @@ export type NavClickInfo = {
   currentHref: string;
 };
 
-// A prevented click starts nothing here, and that is right for both things it
-// can mean. A handler cancelled it (a guard answered "No", a menu toggle in an
-// <a>): nothing is going to happen. Or Next's <Link> prevented it because it is
-// doing the navigation itself: the bar then starts from onRouterTransitionStart
-// below, when Next says the navigation began. The two look the same to a click
-// listener (v0.58.2: measured in Chromium on Next 14, 15 and 16; the listener
-// runs after React's, so every <Link> press had been discarded here, and the
-// bar never showed for one).
 // The page an address shows, as the router tells one from another: the path
 // with no closing slash, and the query as the router spells it ("a+b" and
 // "a%20b" are one query). The hash is left out. The bar ends when the rendered
@@ -147,6 +139,28 @@ function pageOf(url: URL): string {
   const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") || "/" : url.pathname;
   return `${path}?${new URLSearchParams(url.search).toString()}`;
 }
+
+/**
+ * Whether two addresses show the same page, as the router tells pages apart
+ * (the path's closing slash, the query's spelling and the hash aside). Either
+ * may be a path. False when one cannot be read.
+ */
+export function samePage(a: string, b: string, base: string): boolean {
+  try {
+    return pageOf(new URL(a, base)) === pageOf(new URL(b, base));
+  } catch {
+    return false;
+  }
+}
+
+// A prevented click starts nothing here, and that is right for both things it
+// can mean. A handler cancelled it (a guard answered "No", a menu toggle in an
+// <a>): nothing is going to happen. Or Next's <Link> prevented it because it is
+// doing the navigation itself: the bar then starts from onRouterTransitionStart
+// below, when Next says the navigation began. The two look the same to a click
+// listener (v0.58.2: measured in Chromium on Next 14, 15 and 16; the listener
+// runs after React's, so every <Link> press had been discarded here, and the
+// bar never showed for one).
 
 export function clickStartsNavigation(info: NavClickInfo): boolean {
   if (info.defaultPrevented) return false;
@@ -224,7 +238,8 @@ export function transitionStartsNavigation({ url, navigationType, currentHref }:
  * the navigation that bar was for, the route will not change, and nothing else
  * would end it before the fail-safe. A bar a hub started itself is not ended
  * that way: it waits on the hub's own fetch, which a same-page replace says
- * nothing about.
+ * nothing about. Once a push or replace to another page has followed the
+ * hub's start, the bar is that navigation's, and is ended like the hook's own.
  */
 export function onRouterTransitionStart(url: string, navigationType: string): void {
   if (typeof window === "undefined") return;
@@ -232,6 +247,10 @@ export function onRouterTransitionStart(url: string, navigationType: string): vo
   const leaves = transitionStartsNavigation({ url, navigationType, currentHref: window.location.href });
   if (snapshot.phase === "active") {
     if (!leaves && startedByRouter) endNavProgress();
+    // The bar now follows this navigation, whoever started it: a hub's fetch
+    // has ended and its push is under way. Not restarted, only marked, so a
+    // later transition that leaves nowhere can end it.
+    if (leaves) startedByRouter = true;
     return;
   }
   if (!leaves) return;
