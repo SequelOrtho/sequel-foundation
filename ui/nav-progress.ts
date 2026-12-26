@@ -24,6 +24,10 @@ const FAIL_SAFE_MS = 15_000;
 
 let snapshot: NavProgressSnapshot = { phase: "idle", generation: 0 };
 let startedAt = 0;
+// Whether the bar that is crawling was started by Next's router hook
+// (onRouterTransitionStart). Only such a bar is ended by a later transition that
+// leaves nowhere: a bar a hub started beside a fetch is waiting on that fetch.
+let startedByRouter = false;
 let doneTimer: ReturnType<typeof setTimeout> | null = null;
 let failSafeTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
@@ -53,6 +57,7 @@ function clearTimers() {
 
 export function startNavProgress() {
   clearTimers();
+  startedByRouter = false;
   startedAt = Date.now();
   failSafeTimer = setTimeout(() => {
     failSafeTimer = null;
@@ -83,6 +88,7 @@ export function resetNavProgress() {
   clearTimers();
   snapshot = { phase: "idle", generation: 0 };
   startedAt = 0;
+  startedByRouter = false;
   emit();
 }
 
@@ -132,6 +138,16 @@ export type NavClickInfo = {
 // listener (v0.58.2: measured in Chromium on Next 14, 15 and 16; the listener
 // runs after React's, so every <Link> press had been discarded here, and the
 // bar never showed for one).
+// The page an address shows, as the router tells one from another: the path
+// with no closing slash, and the query as the router spells it ("a+b" and
+// "a%20b" are one query). The hash is left out. The bar ends when the rendered
+// route changes, so "another page" at the start has to mean the same thing, or
+// a bar starts for a navigation that changes nothing and nothing ends it.
+function pageOf(url: URL): string {
+  const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") || "/" : url.pathname;
+  return `${path}?${new URLSearchParams(url.search).toString()}`;
+}
+
 export function clickStartsNavigation(info: NavClickInfo): boolean {
   if (info.defaultPrevented) return false;
   // Modified/middle clicks open new tabs — the current view never leaves.
@@ -153,7 +169,7 @@ export function clickStartsNavigation(info: NavClickInfo): boolean {
   if (dest.origin !== current.origin) return false;
   // Same path + search covers both hash-only jumps and re-clicking the
   // current page — neither blocks on server work.
-  if (dest.pathname + dest.search === current.pathname + current.search) return false;
+  if (pageOf(dest) === pageOf(current)) return false;
   return true;
 }
 
@@ -182,22 +198,43 @@ export function transitionStartsNavigation({ url, navigationType, currentHref }:
   }
   if (dest.origin !== current.origin) return false;
   // As for a click: a hash-only jump and the page already shown wait on nothing.
-  return dest.pathname + dest.search !== current.pathname + current.search;
+  return pageOf(dest) !== pageOf(current);
 }
 
 /**
  * Next's router-transition hook (Next 15.3 and later): called when the router
- * begins a navigation, from a `<Link>` press or a `router.push()`, and not when
- * a handler cancelled the click. A hub exports it from the file Next reads at
- * its root, `instrumentation-client.ts`:
+ * begins a navigation, and not when a handler cancelled the click. A hub exports
+ * it from the file Next reads at its root, `instrumentation-client.ts`:
  *
  *   export { onRouterTransitionStart } from "@sequel/foundation/nav-progress";
  *
  * Without that file the bar shows for plain `<a>` links, back and forward, and
- * `startNavProgress()` calls only. A bar that is already crawling is left to
- * crawl (a fetch-then-push flow started it next to its fetch).
+ * `startNavProgress()` calls only.
+ *
+ * What starts the bar: a `<Link>` press, `router.push()` and `router.replace()`
+ * to another page of the hub, a new query alone included (a filter or a search
+ * box that replaces the address), and a redirect from a server action, once the
+ * redirect begins. What does not: `router.refresh()`, a prefetch, a server
+ * action with no redirect, revalidation. (The second list, and the redirect, are
+ * from the independent review's runs on Next 16.)
+ *
+ * A bar that is already crawling is left to crawl: a fetch-then-push flow
+ * started it beside its fetch. And a transition that leaves nowhere (the page
+ * already shown, or only a hash) ends a bar this hook started: Next has dropped
+ * the navigation that bar was for, the route will not change, and nothing else
+ * would end it before the fail-safe. A bar a hub started itself is not ended
+ * that way: it waits on the hub's own fetch, which a same-page replace says
+ * nothing about.
  */
 export function onRouterTransitionStart(url: string, navigationType: string): void {
-  if (typeof window === "undefined" || snapshot.phase === "active") return;
-  if (transitionStartsNavigation({ url, navigationType, currentHref: window.location.href })) startNavProgress();
+  if (typeof window === "undefined") return;
+  if (navigationType !== "push" && navigationType !== "replace") return;
+  const leaves = transitionStartsNavigation({ url, navigationType, currentHref: window.location.href });
+  if (snapshot.phase === "active") {
+    if (!leaves && startedByRouter) endNavProgress();
+    return;
+  }
+  if (!leaves) return;
+  startNavProgress();
+  startedByRouter = true;
 }

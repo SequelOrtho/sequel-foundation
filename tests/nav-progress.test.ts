@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clickStartsNavigation,
@@ -198,5 +199,43 @@ describe("transitionStartsNavigation", () => {
     expect(at("mailto:person@example.test")).toBe(false);
     expect(at("http://[bad")).toBe(false);
     expect(at("/projects/12", "push", "not an address")).toBe(false);
+  });
+});
+
+// The bar ends when the rendered route changes, so "another page" at the start
+// must mean what the router means: the same query spelled another way, or a
+// closing slash, is the page already shown. (Before: the start compared the
+// addresses as written, the bar started, and nothing ended it for 15 seconds.)
+describe("the page already shown, however its address is written", () => {
+  const current = "https://hub.example.com/projects?q=a+b&tab=open";
+  const same = ["/projects?q=a%20b&tab=open", "/projects/?q=a+b&tab=open", "/projects?q=a+b&tab=open#notes", "https://hub.example.com/projects/?q=a%20b&tab=open"];
+  const other = ["/projects?q=a+c&tab=open", "/projects?tab=open&q=a+b", "/projects/12?q=a+b&tab=open", "/projects?q=a+b", "/project?q=a+b&tab=open"];
+
+  it("starts nothing from the router's hook, and nothing from a click", () => {
+    for (const url of same) {
+      expect(transitionStartsNavigation({ url, navigationType: "replace", currentHref: current }), url).toBe(false);
+      expect(clickStartsNavigation({ ...base, href: url, currentHref: current }), url).toBe(false);
+    }
+  });
+  it("another page still starts it: another value, another order of the query, another path", () => {
+    for (const url of other) {
+      expect(transitionStartsNavigation({ url, navigationType: "replace", currentHref: current }), url).toBe(true);
+      expect(clickStartsNavigation({ ...base, href: url, currentHref: current }), url).toBe(true);
+    }
+  });
+  it("the front page is one page with and without its slash, and is not every page", () => {
+    const at = (url: string, currentHref: string) => transitionStartsNavigation({ url, navigationType: "push", currentHref });
+    expect(at("/", "https://hub.example.com")).toBe(false);
+    expect(at("https://hub.example.com", "https://hub.example.com/")).toBe(false);
+    expect(at("/projects", "https://hub.example.com/")).toBe(true);
+    expect(at("/", "https://hub.example.com/projects")).toBe(true);
+  });
+});
+
+describe("the package's subpath", () => {
+  it("@sequel/foundation/nav-progress is the store and rules file, where instrumentation-client.ts takes the hook from", () => {
+    const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { exports: Record<string, unknown> };
+    expect(pkg.exports["./nav-progress"]).toBe("./ui/nav-progress.ts");
+    expect(readFileSync("ui/nav-progress.ts", "utf8")).toMatch(/^export function onRouterTransitionStart\(/m);
   });
 });

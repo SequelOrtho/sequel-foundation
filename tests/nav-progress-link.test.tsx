@@ -153,3 +153,65 @@ describe("onRouterTransitionStart", () => {
     }
   });
 });
+
+// A pending navigation replaced by one that leaves nowhere: a slow tab and then
+// the tab already shown; a filter ticked and unticked; a hash link while a page
+// is loading. Next drops the pending navigation, the route never changes, and
+// without this the bar crawled until the fail-safe, fifteen seconds on.
+describe("a transition that leaves nowhere, while the bar crawls", () => {
+  const here = () => window.location.pathname + window.location.search;
+
+  it.each([
+    ["the page already shown, pushed", () => [here(), "push"]],
+    ["the page already shown, replaced (a filter put back)", () => [here(), "replace"]],
+    ["a hash on the page shown", () => ["#notes", "push"]],
+    ["the page already shown with its slash", () => [`${window.location.pathname.replace(/\/$/, "")}/${window.location.search}`, "replace"]],
+  ] as const)("ends a bar the router's hook started: %s", (_what, transition) => {
+    vi.useFakeTimers();
+    onRouterTransitionStart("/projects/12", "push");
+    expect(phase()).toBe("active");
+    vi.advanceTimersByTime(500);
+    const [url, type] = transition();
+    onRouterTransitionStart(url, type);
+    expect(phase()).toBe("done"); // it had shown, so it finishes; it does not vanish
+    vi.advanceTimersByTime(400);
+    expect(phase()).toBe("idle");
+    vi.useRealTimers();
+  });
+
+  it("ended before it ever showed, it leaves no flash", () => {
+    onRouterTransitionStart("/projects/12", "push");
+    onRouterTransitionStart(here(), "replace");
+    expect(phase()).toBe("idle");
+  });
+
+  // The hub's own bar waits on the hub's own fetch. A filter put back on the page
+  // meanwhile says nothing about that fetch, so it must not end the bar.
+  it("does not end a bar the hub started itself beside a fetch", () => {
+    startNavProgress();
+    const { generation } = getNavProgress();
+    for (const [url, type] of [[here(), "replace"], ["#notes", "push"], [here(), "push"]]) onRouterTransitionStart(url, type);
+    expect(getNavProgress()).toEqual({ phase: "active", generation });
+  });
+
+  it("a hub's start after the router's makes the bar the hub's: it is not ended either", () => {
+    onRouterTransitionStart("/projects/12", "push");
+    startNavProgress();
+    onRouterTransitionStart(here(), "replace");
+    expect(phase()).toBe("active");
+  });
+
+  it("back and forward, and a transition to another page, leave a crawling bar as it is", () => {
+    onRouterTransitionStart("/projects/12", "push");
+    const { generation } = getNavProgress();
+    onRouterTransitionStart(here(), "traverse");
+    onRouterTransitionStart("/projects/13", "replace");
+    expect(getNavProgress()).toEqual({ phase: "active", generation });
+  });
+
+  it("with no bar crawling, a transition that leaves nowhere does nothing at all", () => {
+    onRouterTransitionStart(here(), "replace");
+    onRouterTransitionStart("#notes", "push");
+    expect(getNavProgress()).toEqual({ phase: "idle", generation: 0 });
+  });
+});

@@ -16,8 +16,9 @@ import {
 //
 //   <NavProgress />
 //
-// and, for presses of Next's <Link> and for router.push(), export Next's hook
-// from instrumentation-client.ts at the hub's root (v0.58.2):
+// and, for presses of Next's <Link>, router.push() and router.replace() (a
+// filter that replaces the query included), export Next's hook from
+// instrumentation-client.ts at the hub's root (v0.58.2):
 //
 //   export { onRouterTransitionStart } from "@sequel/foundation/nav-progress";
 //
