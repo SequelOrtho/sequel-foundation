@@ -91,6 +91,23 @@ export function pastLongestLife(signedInAt: unknown, now: number): boolean {
 }
 
 /**
+ * Adds how long this sign-in has left to what the browser may read, for the line
+ * in its last hour (v0.57.0). In the server's set-up and the proxy's alike:
+ *
+ *   session: ({ session, token }) => withSecondsLeft(session, token)
+ *
+ * Only for a hub that passes `endedSessions`: without it nothing ends at seven
+ * days. A number of seconds and not a time, so a computer whose clock is wrong
+ * still warns at the right moment; the sign-in's id and time stay in the cookie.
+ * It is 0 only once the session is over, and null when the sign-in's time can't be read.
+ */
+export function withSecondsLeft<Session extends object>(session: Session, token: object): Session & { secondsLeft: number | null } {
+  const { signedInAt } = token as Claims;
+  const readable = typeof signedInAt === "number" && Number.isFinite(signedInAt);
+  return { ...session, secondsLeft: readable ? Math.max(0, Math.ceil(LONGEST_SESSION_SECONDS - (Date.now() - signedInAt) / 1000)) : null };
+}
+
+/**
  * Whether these rows end the session. Its own row does, whatever its time; a row
  * of one of its people does when the session signed in at or before it. A row
  * for any other key is passed over, also when a store answers with more than it

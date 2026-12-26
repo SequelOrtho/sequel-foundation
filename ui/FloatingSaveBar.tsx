@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { NOTICE_ROOM_VAR, currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
 
 // The Save row follows you while there is something to save (DESIGN-CONVENTIONS
 // §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
@@ -22,6 +22,11 @@ import { floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry,
 // it shows a top line and a shadow, sets the root's scroll-padding to its
 // height + 8px (a focused control is never left under it, WCAG 2.4.11) and
 // sets `--seq-floating-save-h`, which lifts BackToTop and the toast stack.
+//
+// While a notice stays at the foot of the window (a session's last-hour line) it
+// rides on that notice's top edge instead: an inline
+// `bottom: var(--seq-notice-room, 0px)`, there only while the notice is, so the
+// classes hubs' tests read stay as they were.
 //
 // It does not float on a window under 400px tall, when it is taller than a
 // quarter of the window (a row wrapped to several lines), or while a text box has
@@ -123,9 +128,11 @@ export function FloatingSaveBar({
   const floating = active && room;
   const [stuck, setStuck] = useState(false);
   const held = floating && stuck;
+  const notice = useSyncExternalStore(onNoticeRoom, currentNoticeRoom, () => 0);
 
   // Held at the bottom or in its own place: an IntersectionObserver on the bar
-  // itself, with the root's bottom pulled in by 1px. No scroll listener.
+  // itself, with the root's bottom pulled in by 1px (from the edge it is held
+  // at: a docked notice's top when there is one). No scroll listener.
   useEffect(() => {
     const el = ref.current;
     if (!floating || !el || typeof IntersectionObserver === "undefined") {
@@ -140,18 +147,15 @@ export function FloatingSaveBar({
           isStuckAtBottom({
             intersectionRatio: e.intersectionRatio,
             bottom: e.boundingClientRect.bottom,
-            rootBottom: e.rootBounds?.bottom ?? window.innerHeight - 1,
+            rootBottom: e.rootBounds?.bottom ?? window.innerHeight - notice - 1,
           }),
         );
       },
-      { rootMargin: "0px 0px -1px 0px", threshold: [0, 1] },
+      { rootMargin: `0px 0px ${-1 - notice}px 0px`, threshold: [0, 1] },
     );
     io.observe(el);
-    return () => {
-      io.disconnect();
-      setStuck(false);
-    };
-  }, [floating]);
+    return () => io.disconnect(); // `stuck` stands until the next observer speaks: a notice that comes or grows is no gap in it
+  }, [floating, notice]);
 
   // While held: the root's scroll-padding and --seq-floating-save-h follow the
   // bar's height (the registry keeps the tallest bar on the page).
@@ -184,7 +188,7 @@ export function FloatingSaveBar({
     className,
   });
   return (
-    <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined}>
+    <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined} style={floating && notice ? { bottom: `var(${NOTICE_ROOM_VAR}, 0px)` } : undefined}>
       {children}
     </div>
   );

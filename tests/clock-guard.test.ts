@@ -177,6 +177,7 @@ const ALLOW: ClockAllowance[] = [
   { path: "ui/landing.ts", snippet: "start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));", reason: LANDING_WEEK },
   { path: "ui/landing.ts", snippet: "end.setUTCDate(end.getUTCDate() + 6);", reason: LANDING_WEEK },
   { path: "ui/SaveState.tsx", snippet: "new Date(savedAt).toLocaleTimeString([], {", reason: DEVICE_TIME },
+  { path: "session/session-end.ts", snippet: "new Date(endsAt).toLocaleTimeString([], {", reason: "a time of day within the hour for the person at the screen, on the device whose clock it was counted from, drawn after mount only; no day is shown" },
   { path: "ui/UndoDelete.tsx", snippet: "new Date(iso).toLocaleTimeString([], {", reason: DEVICE_TIME },
 ];
 

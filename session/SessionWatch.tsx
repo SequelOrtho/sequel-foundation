@@ -21,6 +21,8 @@ import {
   writeLastActive,
 } from "./expiry";
 import { CALLBACK_URL_FIELD, SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "./policy";
+import { SessionEndWarning } from "./SessionEndWarning";
+import { noteAnswer } from "./session-end";
 
 // Notices when the session behind an open page has ended — signed out in
 // another tab, or expired while the tab sat idle — and says so with a way
@@ -44,6 +46,10 @@ import { CALLBACK_URL_FIELD, SIGN_OUT_PATH, safeCallbackUrl, signInHref } from "
 // WCAG 2.2.6). How the end is worked out without asking the server is in
 // ./expiry.ts. When the countdown runs out the signed-out dialog takes over
 // without a server call, so an abandoned tab never keeps a session alive.
+//
+// With `secondsLeft` (v0.57.0), for a hub whose sessions end seven days after
+// the sign-in, a line shows during the last hour (./SessionEndWarning), and when
+// the time is up the tab asks the server once whether the session is over.
 
 export type SessionCheck = (response: Response) => Promise<boolean>;
 
@@ -68,6 +74,7 @@ export function SessionWatch({
   idleTimeoutSeconds,
   warnBeforeSeconds = DEFAULT_WARN_BEFORE_SECONDS,
   recheckOnRefusal = false,
+  secondsLeft,
 }: {
   // null turns the on-focus check off (the cross-tab signal still works).
   sessionUrl?: string | null;
@@ -79,6 +86,9 @@ export function SessionWatch({
   // Re-check the session when an /api/ call of this page is answered 401 or 403.
   // For a hub that keeps a list of ended sessions. Needs `sessionUrl`.
   recheckOnRefusal?: boolean;
+  // What `withSecondsLeft` put on the session: turns the line in the last hour
+  // on. For a hub that passes `endedSessions`.
+  secondsLeft?: number | null;
 }) {
   const [ended, setEnded] = useState(false);
   // Why it ended: "confirmed" (another tab signed out, or the server said so —
@@ -98,6 +108,8 @@ export function SessionWatch({
   const stayRef = useRef<HTMLButtonElement>(null);
   const warnOverlayRef = useRef<HTMLDialogElement>(null);
   const activityRef = useRef<(at: number) => void>(() => {});
+  const timeUpRef = useRef<() => void>(() => {});
+  const endKnown = typeof secondsLeft === "number";
   const warnOn = !!sessionUrl && !!idleTimeoutSeconds && idleTimeoutSeconds > 0;
 
   useEffect(() => {
@@ -134,17 +146,24 @@ export function SessionWatch({
       if (now - last.current < RECHECK_MS) return;
       last.current = now;
       try {
-        const res = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+        const res = await askSession(url, endKnown);
         if (!(await check(res))) end();
       } catch {
         // Offline or a blip: say nothing; the next action will tell.
       }
     };
+    // Marked, so it doesn't count as the person's activity.
+    const url = sessionUrl && `${sessionUrl}${sessionUrl.includes("?") ? "&" : "?"}${REFUSED_CHECK_PARAM}=1`;
+    // Whatever was asked in the last minute: that answer was from before the end.
+    // It stands in for the check on return to the tab, when that is what brought it on.
+    timeUpRef.current = () => {
+      lastCheck.current = 0;
+      void recheck(lastCheck, url);
+    };
     const onVisible = () => recheck(lastCheck, sessionUrl);
     document.addEventListener("visibilitychange", onVisible);
     let refusals: PerformanceObserver | undefined;
-    if (recheckOnRefusal && sessionUrl) {
-      const url = `${sessionUrl}${sessionUrl.includes("?") ? "&" : "?"}${REFUSED_CHECK_PARAM}=1`;
+    if (recheckOnRefusal && url) {
       try {
         refusals = new PerformanceObserver((list) => {
           const entries = list.getEntries() as PerformanceResourceTiming[];
@@ -161,7 +180,7 @@ export function SessionWatch({
       refusals?.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [sessionUrl, check, recheckOnRefusal]);
+  }, [sessionUrl, check, recheckOnRefusal, endKnown]);
 
   // Expiry warning: note this tab's requests, share them, and time the warning.
   useEffect(() => {
@@ -275,9 +294,7 @@ export function SessionWatch({
       // re-issued it, so the warning stays up with a Try Again.
       const controller = new AbortController();
       const giveUp = setTimeout(() => controller.abort(), STAY_TIMEOUT_MS);
-      const res = await fetch(sessionUrl, { cache: "no-store", credentials: "same-origin", signal: controller.signal }).finally(
-        () => clearTimeout(giveUp),
-      );
+      const res = await askSession(sessionUrl, endKnown, controller.signal).finally(() => clearTimeout(giveUp));
       if (res.ok || res.status === 401) {
         if (await check(res)) activityRef.current(Date.now()); // closes the warning, restarts the clock
         else {
@@ -296,8 +313,16 @@ export function SessionWatch({
     }
   }
 
+  // First in every state of this component, so the line stays while the idle
+  // warning is open over it.
+  const withLine = (dialog: ReactNode) => (
+    <>
+      {endKnown && <SessionEndWarning secondsLeft={secondsLeft} over={ended} onTimeUp={() => timeUpRef.current()} />}
+      {dialog}
+    </>
+  );
   if (!ended && warnUntil !== null) {
-    return (
+    return withLine(
       <ModalShell key="expiring" overlayRef={warnOverlayRef} id="session-expiring" title="Your session is about to end"
         body={<ExpiryBody until={warnUntil} failed={stayFailed} />}>
         {/* aria-busy while the request is in flight: buttonClasses greys a
@@ -307,10 +332,10 @@ export function SessionWatch({
           className={buttonClasses({ size: "md" })}>
           {staying ? "Staying Signed In…" : stayFailed ? "Try Again" : "Stay Signed In"}
         </button>
-      </ModalShell>
+      </ModalShell>,
     );
   }
-  if (!ended) return null;
+  if (!ended) return withLine(null);
   const here = window.location.pathname + window.location.search;
   // Sign In Again drops unsaved edits without a question, the browser's or an
   // in-app guard's (owner 2026-12-22). Why it is harmless: the session is over,
@@ -318,13 +343,13 @@ export function SessionWatch({
   if (endedBy === "confirmed") {
     // Another tab or the server already ended it: the cookie is gone, so this
     // is the plain sign-in link, as in v0.28.0.
-    return (
+    return withLine(
       <ModalShell key="ended" overlayRef={overlayRef} id="session-ended" conceal title="You’ve been signed out"
         body="Your session ended, here or in another tab. Sign in again to pick up on this page.">
         <a ref={buttonRef as RefObject<HTMLAnchorElement | null>} href={signInHref(here)} onClick={leaveForGood} {...{ [DISCARD_LINK_ATTR]: "" }} className={buttonClasses({ size: "md" })}>
           Sign In Again
         </a>
-      </ModalShell>
+      </ModalShell>,
     );
   }
   // The countdown only estimates the server's clock, so a cookie may still be
@@ -334,7 +359,7 @@ export function SessionWatch({
   // has made a request since (the person signed in again elsewhere), when it is
   // the plain sign-in link, so it never ends that new session.
   const back = safeCallbackUrl(here, "");
-  return (
+  return withLine(
     <ModalShell key="ended" overlayRef={overlayRef} id="session-ended" conceal title="You’ve been signed out"
       body="Your session ended, here or in another tab. Sign in again to pick up on this page.">
       <form
@@ -355,8 +380,16 @@ export function SessionWatch({
           Sign In Again
         </button>
       </form>
-    </ModalShell>
+    </ModalShell>,
   );
+}
+
+/** Asks who is signed in. With `noteEnd`, how long the sign-in has left is read from a copy of the answer first. */
+async function askSession(url: string, noteEnd: boolean, signal?: AbortSignal): Promise<Response> {
+  const asked = Date.now();
+  const res = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
+  if (noteEnd) await noteAnswer(res.clone(), asked);
+  return res;
 }
 
 /** A click that opens another tab leaves this page where it is, still guarded. */

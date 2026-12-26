@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackToTop } from "../ui/BackToTop";
 import { FloatingSaveBar } from "../ui/FloatingSaveBar";
-import { FLOATING_SAVE_HEIGHT_VAR, isTextEntry, resetFloatingSaveForTests } from "../ui/floating-save";
+import { FLOATING_SAVE_HEIGHT_VAR, isTextEntry, registerFloatingSave, reserveNoticeRoom, resetFloatingSaveForTests } from "../ui/floating-save";
 import { SectionSaveBar, type SaveRunner } from "../ui/SectionSave";
 import { ToastViewport } from "../ui/toast/ToastViewport";
 
@@ -505,5 +505,71 @@ describe("the observer", () => {
     hold(bar);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "x" } });
     expect(bar.getAttribute("data-floating")).toBe("true");
+  });
+});
+
+describe("a notice docked at the window's foot (v0.57.0)", () => {
+  // A class a hub's test finds the bar by is markup: these are v0.56.1's, to the letter.
+  const V0561 =
+    "pt-3 pb-3 data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.18)] dark:data-floating:shadow-[inset_0_1px_0_0_var(--color-zinc-500),0_-6px_12px_-6px_rgb(0_0_0/0.6)] motion-safe:transition-[box-shadow] motion-safe:duration-150";
+  it("the bar is raised onto it by an inline bottom, only while it floats and the notice is there; its classes never change", () => {
+    const { container, rerender } = render(<Bar active />);
+    const bar = container.firstElementChild as HTMLElement;
+    const floating = `${V0561} sticky bottom-0 z-10 bg-white dark:bg-zinc-900 flex gap-3`;
+    const now = () => [bar.className, bar.getAttribute("style")];
+    expect(now()).toEqual([floating, null]);
+    act(() => reserveNoticeRoom(100));
+    expect(now()).toEqual([floating, "bottom: var(--seq-notice-room, 0px);"]);
+    rerender(<Bar active={false} />);
+    expect([bar.className, bar.style.bottom]).toEqual([`${V0561} flex gap-3`, ""]);
+    rerender(<Bar active />);
+    expect(bar.style.bottom).toBe("var(--seq-notice-room, 0px)");
+    act(() => reserveNoticeRoom(0));
+    expect([bar.className, bar.style.bottom]).toEqual([floating, ""]);
+  });
+
+  it("where the browser gives no root bounds (inside another site's frame), held is still told from the notice's top edge", () => {
+    const { container } = render(<Bar active />);
+    const bar = container.firstElementChild!;
+    const say = (bottom: number) => {
+      const io = FakeIO.all.filter((o) => o.el === bar && !o.disconnected).pop()!;
+      act(() => io.cb([{ intersectionRatio: 0.98, boundingClientRect: { bottom }, rootBounds: null }]));
+      return bar.hasAttribute("data-floating");
+    };
+    expect([say(800), say(798)]).toEqual([true, false]);
+    act(() => reserveNoticeRoom(100));
+    expect([say(700), say(698)]).toEqual([true, false]);
+  });
+
+  it("publishes its height, adds it to the scroll-padding with a bar and without one, and takes the stack's lift away; the page's own values come back", () => {
+    const root = document.createElement("div");
+    root.style.cssText = "scroll-padding-bottom: 12px; --seq-floating-save-h: 3px;";
+    const own = root.getAttribute("style");
+    const now = () => ["--seq-notice-room", "scroll-padding-bottom", FLOATING_SAVE_HEIGHT_VAR].map((name) => root.style.getPropertyValue(name));
+    reserveNoticeRoom(100, root);
+    expect(now()).toEqual(["100px", "100px", "3px"]);
+    const settle = registerFloatingSave(Symbol(), 60, root);
+    expect(now()).toEqual(["100px", "168px", "3px"]); // the bar stands on the notice: the stack is not lifted over it
+    settle();
+    expect(now()).toEqual(["100px", "100px", "3px"]);
+    const again = registerFloatingSave(Symbol(), 60, root);
+    reserveNoticeRoom(0, root);
+    expect(now()).toEqual(["", "68px", "60px"]);
+    again();
+    expect(root.getAttribute("style")).toBe(own);
+  });
+
+  it("a bar that floats goes on being held when the notice comes, grows and goes, watched from the notice's top edge", () => {
+    const { container } = render(<Bar active />);
+    const bar = container.firstElementChild!;
+    hold(bar);
+    const lift = () => root().style.getPropertyValue(FLOATING_SAVE_HEIGHT_VAR);
+    expect([bar.getAttribute("data-floating"), lift(), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "56px", "0px 0px -1px 0px"]);
+    act(() => reserveNoticeRoom(100));
+    expect([bar.getAttribute("data-floating"), lift(), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "", "0px 0px -101px 0px"]);
+    act(() => reserveNoticeRoom(150));
+    expect([bar.getAttribute("data-floating"), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "0px 0px -151px 0px"]);
+    act(() => reserveNoticeRoom(0));
+    expect([bar.getAttribute("data-floating"), lift(), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "56px", "0px 0px -1px 0px"]);
   });
 });

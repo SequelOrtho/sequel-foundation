@@ -27,6 +27,7 @@
 // way (a dynamic import, `Auth` of the library itself, a session cookie opened by
 // hand), nor anything in a file left out of `files`. An expression given to
 // `recheckOnRefusal` is taken at its word; only a written-out `false` is refused.
+// What `secondsLeft` is given is taken at its word too.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
 import { LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
@@ -207,6 +208,12 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
     const all: [string, object][] = [["The proxy's set-up", proxy], ...checked];
     ahead = signedInAhead + LONGEST_SESSION_SECONDS * 1000 - MINUTE;
     for (const [name, config] of all) if (!(await read(config, old)).signedIn) issues.push(`${name} refuses a session a minute before its seven days are up.`);
+    // The last hour's line: what the page is told a minute before the end. Null, missing, or in another unit, it would show late or never.
+    const told = await read(main, old);
+    const { secondsLeft } = (told.signedIn ? JSON.parse(told.body) : { secondsLeft: 60 }) as { secondsLeft?: unknown };
+    if (typeof secondsLeft !== "number" || secondsLeft < 1 || secondsLeft > 60) {
+      issues.push("The session does not say how long is left before its seven days are up, so the page can't warn: return `withSecondsLeft(session, token)` from the session callback.");
+    }
     ahead = signedInAhead + LONGEST_SESSION_SECONDS * 1000;
     for (const name of await stillAccepts(old, all)) issues.push(`${name} accepts a session seven days after its sign-in: pass \`endedSessions\` to its holdSignOut.`);
     ahead = signedInAhead + 2 * MINUTE;
@@ -300,6 +307,9 @@ function sourceIssues(given: readonly SourceFile[], { proxyModule, serverModule,
   const watches = files.flatMap(({ source }) => source.match(/<SessionWatch\b[\s\S]*?\/>/g) ?? []);
   if (!watches.length || !watches.every((tag) => /\brecheckOnRefusal\b(?!\s*=\s*\{\s*false\s*\})/.test(tag))) {
     issues.push("No <SessionWatch recheckOnRefusal>, or one without it: a person whose session was ended would see only the route's own refusal.");
+  }
+  if (watches.length && !watches.every((tag) => /\bsecondsLeft\s*=/.test(tag))) {
+    issues.push("A <SessionWatch> without secondsLeft: nobody is warned in the last hour before the seven days are up. Pass it the session's secondsLeft.");
   }
   return issues;
 }

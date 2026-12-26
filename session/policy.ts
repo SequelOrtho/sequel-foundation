@@ -49,6 +49,7 @@ export {
   endPersonSessions,
   eraseEndedSessionsBefore,
   recordSignOut,
+  withSecondsLeft,
 } from "./ended-sessions";
 export type { EndedSession, EndedSessionReason, EndedSessionStore, EndedSessionsCheck } from "./ended-sessions";
 

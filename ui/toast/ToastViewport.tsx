@@ -3,13 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Toast } from "../Toast";
 import { UndoStrip } from "../UndoDelete";
+import { TOAST_STACK_CLASS, toastDockRef } from "./dock";
 import { dismissToast, useToasts, type ToastItem } from "./store";
 
 // Single global toast stack, mounted once in the root layout. Each toast
 // auto-dismisses after its ttl; the user can dismiss early. Fixed bottom-right,
 // above app chrome, and above a floating Save bar (v0.50.0: its bottom adds
 // --seq-floating-save-h, set while a bar is held at the bottom of the window). It also docks the Undo strip for a recent delete
-// (DESIGN-CONVENTIONS §3) once that delete's Undo toast has gone.
+// (DESIGN-CONVENTIONS §3) once that delete's Undo toast has gone, and below it
+// the line in a session's last hour (./dock, §4). The dock is out of the layout
+// while it is empty.
 //
 // Screen readers (UX audit 2026-10-21, FND-6): the two live regions are always
 // in the page — empty until a toast arrives — so each toast is announced when
@@ -24,7 +27,7 @@ export function ToastViewport() {
   const polite = toasts.filter((t) => t.tone !== "danger");
   const urgent = toasts.filter((t) => t.tone === "danger");
   return (
-    <div className="pointer-events-none fixed bottom-[calc(1rem+var(--seq-floating-save-h,0px))] right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+    <div className={`pointer-events-none ${TOAST_STACK_CLASS}`}>
       <div role="alert" aria-live="assertive" aria-atomic="false" className="flex flex-col items-end gap-2">
         {urgent.map((t) => (
           <AutoDismiss key={t.id} item={t} />
@@ -38,6 +41,7 @@ export function ToastViewport() {
       <div className="pointer-events-auto">
         <UndoStrip hideWhileToastShows />
       </div>
+      <div ref={toastDockRef} className="pointer-events-auto empty:hidden" />
     </div>
   );
 }
