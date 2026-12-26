@@ -112,7 +112,7 @@ describe("the bar's ground", () => {
     const rules = await compileClasses(FLOATING_SAVE_ACTIVE_CLASS.split(" "));
     const decl = (t: string) => rules.find((r) => r.token === t)?.decls.join(";");
     expect(decl("sticky")).toMatch(/position:\s*sticky/);
-    expect(decl("bottom-0")).toMatch(/bottom:\s*calc\(var\(--spacing\) \* 0\)|bottom:\s*0/);
+    expect(decl("bottom-[var(--seq-notice-room,0px)]")).toMatch(/^bottom:\s*var\(--seq-notice-room,\s*0px\)$/); // 0 with no notice there
     expect(decl("z-10")).toMatch(/z-index:\s*10/);
   });
 

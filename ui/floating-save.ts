@@ -22,8 +22,13 @@ export const FLOATING_SAVE_KEYBOARD_RATIO = 0.75;
 /** The CSS custom property set on `<html>` while a bar floats: the tallest floating bar's height. BackToTop and the toast stack sit above it. */
 export const FLOATING_SAVE_HEIGHT_VAR = "--seq-floating-save-h";
 
-/** On every `FloatingSaveBar`, floating or not: a notice that arrives must not hide what is in it (./toast/dock-room). */
-export const SAVE_ROW_ATTR = "data-save-row";
+/**
+ * The CSS custom property set on `<html>` while a notice stays at the foot of
+ * the window (a session's last-hour line, ./toast/dock-room): the height to stand
+ * on to be clear of it. Any row that sticks to the window's foot takes it:
+ * `bottom: var(--seq-notice-room, 0px)`.
+ */
+export const NOTICE_ROOM_VAR = "--seq-notice-room";
 
 /**
  * Whether a save row has something to float for: unsaved edits, a save in
@@ -105,8 +110,9 @@ export function overflowTrapsSticky(overflowX: string, overflowY: string): boole
 type Saved = { padding: string; paddingPriority: string; height: string; heightPriority: string };
 const heights = new Map<symbol, number>();
 let saved: Saved | null = null;
-// What a docked notice covers above the bars (../ui/toast/dock-room); 0 without one.
+// What a docked notice covers at the window's foot (./toast/dock-room); 0 without one. The bars stand on it.
 let noticeRoom = 0;
+const noticeListeners = new Set<() => void>();
 
 function apply(root: HTMLElement) {
   const clearance = floatingSaveClearance(heights.values());
@@ -129,16 +135,28 @@ function apply(root: HTMLElement) {
     };
   }
   root.style.setProperty("scroll-padding-bottom", `${(clearance ?? 0) + noticeRoom}px`);
-  // The bars' own height only: the notice stands on it.
-  if (clearance !== null) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, `${clearance - FLOATING_SAVE_CLEARANCE_PX}px`);
+  // What lifts the toast stack over the bars. Not while they stand on a notice in that stack.
+  if (clearance !== null && noticeRoom === 0) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, `${clearance - FLOATING_SAVE_CLEARANCE_PX}px`);
   else if (saved.height) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, saved.height, saved.heightPriority);
   else root.style.removeProperty(FLOATING_SAVE_HEIGHT_VAR);
 }
 
-/** Keeps a focused control clear of a notice docked above the bars as well. 0 takes it back. */
-export function reserveNoticeScrollRoom(px: number, root: HTMLElement = document.documentElement): void {
+/** Publishes the height of a notice docked at the window's foot: NOTICE_ROOM_VAR and the scroll-padding. 0 takes both back. */
+export function reserveNoticeRoom(px: number, root: HTMLElement = document.documentElement): void {
   noticeRoom = Math.max(0, px);
+  if (noticeRoom) root.style.setProperty(NOTICE_ROOM_VAR, `${noticeRoom}px`);
+  else root.style.removeProperty(NOTICE_ROOM_VAR);
   apply(root);
+  for (const listener of noticeListeners) listener();
+}
+
+export const currentNoticeRoom = (): number => noticeRoom;
+
+export function onNoticeRoom(listener: () => void): () => void {
+  noticeListeners.add(listener);
+  return () => {
+    noticeListeners.delete(listener);
+  };
 }
 
 /** Record (or update) a floating bar's height. Returns the function that removes it. */

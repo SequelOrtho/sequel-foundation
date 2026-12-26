@@ -484,7 +484,8 @@ describe("with the idle warning", () => {
 describe("the page's end while the line shows", () => {
   const block = () => document.querySelector<HTMLElement>(`[${DOCK_ROOM_ATTR}]`);
   const padding = () => document.documentElement.style.getPropertyValue("scroll-padding-bottom");
-  const TALL = 5000; // the page, without the room
+  const published = () => document.documentElement.style.getPropertyValue("--seq-notice-room");
+  let tall = 5000; // the page, without the room
   let stack = 100; // the line, at the foot of the stack
   let toastTall = 0; // a toast over it
   let watched = new Map<Element, () => void>();
@@ -492,52 +493,38 @@ describe("the page's end while the line shows", () => {
   /** What the browser would say of the stack's size: only to an observer, and only of what it was given. */
   const stackChanged = () => act(async () => void watched.get(document.querySelector(".fixed")!)?.());
   const roomNow = () => parseFloat(block()?.style.height || "0");
-  const scrollTo = (top: number) => vi.stubGlobal("scrollY", Math.max(0, Math.min(top, TALL + roomNow() - innerHeight)));
+  const scrollTo = (top: number) => vi.stubGlobal("scrollY", Math.max(0, Math.min(top, tall + roomNow() - innerHeight)));
 
   beforeEach(() => {
-    [stack, toastTall, watched] = [100, 0, new Map()];
+    [tall, stack, toastTall, watched] = [5000, 100, 0, new Map()];
     moves.mockReset();
     vi.stubGlobal("innerHeight", 800);
     vi.stubGlobal("innerWidth", 1280);
     scrollTo(0);
     vi.stubGlobal("scrollBy", (to: { top: number; behavior: string }) => (moves(to.top, to.behavior), scrollTo(window.scrollY + to.top)));
-    vi.stubGlobal("scrollTo", (to: { top: number }) => scrollTo(to.top));
     vi.stubGlobal("ResizeObserver", class {
       cb: () => void;
       constructor(cb: () => void) { this.cb = cb; }
       observe(el: Element) { watched.set(el, this.cb); }
       disconnect() { for (const [el, cb] of watched) if (cb === this.cb) watched.delete(el); }
     });
-    // A page laid out by `data-y` (from its top) and `data-x`. A Save row that
-    // floats is held at the window's foot until the page comes down to its place.
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      const told = parseFloat(document.documentElement.style.getPropertyValue("--seq-floating-save-h")) || 0;
-      const foot = innerHeight - 16 - told;
-      if (this.className.includes?.("fixed")) return new DOMRect(816, foot - stack - toastTall, 448, stack + toastTall);
-      if (this.matches(".fixed > :last-child")) return new DOMRect(816, foot - stack, 448, stack);
-      if (this.matches(".pointer-events-auto")) return new DOMRect(1100, foot - stack - toastTall, 164, toastTall);
-      const place = this.closest<HTMLElement>("[data-y]");
-      if (!place) return new DOMRect();
-      const top = Number(place.dataset.y) - window.scrollY;
-      return new DOMRect(Number(place.dataset.x ?? 900), place.style.position === "sticky" ? Math.min(top, innerHeight - 40) : top, 100, 40);
+      return this.className.includes?.("fixed") ? new DOMRect(816, innerHeight - 16 - stack - toastTall, 448, stack + toastTall) : new DOMRect();
     });
+    vi.spyOn(document.documentElement, "scrollHeight", "get").mockImplementation(() => tall + roomNow());
   });
-  const hiddenSave = (el: Element = screen.getByRole("button", { name: "Save" })) => {
-    const r = el.getBoundingClientRect();
-    return r.bottom > innerHeight || (r.right > 816 && r.bottom > innerHeight - 16 - stack - (r.right > 1100 ? toastTall : 0) && r.top < innerHeight - 16);
-  };
 
-  it("room is kept for the whole stack, at the end of <body> and in the scroll-padding, and goes with the line", async () => {
+  it("room is kept for the whole stack, at the end of <body>, in the scroll-padding and as --seq-notice-room, and goes with the line", async () => {
     await open(50);
     expect(document.body.lastElementChild).toBe(block());
-    expect([block()!.style.height, block()!.style.flexShrink, padding()]).toEqual(["124px", "0", "124px"]);
+    expect([block()!.style.height, block()!.style.flexShrink, padding(), published()]).toEqual(["124px", "0", "124px", "124px"]);
     expect([block()!.getAttribute("aria-hidden"), block()!.hasAttribute("data-no-print")]).toEqual(["true", true]);
     toastTall = 50;
     await stackChanged();
-    expect([block()!.style.height, padding()]).toEqual(["174px", "174px"]);
+    expect([block()!.style.height, padding(), published()]).toEqual(["174px", "174px", "174px"]);
     toastTall = 0; // it went: the page does not sink back
     await stackChanged();
-    expect(block()!.style.height).toBe("174px");
+    expect([block()!.style.height, published()]).toEqual(["174px", "174px"]);
     expect(moves).not.toHaveBeenCalled();
     await press("Not Now");
     expect(block()).toBeNull();
@@ -553,16 +540,17 @@ describe("the page's end while the line shows", () => {
   it("nothing is kept in a hub that does not pass the seconds, nor before the last hour", async () => {
     render(<><SessionWatch /><ToastViewport /></>);
     await pass(0);
-    expect([block(), padding()]).toEqual([null, ""]);
+    expect([block(), padding(), published()]).toEqual([null, "", ""]);
     cleanup();
     await open(61);
-    expect([block(), padding()]).toEqual([null, ""]);
+    expect([block(), padding(), published()]).toEqual([null, "", ""]);
   });
   it("on a window too short for it the scroll-padding is left alone, also when the window becomes so and grows again", async () => {
     await open(50);
     const resize = (height: number) => {
       vi.stubGlobal("innerHeight", height);
       window.dispatchEvent(new Event("resize"));
+      expect(published()).toBe(padding());
       return padding();
     };
     expect([resize(150), resize(248), resize(247), resize(800)]).toEqual(["", "124px", "", "124px"]);
@@ -571,95 +559,62 @@ describe("the page's end while the line shows", () => {
     expect(resize(700)).toBe("");
   });
 
-  // Every distance from the page's end, in steps of 20px.
-  const DISTANCES = Array.from({ length: 16 }, (_, i) => i * 20);
-  const SAVES = {
-    "a settled Save row": <div data-save-row="" data-y={TALL - 60}><button type="button">Save</button></div>,
-    "a floating Save row": <div data-save-row="" data-y={TALL - 60} style={{ position: "sticky" }}><button type="button">Save</button></div>,
-    "a form's own submit button": <form data-y={TALL - 60}><button>Save</button></form>,
-    "a button that says Save": <div data-y={TALL - 60}><button type="button">Save</button></div>,
-  };
-  for (const [name, save] of Object.entries(SAVES)) {
-    it(`${name} that was in view is never hidden by the line, nor by a toast over it, at any distance from the page's end`, async () => {
-      for (const typing of [false, true]) {
-        for (const distance of DISTANCES) {
-          localStorage.clear();
-          sessionStorage.clear();
-          resetSessionEndForTests();
-          [toastTall] = [0];
-          render(<>{typing && <input aria-label="Notes" data-y={TALL - 110} />}{save}</>);
-          if (typing) screen.getByLabelText("Notes").focus();
-          vi.stubGlobal("scrollY", TALL - innerHeight - distance);
-          const at = `${distance}px, ${typing ? "typing" : "not typing"}`;
-          const inView = screen.getByRole("button", { name: "Save" }).getBoundingClientRect().bottom <= innerHeight;
-          // A bar that floats has already told the stack how high it is.
-          const floats = name.includes("floating") && TALL - 60 - window.scrollY >= innerHeight - 40;
-          if (floats) document.documentElement.style.setProperty("--seq-floating-save-h", "40px");
-          await open(50);
-          document.documentElement.style.removeProperty("--seq-floating-save-h");
-          const stillFloats = name.includes("floating") && TALL - 60 - window.scrollY >= innerHeight - 40;
-          if (inView && !stillFloats) expect(hiddenSave(), at).toBe(false);
-          // The field as well: bringing it out sets a floating row down under the line, so that takes a second move.
-          if (typing && distance <= 20) expect(hiddenSave(screen.getByLabelText("Notes")), at).toBe(false);
-          if (floats && !typing) expect(window.scrollY, at).toBe(TALL - innerHeight - distance); // the line stands on it: nothing to move for
-          toastTall = 50;
-          if (stillFloats) document.documentElement.style.setProperty("--seq-floating-save-h", "40px");
-          await stackChanged();
-          document.documentElement.style.removeProperty("--seq-floating-save-h");
-          if (inView && TALL - 60 - window.scrollY < innerHeight - 40) expect(hiddenSave(), `${at}, with a toast`).toBe(false);
-          cleanup();
-          document.documentElement.removeAttribute("style");
-        }
-      }
-    });
-  }
-  it("the page does not move when nothing it would hide is in view: at its end, beside the line, or for a header's button", async () => {
-    vi.stubGlobal("scrollY", TALL - innerHeight);
-    render(
+  it("at its very end the page moves by exactly the room added, once each time it grows; nothing else moves it", async () => {
+    for (const short of [0, 2]) {
+      scrollTo(tall - innerHeight - short);
+      await open(50);
+      expect(moves.mock.calls).toEqual([[124, "instant"]]);
+      await stackChanged(); // the observer's first word, and any that brings no growth
+      expect(moves).toHaveBeenCalledTimes(1);
+      toastTall = 50;
+      await stackChanged();
+      expect(moves.mock.calls).toEqual([[124, "instant"], [50, "instant"]]);
+      toastTall = 0;
+      await stackChanged();
+      toastTall = 50; // a second toast stands in the room the first one had
+      await stackChanged();
+      window.dispatchEvent(new Event("resize"));
+      expect(moves).toHaveBeenCalledTimes(2);
+      expect(tall + roomNow() - innerHeight - window.scrollY).toBe(short);
+      cleanup();
+      resetSessionEndForTests();
+      moves.mockReset();
+      toastTall = 0;
+    }
+  });
+  it("anywhere else it does not move at all, whatever the line or a toast covers", async () => {
+    const page = (
       <>
-        <header><form data-y={TALL - 60}><button>Sign Out</button></form></header>
-        <div data-y={TALL - 60}><button type="button">Details</button></div>
-        <div data-save-row="" data-y={TALL - 60} data-x="100"><button type="button">Save</button></div>
-        <div data-y={TALL + 900}><button type="button">Save Below</button></div>
-      </>,
+        <input aria-label="Notes" />
+        <form><button>Save</button></form>
+        <div className="sticky bottom-0"><button>Save Changes</button></div>
+      </>
     );
-    await open(50);
-    toastTall = 50;
-    await stackChanged();
-    expect(moves).not.toHaveBeenCalled();
-  });
-  it("it moves no further than it takes, at once; and a Save button the person had left under the line is not brought out by a toast", async () => {
-    vi.stubGlobal("scrollY", TALL - innerHeight - 60);
-    render(<div data-y={TALL - 100}><button type="button">Save</button></div>);
-    await open(50);
-    expect(moves.mock.calls).toEqual([[124, "instant"]]); // 8px clear of the line
-    expect(hiddenSave()).toBe(false);
-    moves.mockReset();
-    vi.stubGlobal("scrollY", window.scrollY - 100); // scrolled back under it
-    toastTall = 50;
-    await stackChanged();
-    expect(moves).not.toHaveBeenCalled();
-  });
-  it("a control with the focus is brought out; if that would hide Save, or can't be done, the page stays", async () => {
-    render(<input aria-label="Notes" data-y={740} />);
-    screen.getByLabelText("Notes").focus();
-    await open(50);
-    expect(window.scrollY).toBe(104);
-    cleanup();
-    resetSessionEndForTests();
+    for (const distance of [3, 20, 100, 160, 400, 1000, 4200]) {
+      render(page);
+      screen.getByLabelText("Notes").focus();
+      scrollTo(tall - innerHeight - distance);
+      await open(50);
+      toastTall = 50;
+      await stackChanged();
+      expect(line(), `${distance}px`).toBeTruthy();
+      expect(window.scrollY, `${distance}px`).toBe(tall - innerHeight - distance);
+      cleanup();
+      resetSessionEndForTests();
+      toastTall = 0;
+    }
+    tall = innerHeight; // nothing to scroll: no end to stand at
     scrollTo(0);
-    render(<><input aria-label="Notes" data-y={740} /><div data-y={20}><button type="button">Save</button></div></>);
-    screen.getByLabelText("Notes").focus();
     await open(50);
-    expect(window.scrollY).toBe(0);
+    expect(moves).not.toHaveBeenCalled();
   });
-  it("a bar's height is taken off the stack when the bar settles while the line shows", async () => {
+  it("a floating Save bar stands on the line, not the line on the bar", async () => {
     await open(50);
     const settle = registerFloatingSave(Symbol(), 60);
-    const height = () => document.documentElement.style.getPropertyValue("--seq-floating-save-h");
-    expect(height()).toBe("60px");
+    const now = () => ["--seq-floating-save-h", "--seq-notice-room", "scroll-padding-bottom"].map((name) => document.documentElement.style.getPropertyValue(name));
+    expect(now()).toEqual(["", "124px", "192px"]);
     settle();
-    expect([height(), padding()]).toEqual(["", "124px"]);
+    expect(now()).toEqual(["", "124px", "124px"]);
   });
   it("the dock takes the pointer back from the stack, and no room while it is empty", async () => {
     await open(61);

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackToTop } from "../ui/BackToTop";
 import { FloatingSaveBar } from "../ui/FloatingSaveBar";
-import { FLOATING_SAVE_HEIGHT_VAR, isTextEntry, registerFloatingSave, reserveNoticeScrollRoom, resetFloatingSaveForTests } from "../ui/floating-save";
+import { FLOATING_SAVE_HEIGHT_VAR, isTextEntry, registerFloatingSave, reserveNoticeRoom, resetFloatingSaveForTests } from "../ui/floating-save";
 import { SectionSaveBar, type SaveRunner } from "../ui/SectionSave";
 import { ToastViewport } from "../ui/toast/ToastViewport";
 
@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 const runner = (over: Partial<SaveRunner> = {}): SaveRunner => ({ saving: false, savedAt: null, error: null, run: async () => true, ...over });
-const isSticky = (el: Element) => el.classList.contains("sticky") && el.classList.contains("bottom-0");
+const isSticky = (el: Element) => el.classList.contains("sticky") && el.classList.contains("bottom-[var(--seq-notice-room,0px)]");
 
 function Bar({ active, h = 56, children = <button type="button">Save</button> }: { active: boolean; h?: number; children?: React.ReactNode }) {
   return (
@@ -122,7 +122,7 @@ describe("1. inactive: in flow, and the root untouched", () => {
 });
 
 describe("2. active: sticky on the same node, opaque, not printed, one Save", () => {
-  it("carries sticky bottom-0, an opaque ground and data-no-print", () => {
+  it("carries sticky, the bottom of the window or of a notice there, an opaque ground and data-no-print", () => {
     const { container } = render(<Bar active />);
     const bar = container.firstElementChild!;
     expect(isSticky(bar)).toBe(true);
@@ -508,22 +508,36 @@ describe("the observer", () => {
   });
 });
 
-describe("a notice docked above the bars", () => {
-  it("adds to the scroll-padding with a bar and without one, never to the bars' height, and the page's own values come back", () => {
+describe("a notice docked at the window's foot (v0.57.0)", () => {
+  it("publishes its height, adds it to the scroll-padding with a bar and without one, and takes the stack's lift away; the page's own values come back", () => {
     const root = document.createElement("div");
     root.style.cssText = "scroll-padding-bottom: 12px; --seq-floating-save-h: 3px;";
     const own = root.getAttribute("style");
-    const now = () => [root.style.getPropertyValue("scroll-padding-bottom"), root.style.getPropertyValue("--seq-floating-save-h")];
-    reserveNoticeScrollRoom(100, root);
-    expect(now()).toEqual(["100px", "3px"]);
+    const now = () => ["--seq-notice-room", "scroll-padding-bottom", FLOATING_SAVE_HEIGHT_VAR].map((name) => root.style.getPropertyValue(name));
+    reserveNoticeRoom(100, root);
+    expect(now()).toEqual(["100px", "100px", "3px"]);
     const settle = registerFloatingSave(Symbol(), 60, root);
-    expect(now()).toEqual(["168px", "60px"]);
+    expect(now()).toEqual(["100px", "168px", "3px"]); // the bar stands on the notice: the stack is not lifted over it
     settle();
-    expect(now()).toEqual(["100px", "3px"]);
+    expect(now()).toEqual(["100px", "100px", "3px"]);
     const again = registerFloatingSave(Symbol(), 60, root);
-    reserveNoticeScrollRoom(0, root);
-    expect(now()).toEqual(["68px", "60px"]);
+    reserveNoticeRoom(0, root);
+    expect(now()).toEqual(["", "68px", "60px"]);
     again();
     expect(root.getAttribute("style")).toBe(own);
+  });
+
+  it("a bar that floats goes on being held when the notice comes, grows and goes, watched from the notice's top edge", () => {
+    const { container } = render(<Bar active />);
+    const bar = container.firstElementChild!;
+    hold(bar);
+    const lift = () => root().style.getPropertyValue(FLOATING_SAVE_HEIGHT_VAR);
+    expect([bar.getAttribute("data-floating"), lift(), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "56px", "0px 0px -1px 0px"]);
+    act(() => reserveNoticeRoom(100));
+    expect([bar.getAttribute("data-floating"), lift(), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "", "0px 0px -101px 0px"]);
+    act(() => reserveNoticeRoom(150));
+    expect([bar.getAttribute("data-floating"), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "0px 0px -151px 0px"]);
+    act(() => reserveNoticeRoom(0));
+    expect([bar.getAttribute("data-floating"), lift(), FakeIO.all.at(-1)!.options!.rootMargin]).toEqual(["true", "56px", "0px 0px -1px 0px"]);
   });
 });

@@ -461,7 +461,7 @@ declare module "next-auth" {
 }
 ```
 
-During the last hour a line shows at the foot of the toast stack with Sign In Again and Not Now (DESIGN-CONVENTIONS §4 "A line warns in the last hour"). Sign In Again posts to `/auth/signin/start`, so the hub needs "Making the sign-in button survive a deploy" below first. It asks before it drops unsaved edits only on pages whose editors use `useUnsavedGuard`. A hub already on v0.56 sees its wiring test (step 7) fail at this pin until both lines are in. If the hub's user guide says the seven-day end gives no notice, change that sentence.
+During the last hour a line shows at the foot of the toast stack with Sign In Again and Not Now (DESIGN-CONVENTIONS §4 "A line warns in the last hour"). Sign In Again posts to `/auth/signin/start`, so the hub needs "Making the sign-in button survive a deploy" below first. It asks before it drops unsaved edits only on pages whose editors use `useUnsavedGuard`. **Then look for sticky bottom rows of the hub's own** (`grep -rnE "sticky[^\"]*bottom-" app components`). The line covers such a row, its Save button included. Move the row to `FloatingSaveBar`, which stands on the line by itself, or give it the line's height to stand on, in place of `bottom-0`: `bottom-[var(--seq-notice-room,0px)]`. The property is there only while the line shows; without it the row sits where it did. A hub already on v0.56 sees its wiring test (step 7) fail at this pin until both lines are in. If the hub's user guide says the seven-day end gives no notice, change that sentence.
 
 **5. An administrator's end.** From the route that removes a person, changes their roles or ends their sessions, once the caller's right to do it is checked:
 
