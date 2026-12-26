@@ -28,8 +28,16 @@
 // hand), nor anything in a file left out of `files`. An expression given to
 // `recheckOnRefusal` is taken at its word; only a written-out `false` is refused.
 // What `secondsLeft` is given is taken at its word too.
+//
+// It also reads the two limits of a Prisma store's write (`maxWait`, `timeout`)
+// in the file that names `EndedSessionStore`, and reports only what is certain:
+// every `$transaction` there leaves one out, or writes it as a plain number that
+// is too short. Where a call leaves one out, the client's `transactionOptions`
+// count. Anything else is an expression and is taken at its word: a sum, a
+// conditional, a constant's name, a shorthand, a spread, a key in brackets, a
+// getter. ADOPTING.md step 7 lists what that misses.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
-import { LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
+import { END_PERSON_WRITE_LIMIT_MS, LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
 import { withoutComments } from "./without-comments";
 
@@ -282,6 +290,71 @@ function setUpsIn(source: string): number {
   return names.reduce((calls, name) => calls + [...source.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].length, 0);
 }
 
+/** A regular expression, from its first slash, and what must stand before one: elsewhere the slash divides. */
+const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
+const BEFORE_PATTERN = /(?:[(,=:[!&|?{};>]|\b(?:return|typeof|case|in|of|await|void|yield))\s*$/;
+
+/** The parts between the bracket at `open` and its partner, split at the commas of that level; null when it has no partner. */
+function partsAt(source: string, open: number): string[] | null {
+  const parts = [""];
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    const char = source[i];
+    PATTERN.lastIndex = i;
+    const pattern = char === "/" && BEFORE_PATTERN.test(source.slice(open, i)) ? PATTERN.exec(source)?.[0] : undefined;
+    if (pattern) {
+      parts[parts.length - 1] += pattern; // its brackets, quotes and commas are not the code's
+      i += pattern.length - 1;
+      continue;
+    }
+    if (/["'`]/.test(char)) {
+      const from = i;
+      do i += source[i] === "\\" ? 2 : 1; while (i < source.length && source[i] !== char);
+      parts[parts.length - 1] += source.slice(from, i + 1);
+      continue;
+    }
+    if (/[([{]/.test(char) && depth++ === 0) continue;
+    if (/[)\]}]/.test(char) && --depth === 0) return parts.map((part) => part.trim()).filter(Boolean);
+    if (char === "," && depth === 1) parts.push("");
+    else parts[parts.length - 1] += char;
+  }
+  return null;
+}
+
+const WRITE_LIMITS = ["maxWait", "timeout"] as const;
+type WriteLimit = (typeof WRITE_LIMITS)[number];
+
+/** A limit as written in an options object: its number, "left out", or "unread" for anything that is not certain. */
+function limitIn(options: string | undefined, name: WriteLimit): number | "left out" | "unread" {
+  if (options === undefined) return "left out";
+  const parts = options.startsWith("{") ? partsAt(options, 0) : null;
+  // A spread, a key in brackets or a getter can give any name a value.
+  if (!parts || parts.some((part) => /^(?:\.\.\.|\[|get\s+["'\w[])/.test(part))) return "unread";
+  const written = parts.filter((part) => new RegExp(`^["']?${name}\\b`).test(part)).at(-1);
+  if (written === undefined) return "left out";
+  // The whole value, tied to its key: not the last number of a longer expression.
+  const value = /^["']?\w+["']?\s*:\s*(\d[\d_]*)$/.exec(written)?.[1];
+  return value ? Number(value.replaceAll("_", "")) : "unread";
+}
+
+/** What is certainly too short in a store's write, in words; empty when nothing is. */
+function shortLimits(store: string, sources: readonly string[]): string[] {
+  const calls = [...store.matchAll(/\$transaction\s*(?:<[^()]*>\s*)?\(/g)].map((found) => partsAt(store, found.index + found[0].length - 1));
+  // Not `transactionOptions?:`, the type in Prisma's generated client, which a hub keeps under lib/.
+  const clients = sources.flatMap((source) => [...source.matchAll(/\btransactionOptions\b(?!\s*\?)\s*:?\s*/g)].map((found) => source.slice(found.index + found[0].length)));
+  return WRITE_LIMITS.flatMap((name) => {
+    const prismas = name === "timeout" ? "Prisma's own 5000" : "Prisma's own 2000";
+    const said = calls.map((call) => {
+      const own = call ? limitIn(call[1], name) : "unread";
+      if (own !== "left out") return own;
+      const theirs = clients.map((options) => limitIn(options, name));
+      return theirs.every((limit) => limit === "left out") ? prismas : theirs.every((limit) => typeof limit === "number") ? Math.max(...theirs) : "unread";
+    });
+    const short = said.filter((limit) => limit === prismas || (typeof limit === "number" && limit <= END_PERSON_WRITE_LIMIT_MS));
+    return said.length > 0 && short.length === said.length ? [`${name} is ${short[0]} ms`] : [];
+  });
+}
+
 function sourceIssues(given: readonly SourceFile[], { proxyModule, serverModule, setUps }: { proxyModule: string; serverModule: string; setUps: number }): string[] {
   const issues: string[] = [];
   const files = given.map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), source: withoutComments(source) }));
@@ -303,6 +376,12 @@ function sourceIssues(given: readonly SourceFile[], { proxyModule, serverModule,
       `The source makes ${made.length} sign-in set-ups with NextAuth(…) (${made.join(", ") || "none"}) and this check was given ${setUps}: ` +
         (made.length > setUps ? "one that is not checked may let an ended session in. Remove it, or pass its config in `others`." : "call NextAuth once for each set-up, in a file in `files`, so that one more would be seen."),
     );
+  }
+  for (const { path, source } of files) {
+    const short = /\bEndedSessionStore\b/.test(source) ? shortLimits(source, files.map((file) => file.source)) : [];
+    if (short.length) {
+      issues.push(`${path}: the write of an end is given up too soon (${short.join(", ")}). The foundation waits ${END_PERSON_WRITE_LIMIT_MS} ms, and an end the database answers after that would be lost. Pass { maxWait: 10_000, timeout: 15_000 } to its $transaction.`);
+    }
   }
   const watches = files.flatMap(({ source }) => source.match(/<SessionWatch\b[\s\S]*?\/>/g) ?? []);
   if (!watches.length || !watches.every((tag) => /\brecheckOnRefusal\b(?!\s*=\s*\{\s*false\s*\})/.test(tag))) {

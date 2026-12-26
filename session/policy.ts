@@ -32,7 +32,11 @@
 //    nothing in a tab left open across a deploy (v0.55.0).
 // 7. A hub that keeps a list of ended sessions refuses what is on it, and any
 //    session seven days after its sign-in (./ended-sessions, v0.56.0).
+// 8. A sign-in made while the same person's older one is still good wins over it,
+//    also when a late answer puts the older one's cookie back (./newest-sign-in,
+//    v0.57.1).
 
+import { AUTHJS_SESSION_COOKIE, NEWEST_SIGN_IN_COOKIE } from "./newest-sign-in";
 import { isOwnPath } from "./own-path";
 import { isOwnHost, pressFrom } from "./own-site";
 import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite } from "./signed-out-marker";
@@ -208,8 +212,25 @@ export function bypassOnSignOut<Args extends [{ nextUrl: { pathname: string } },
 ): (...args: Args) => Result | undefined {
   return (...args: Args) => {
     const { pathname } = args[0].nextUrl;
-    return setsOrEndsSession(pathname) || isSignInStartPath(pathname) ? undefined : proxy(...args);
+    if (setsOrEndsSession(pathname) || isSignInStartPath(pathname)) return undefined;
+    const cookies = (args[0] as { headers?: HeaderReader }).headers?.get("cookie") ?? null;
+    const result = proxy(...args);
+    if (!cookies?.includes(`${NEWEST_SIGN_IN_COOKIE}=`)) return result;
+    return (result instanceof Promise ? result.then((answer) => withoutCopy(cookies, answer)) : withoutCopy(cookies, result)) as Result;
   };
+}
+
+// The copy of a newer sign-in (rule 8) goes with the session: on an answer that
+// deletes the session cookie, and when the browser has none left (it idled out).
+function withoutCopy(cookies: string, answer: unknown): unknown {
+  const headers = (answer as Response | null | undefined)?.headers;
+  const ended = () => headers?.getSetCookie?.().some((cookie) => /^[^=]+=(;|$)/.test(cookie) && AUTHJS_SESSION_COOKIE.test(cookie.split("=")[0]));
+  try {
+    if (headers && (!sessionCookieNames(cookies).length || ended())) headers.append("set-cookie", expireCookie(NEWEST_SIGN_IN_COOKIE, "lax"));
+  } catch {
+    // An answer whose headers can't be changed: a later request deletes it.
+  }
+  return answer;
 }
 
 // Sign Out refuses only a press the browser says came from another site: by
@@ -221,16 +242,16 @@ export function isCrossSiteRequest(headers: HeaderReader): boolean {
   return pressFrom(headers) === "other";
 }
 
-// Auth.js session cookies (all chunks, secure-prefixed or not). Used to clear
-// the session by hand when the library's own signOut throws, so Sign Out
-// still ends the session instead of failing.
-const AUTHJS_SESSION_COOKIE = /^(__Secure-)?(authjs|next-auth)\.session-token(\.\d+)?$/;
+// The session's cookies on a request, Auth.js's unless `match` says otherwise.
+// Used to clear the session by hand when the library's own signOut throws, so
+// Sign Out still ends the session instead of failing. A cookie with no value is
+// none: Next can leave a deleted one behind empty, and it says nothing of a session.
 
 export function sessionCookieNames(cookieHeader: string | null, match: RegExp = AUTHJS_SESSION_COOKIE): string[] {
   if (!cookieHeader) return [];
   const names = cookieHeader
     .split(";")
-    .map((part) => part.split("=")[0]?.trim() ?? "")
+    .map((part) => /^\s*([^=]+?)\s*=\s*\S/.exec(part)?.[1] ?? "")
     .filter((name) => name && match.test(name));
   return [...new Set(names)];
 }
@@ -238,7 +259,9 @@ export function sessionCookieNames(cookieHeader: string | null, match: RegExp = 
 function expireCookie(name: string, sameSite: SignOutSameSite): string {
   const none = sameSite === "none";
   const secure = none || name.startsWith("__Secure-") ? "; Secure" : "";
-  return `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=${none ? "None" : "Lax"}${secure}`;
+  // Expires says it again: when the route also changed a cookie through Next, Next
+  // writes this one out anew and leaves a Max-Age of 0 off.
+  return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=${none ? "None" : "Lax"}${secure}`;
 }
 
 // Whether the browser is on https. Behind a host that ends TLS in front of the
@@ -318,6 +341,9 @@ export function signOutRoute(options: SignOutRouteOptions): {
         for (const name of sessionCookieNames(req.headers.get("cookie"), options.sessionCookie)) {
           headers.append("set-cookie", expireCookie(name, sameSite));
         }
+      }
+      if (req.headers.get("cookie")?.includes(`${NEWEST_SIGN_IN_COOKIE}=`)) {
+        headers.append("set-cookie", expireCookie(NEWEST_SIGN_IN_COOKIE, sameSite));
       }
       headers.append("set-cookie", signedOutAtCookie(signedOutAt, { secure: isHttps(req), sameSite }));
       return new Response(null, { status: 303, headers });

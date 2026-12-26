@@ -16,7 +16,7 @@ import { compileClasses, compileThemeCss, flattenCss } from "./_tailwind";
 
 // The line in the last hour before a sign-in's seven days are up (v0.57.0). The
 // wrong versions: a timer that sleeps with the computer; the latest end winning
-// over the newest answer; a line announced again at every reading; a check at
+// over the newest answer, or an answer to an older question over a newer one's; a line announced again at every reading; a check at
 // the end that counts as activity, repeats for ever, or covers a page whose
 // person signed in again; Sign In Again that signs out, or goes to the page this
 // tab was loaded on.
@@ -326,34 +326,36 @@ describe("several tabs", () => {
     await pass(MINUTE);
     expect(line()).toBeNull(); // Not Now holds without storage too
   });
-  it("the newest answer wins, not the latest end: an answer that lands after the new sign-in brings the line back", async () => {
+  it("the newest answer wins, not the latest end: asked again, the server says the older sign-in is this browser's after all", async () => {
     await open(50);
     await pass(MINUTE);
     await otherTab(Date.now(), Date.now() + 7 * DAY * 1000);
     expect(line()).toBeNull();
     await pass(2 * MINUTE);
-    fetchMock.mockImplementation(async () => signedIn(47 * 60)); // the older cookie is back
+    fetchMock.mockImplementation(async () => signedIn(47 * 60)); // no copy of the newer one was kept
     await see("visible");
     expect(line()).toBeTruthy();
   });
-  it("also when it lands in another tab than the one that signed in again", async () => {
+  it("also when another tab than the one that signed in again is told so", async () => {
     await open(7 * 24 * 60);
     await pass(MINUTE);
     await otherTab(Date.now(), Date.now() + 47 * MINUTE);
     expect(line()).toBeTruthy();
   });
-  it("and one that landed before the new page did is out of date, though it is read later", async () => {
+  it("a late answer to a question from before the new sign-in changes nothing, in this tab or another", async () => {
     await pass(10_000);
     const now = Date.now();
-    vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ requestStart: performance.now() - 2000, responseStart: performance.now() - 1000 } as never]);
-    localStorage.setItem(SESSION_END_KEY, `${now - 1500}:${now + 47 * MINUTE}`);
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ requestStart: performance.now() - 2000 } as never]);
+    // Another tab's, already read when this page is.
+    localStorage.setItem(SESSION_END_KEY, `${now - 2500}:${now + 47 * MINUTE}`);
     notePageSeconds(7 * DAY);
     expect(currentEnd(now)).toBe(now - 2000 + 7 * DAY * 1000);
-    // The other way round: the older answer landed after this page's did.
-    resetSessionEndForTests();
-    localStorage.setItem(SESSION_END_KEY, `${now - 500}:${now + 47 * MINUTE}`);
-    notePageSeconds(7 * DAY);
-    expect(currentEnd(now)).toBe(now + 47 * MINUTE);
+    // This tab's own, asked before the page was and answered only now.
+    await noteAnswer(signedIn(47 * 60), now - 2500);
+    expect(currentEnd(now)).toBe(now - 2000 + 7 * DAY * 1000);
+    // Asked after the page was, it counts.
+    await noteAnswer(signedIn(47 * 60), now - 500);
+    expect(currentEnd(now)).toBe(now - 500 + 47 * MINUTE);
   });
   it("a number the page was drawn with before is old when it is drawn again", async () => {
     await open(50);
