@@ -44,6 +44,9 @@ function rebuild(r: ReturnType<typeof splitClaudeMd>) {
   return text.split("\n").map((l) => byLine.get(l) ?? l).join("\n");
 }
 
+/** Seeds 1 to 300, in order, 50 at a time. */
+const CHUNKS: [number, number][] = [[1, 50], [51, 100], [101, 150], [151, 200], [201, 250], [251, 300]];
+
 const dirs: string[] = [];
 function checkout(claudeMd: string, files: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), "claude-md-"));
@@ -58,9 +61,12 @@ afterEach(() => {
 });
 
 describe("splitClaudeMd", () => {
-  it("over 300 generated files: nothing is lost or reworded, every entry is whole in one file, and the written result passes the check", () => {
-    let movedSomewhere = 0;
-    for (let seed = 1; seed <= 300; seed += 1) {
+  // 300 generated files, 50 a test: one test of all 300 ran close to the time limit on a busy machine.
+  let movedSomewhere = 0;
+  let generated = 0;
+  it.each(CHUNKS)("over 300 generated files (seeds %i to %i): nothing is lost or reworded, every entry is whole in one file, and the written result passes the check", (from, to) => {
+    for (let seed = from; seed <= to; seed += 1) {
+      generated += 1;
       const src = seeded(seed);
       const r = splitClaudeMd(src, { sectionBytes: 2000 });
       expect(rebuild(r), `seed ${seed}`).toBe(src);
@@ -73,6 +79,9 @@ describe("splitClaudeMd", () => {
         expect(splitClaudeMd(r.claudeMd, { sectionBytes: 2000, existing: r.files }).moved, `seed ${seed}`).toBe(0);
       }
     }
+  });
+  it("over those 300 generated files, most had something to move", () => {
+    expect(generated).toBe(300);
     expect(movedSomewhere).toBeGreaterThan(200);
   });
 
@@ -221,11 +230,14 @@ describe("an index line keeps the underscores inside names, and nothing else cha
     expect(rebuild(r)).toBe(src);
   });
 
-  it("over 300 generated files: take the inside-a-word underscores out of an index line and it is, character for character, the line earlier releases wrote; and the check passes", () => {
+  // 300 generated files, 50 a test, as above.
+  let generated = 0;
+  let kept = 0;
+  let lines = 0;
+  it.each(CHUNKS)("over 300 generated files (seeds %i to %i): take the inside-a-word underscores out of an index line and it is, character for character, the line earlier releases wrote; and the check passes", (from, to) => {
     const words = ["Sequel_Ortho", "MAX_RETRIES", "x__y", "é_ñ", "`user_id`", "`**/*.ts`", "_shared.tsx", "__init__", "trail_", "*a_b*", "*a*_b", "``a`b_c``", "[`role_map`](x_y.md)", "[a]\\*(b)", "[a]\\`(b)", "\\`", "\\*", "\\\\", "\\\\_b", "c\\\\_", "x\\__a", "a\\_b", "`", "_"];
-    let kept = 0;
-    let lines = 0;
-    for (let seed = 1; seed <= 300; seed += 1) {
+    for (let seed = from; seed <= to; seed += 1) {
+      generated += 1;
       const r = splitClaudeMd(seeded(seed, words), { sectionBytes: 2000 });
       // The hub's own check over the written result: every line is the start of exactly one entry.
       if (r.moved) expect(claudeMdIssues(checkout(r.claudeMd, r.files)), `seed ${seed}`).toEqual([]);
@@ -241,6 +253,9 @@ describe("an index line keeps the underscores inside names, and nothing else cha
         expect(now.replace(/_/g, ""), `seed ${seed}`).toBe(before);
       }
     }
+  });
+  it("over those 300 generated files, there were index lines to compare, and names with underscores among them", () => {
+    expect(generated).toBe(300);
     expect(lines).toBeGreaterThan(1000);
     expect(kept).toBeGreaterThan(500);
   });

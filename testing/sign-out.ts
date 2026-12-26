@@ -8,7 +8,13 @@
 // hub's real callback, real reader and real route through one sign-out and says
 // what is wrong. It sees the config as the test loaded it: a hub that turns its
 // frame mode on from a setting runs it with the setting off and on. No React, no next/*, no database: the test hands it the pieces.
-import { SIGNED_IN_AT_CLAIM, SIGNED_OUT_AT_COOKIE } from "../session/signed-out-marker";
+//
+// With `refused` (v0.58.0) it also checks what a person is told. A session this
+// browser signed out of must land on the plain sign-in page, and a session the
+// hub refused for another reason on its "Your session has ended" state: the
+// proxy asks `signedOutHere` (session/policy) before it passes `sayEnded`.
+import { SESSION_ENDED_PARAM } from "../session/policy";
+import { SIGNED_IN_AT_CLAIM, SIGNED_OUT_AT_COOKIE, SIGNED_OUT_SEEN_CLAIM } from "../session/signed-out-marker";
 
 export type SignOutWiring = {
   /** The object the hub passes to `NextAuth(…)`: its real `jwt` callback and cookie settings. */
@@ -22,10 +28,27 @@ export type SignOutWiring = {
   setCookies: (cookies: Record<string, string>) => void;
   /** Extra arguments for the sign-in call, for a hub whose callback needs more than a user and a profile with an email. */
   signIn?: Record<string, unknown>;
+  /**
+   * For a hub whose proxy passes `sayEnded` to `signedOutResponse`. Left out,
+   * what a refused person is told is not checked.
+   */
+  refused?: {
+    /**
+     * Where the hub's real proxy sends a page request that has no session and
+     * carries exactly this Cookie header: the answer's `location`, or null.
+     */
+    signInAddress: (cookieHeader: string) => string | null | undefined | Promise<string | null | undefined>;
+    /**
+     * A session cookie holding these claims, sealed as the hub's sign-in library
+     * seals its own, as it stands in a Cookie header: `name=value`. On Auth.js:
+     * `authjs.session-token=${await encode({ token: claims, salt: "authjs.session-token", secret })}`.
+     */
+    sessionCookie: (claims: Record<string, unknown>) => string | Promise<string>;
+  };
 };
 
 /** What is wrong with the wiring, in words; empty when Sign Out holds. */
-export async function signOutHoldsIssues({ config, POST, setCookies, signIn }: SignOutWiring): Promise<string[]> {
+export async function signOutHoldsIssues({ config, POST, setCookies, signIn, refused }: SignOutWiring): Promise<string[]> {
   const jwt = config.callbacks?.jwt as ((args: Record<string, unknown>) => unknown) | undefined;
   if (!jwt) return ["The config has no jwt callback: wrap one in holdSignOut, even one that only returns the token."];
   const call = async (args: Record<string, unknown>) => (await jwt(args)) as Record<string, unknown> | null;
@@ -61,5 +84,44 @@ export async function signOutHoldsIssues({ config, POST, setCookies, signIn }: S
   const next = await call(signInArgs());
   if (!next || !(await call({ token: { ...next } }))) issues.push("A sign-in after Sign Out is refused.");
   setCookies({});
+  if (refused) issues.push(...(await refusedWordsIssues(refused)));
+  return issues;
+}
+
+const USE_SIGNED_OUT_HERE =
+  "pass `sayEnded: !(await signedOutHere(req, { getToken, secret }))` to signedOutResponse (session/policy), and delete a file of the hub's own that did this";
+
+/** What a refused person is told: four requests through the hub's proxy, each with no session. */
+async function refusedWordsIssues({ signInAddress, sessionCookie }: NonNullable<SignOutWiring["refused"]>): Promise<string[]> {
+  const now = Date.now();
+  const saysEnded = async (cookieHeader: string): Promise<boolean | null> => {
+    const location = await signInAddress(cookieHeader);
+    if (typeof location !== "string" || !location) return null;
+    return new URL(location, "https://hub.example").searchParams.has(SESSION_ENDED_PARAM);
+  };
+  const person = { email: "person@example.test" };
+  const before = await sessionCookie({ ...person, [SIGNED_IN_AT_CLAIM]: now - 60_000 });
+  const marker = `${SIGNED_OUT_AT_COOKIE}=${now - 1_000}`;
+
+  const ended = await saysEnded(before);
+  if (ended === null) return ["The proxy gave no sign-in address for a page request with no session, so what a refused person is told was not checked."];
+  if (!ended) {
+    return [
+      `A refused session is not told it has ended, so what a person who signed out is told was not checked: the proxy passes no \`sayEnded\`, or \`sessionCookie\` gave a cookie it does not take for a session.`,
+    ];
+  }
+  const issues: string[] = [];
+  if (await saysEnded(`${before}; ${marker}`)) {
+    issues.push(`A person who has just signed out is told "Your session has ended" when a late answer puts the old cookie back: ${USE_SIGNED_OUT_HERE}.`);
+  }
+  const old = `${SIGNED_OUT_AT_COOKIE}=${now - 60_000}`;
+  const since = await sessionCookie({ ...person, [SIGNED_IN_AT_CLAIM]: now - 50_000, [SIGNED_OUT_SEEN_CLAIM]: now - 60_000 });
+  if (!(await saysEnded(`${since}; ${old}`))) {
+    issues.push(`A session that signed in after this browser's last Sign Out, and was refused, is not told it has ended: ${USE_SIGNED_OUT_HERE}.`);
+  }
+  const unreadable = `${before.slice(0, before.indexOf("=") + 1)}not-a-session`;
+  if (!(await saysEnded(`${unreadable}; ${marker}`))) {
+    issues.push(`A session cookie that can't be opened is taken for one this browser signed out of: ${USE_SIGNED_OUT_HERE}.`);
+  }
   return issues;
 }

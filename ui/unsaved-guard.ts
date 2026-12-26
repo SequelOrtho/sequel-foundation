@@ -25,6 +25,8 @@ import { useEffect } from "react";
 export const DISCARD_LINK_ATTR = "data-discard";
 
 const dirtyKeys = new Set<string>();
+// Dirty keys whose editor keeps its draft in the tab (useUnsavedGuard's `keepsDraft`).
+const keptKeys = new Set<string>();
 let installed = false;
 // The page may leave without a question (allowNextUnload): the browser must not ask again.
 let leaveAgreed = false;
@@ -44,20 +46,40 @@ function ensureInstalled() {
   installed = true;
 }
 
-export function useUnsavedGuard(key: string, dirty: boolean) {
+/**
+ * `keepsDraft` (v0.58.0) is for an editor that keeps what was typed in the tab
+ * and puts it back when the page comes up again (after signing in again, say).
+ * Leaving still asks, as before. The one thing it changes: the signed-out screen
+ * does not say the changes are lost on account of this editor
+ * (losesUnsavedChanges). Default false: as before.
+ */
+export function useUnsavedGuard(key: string, dirty: boolean, { keepsDraft = false }: { keepsDraft?: boolean } = {}) {
   useEffect(() => {
     ensureInstalled();
     if (dirty) dirtyKeys.add(key);
     else dirtyKeys.delete(key);
+    if (dirty && keepsDraft) keptKeys.add(key);
+    else keptKeys.delete(key);
     return () => {
       dirtyKeys.delete(key);
+      keptKeys.delete(key);
     };
-  }, [key, dirty]);
+  }, [key, dirty, keepsDraft]);
 }
 
 /** Aggregate dirty state — for tests, and for callers wanting to gate a router push. */
 export function hasUnsavedChanges(): boolean {
   return dirtyKeys.size > 0;
+}
+
+/**
+ * True when leaving the page now would lose something: some editor has unsaved
+ * edits and does not keep a draft of them (`keepsDraft`). For words that say
+ * "lost"; a question before leaving goes by hasUnsavedChanges.
+ */
+export function losesUnsavedChanges(): boolean {
+  for (const key of dirtyKeys) if (!keptKeys.has(key)) return true;
+  return false;
 }
 
 /**
@@ -74,5 +96,6 @@ export function allowNextUnload(): void {
 /** Test-only: drop every registered key. */
 export function resetUnsavedGuard(): void {
   dirtyKeys.clear();
+  keptKeys.clear();
   leaveAgreed = false;
 }

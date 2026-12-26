@@ -232,7 +232,7 @@ describe("3 and 4. held: the root's scroll-padding and --seq-floating-save-h", (
       window.dispatchEvent(new Event("scroll"));
     });
     const pill = screen.getByRole("button", { name: "Back to top" });
-    expect(pill.className).toContain("bottom-[calc(1.5rem+var(--seq-floating-save-h,0px))]");
+    expect(pill.className).toContain("bottom-[calc(1.5rem+var(--seq-floating-save-h,0px)+var(--seq-notice-room,0px)+var(--seq-floating-save-on-notice-h,0px))]");
     expect(pill.className).not.toMatch(/(^|\s)bottom-6(\s|$)/);
   });
 });
