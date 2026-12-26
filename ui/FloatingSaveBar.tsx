@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+import { SAVE_ROW_ATTR, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
 
 // The Save row follows you while there is something to save (DESIGN-CONVENTIONS
 // §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
@@ -184,7 +184,7 @@ export function FloatingSaveBar({
     className,
   });
   return (
-    <div ref={ref} className={classes} data-no-print data-floating={held ? "true" : undefined}>
+    <div ref={ref} className={classes} {...{ [SAVE_ROW_ATTR]: "" }} data-no-print data-floating={held ? "true" : undefined}>
       {children}
     </div>
   );

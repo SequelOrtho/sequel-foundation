@@ -22,6 +22,9 @@ export const FLOATING_SAVE_KEYBOARD_RATIO = 0.75;
 /** The CSS custom property set on `<html>` while a bar floats: the tallest floating bar's height. BackToTop and the toast stack sit above it. */
 export const FLOATING_SAVE_HEIGHT_VAR = "--seq-floating-save-h";
 
+/** On every `FloatingSaveBar`, floating or not: a notice that arrives must not hide what is in it (./toast/dock-room). */
+export const SAVE_ROW_ATTR = "data-save-row";
+
 /**
  * Whether a save row has something to float for: unsaved edits, a save in
  * flight (the outcome then appears where the user is), or a refused save's
