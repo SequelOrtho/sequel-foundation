@@ -491,6 +491,14 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 - **The script wanted to move standing sections too.** Run as it stood, it took entries out of "Releasing" and "The fleet". It gained `--keep` and `--under`; the command for this file is in the script's header. Run it that way again, with a larger `--under` once the short entries that stay have added up.
 - **An index line cut before a ruling can read as its opposite.** One ended at "neither…", short of the owner's answer. Four were lengthened by hand to carry the ruling; the check accepts a longer line, and the script never rewrites or moves one, whatever its length.
 
+## Lessons learned (Dec 2026, the top bar and Next's Link: v0.58.2)
+
+- **The bar had never shown for a `<Link>`.** Its click listener is on the document and runs after React's; Next's `<Link>` has by then prevented the default to navigate itself, and the listener took that for a cancelled click. The same on Next 14, 15 and 16 (Chromium, a small app; no script kept): not an upgrade.
+- **A click listener cannot tell "Next took it" from "a handler cancelled it".** Both are one `preventDefault` inside React's dispatch. What tells them apart is whether a navigation then begins, and only Next knows: `onRouterTransitionStart`, read from the hub's `instrumentation-client.ts`. So the pin alone changes nothing; the hub adds that one-line file.
+- **A plausible shortcut was measured and dropped.** Starting the bar and keeping it while a React transition of our own stayed pending: React finished ours in 6 ms while Next's ran on. Measure a scheduling assumption before building on it.
+- **A start needs its end in every sequel.** The first head started the bar and left it crawling for the fail-safe's 15 seconds when a pending navigation was replaced by one to the page already shown (independent review): the route never changes, so nothing ended it. A transition that leaves nowhere now ends a bar the hook started, never one a hub started beside its own fetch, until a push or replace to another page has followed the hub's start (the bar is then counted as that navigation's); and "another page" is told the way the router tells it (the query's spelling and a closing slash aside).
+- **The Home toast was never affected:** `HomeLink`'s handler runs before Next's.
+
 ## Lessons learned (Dec 2026, Sign Out waits for a save: v0.58.3)
 
 - **Ending a session on the server made an old race lose data.** A save sent a moment before Sign Out and handled after it used to go through; once the sign-out is recorded on the server it is refused, and the edit goes with the page. A box that saves as it is left always sends its save just before the click. When a release makes the server stricter, list what the browser may still have on its way.

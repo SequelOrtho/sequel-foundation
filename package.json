@@ -19,6 +19,7 @@
     "./status-tone": "./ui/status-tone.ts",
     "./first-name": "./ui/first-name.ts",
     "./landing": "./ui/landing.ts",
+    "./nav-progress": "./ui/nav-progress.ts",
     "./access": "./access/index.ts",
     "./access/policy": "./access/no-role.ts",
     "./session": "./session/index.ts",
