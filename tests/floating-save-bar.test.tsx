@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackToTop } from "../ui/BackToTop";
 import { FloatingSaveBar } from "../ui/FloatingSaveBar";
-import { FLOATING_SAVE_HEIGHT_VAR, isTextEntry, resetFloatingSaveForTests } from "../ui/floating-save";
+import { FLOATING_SAVE_HEIGHT_VAR, isTextEntry, registerFloatingSave, reserveNoticeScrollRoom, resetFloatingSaveForTests } from "../ui/floating-save";
 import { SectionSaveBar, type SaveRunner } from "../ui/SectionSave";
 import { ToastViewport } from "../ui/toast/ToastViewport";
 
@@ -505,5 +505,25 @@ describe("the observer", () => {
     hold(bar);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "x" } });
     expect(bar.getAttribute("data-floating")).toBe("true");
+  });
+});
+
+describe("a notice docked above the bars", () => {
+  it("adds to the scroll-padding with a bar and without one, never to the bars' height, and the page's own values come back", () => {
+    const root = document.createElement("div");
+    root.style.cssText = "scroll-padding-bottom: 12px; --seq-floating-save-h: 3px;";
+    const own = root.getAttribute("style");
+    const now = () => [root.style.getPropertyValue("scroll-padding-bottom"), root.style.getPropertyValue("--seq-floating-save-h")];
+    reserveNoticeScrollRoom(100, root);
+    expect(now()).toEqual(["100px", "3px"]);
+    const settle = registerFloatingSave(Symbol(), 60, root);
+    expect(now()).toEqual(["168px", "60px"]);
+    settle();
+    expect(now()).toEqual(["100px", "3px"]);
+    const again = registerFloatingSave(Symbol(), 60, root);
+    reserveNoticeScrollRoom(0, root);
+    expect(now()).toEqual(["68px", "60px"]);
+    again();
+    expect(root.getAttribute("style")).toBe(own);
   });
 });

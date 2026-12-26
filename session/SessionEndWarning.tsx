@@ -6,6 +6,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { SIGN_OUT_RESUME_GRACE_MS } from "../ui/UnreadBadge";
 import { TOAST_STACK_CLASS, useToastDock } from "../ui/toast/dock";
+import { keepDockRoom } from "../ui/toast/dock-room";
 import { allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
 import { CALLBACK_URL_FIELD, SIGN_IN_START_PATH, safeCallbackUrl } from "./policy";
 import { currentEnd, endStage, isPutAway, notePageSeconds, onEndReading, putAway, sessionEndText, untilNextStage, type EndStage } from "./session-end";
@@ -103,15 +104,25 @@ function Line({ text, onNotNow }: { text: string; onNotNow: () => void }) {
   const [asking, setAsking] = useState(false);
 
   // Focus never falls off the page: a line that goes while the focus is in it
-  // hands it back to where the person came from, or to the page's main part.
+  // hands it back to where the person came from, or to the page's main part. So
+  // does its question: closed first, because nothing behind an open modal can
+  // take the focus.
   useLayoutEffect(() => {
     const box = ref.current;
     return () => {
-      if (!box?.contains(document.activeElement)) return;
+      const question = box?.parentElement?.querySelector<HTMLDialogElement>(":scope > dialog[open]");
+      if (!question && !box?.contains(document.activeElement)) return;
+      question?.close?.();
       const to = cameFrom.current?.isConnected ? cameFrom.current : document.querySelector<HTMLElement>("main");
       if (to?.tagName === "MAIN" && !to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
       to?.focus({ preventScroll: true });
     };
+  }, [dock]);
+
+  // The line stays for up to 50 minutes and says to save: it must not hide the Save row at the page's end.
+  useLayoutEffect(() => {
+    const stack = (dock ?? ref.current)?.parentElement;
+    return stack ? keepDockRoom(stack) : undefined;
   }, [dock]);
 
   const content = (
@@ -123,7 +134,7 @@ function Line({ text, onNotNow }: { text: string; onNotNow: () => void }) {
         data-no-print
         onFocus={(e) => {
           const from = e.relatedTarget as HTMLElement | null;
-          if (from && !e.currentTarget.contains(from)) cameFrom.current = from;
+          if (from && from !== document.body && !e.currentTarget.contains(from)) cameFrom.current = from;
         }}
         // The fade with no movement in it; reduced motion turns it off.
         className="animate-seq-fade-in-delayed flex max-w-md flex-wrap items-center gap-2 rounded-md border border-brand/30 bg-white px-4 py-2 text-left text-sm text-zinc-900 shadow-lg dark:bg-zinc-900 dark:text-zinc-100"

@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionWatch, withSecondsLeft } from "../session";
 import { announceSignOut, resetSigningOutForTests } from "../session/channel";
 import { LAST_ACTIVE_KEY, REFUSED_CHECK_PARAM } from "../session/expiry";
 import { NOT_NOW_KEY, SESSION_END_KEY, currentEnd, endStage, noteAnswer, notePageSeconds, resetSessionEndForTests, untilNextStage } from "../session/session-end";
+import { resetFloatingSaveForTests } from "../ui/floating-save";
+import { DOCK_ROOM_ATTR } from "../ui/toast/dock-room";
 import { ToastViewport } from "../ui/toast/ToastViewport";
 import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 import { contrast, tailwindHex } from "./_contrast";
-import { compileClasses } from "./_tailwind";
+import { compileClasses, compileThemeCss, flattenCss } from "./_tailwind";
 
 // The line in the last hour before a sign-in's seven days are up (v0.57.0). The
 // wrong versions: a timer that sleeps with the computer; the latest end winning
@@ -71,6 +74,7 @@ afterEach(() => {
   resetSessionEndForTests();
   resetSigningOutForTests();
   resetUnsavedGuard();
+  resetFloatingSaveForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -252,6 +256,29 @@ describe("Sign In Again", () => {
   });
 });
 
+describe("the question open when the line goes", () => {
+  function Editor() {
+    const [value, setValue] = useState("");
+    useUnsavedGuard("editor", value !== "");
+    return <input aria-label="Notes" value={value} onChange={(e) => setValue(e.target.value)} />;
+  }
+  it.each([["the field the person came from", true], ["the page's main part", false]])("the focus goes to %s, and typed words stay", async (_, viaField) => {
+    render(<Editor />);
+    await open(50);
+    const notes = screen.getByLabelText<HTMLInputElement>("Notes");
+    fireEvent.change(notes, { target: { value: "typed" } });
+    if (viaField) notes.focus();
+    screen.getByRole("button", { name: "Sign In Again" }).focus();
+    await press("Sign In Again");
+    screen.getByRole("button", { name: "Keep Editing" }).focus();
+    await pass(MINUTE);
+    await otherTab(Date.now(), Date.now() + 7 * DAY * 1000);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(viaField ? notes : screen.getByRole("main"));
+    expect(notes.value).toBe("typed");
+  });
+});
+
 describe("several tabs", () => {
   it("a new sign-in in another tab takes the line away here and covers nothing", async () => {
     await open(50);
@@ -261,6 +288,23 @@ describe("several tabs", () => {
     await pass(55 * MINUTE);
     expect(over()).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("this tab hands its reading to the others: the page's own, and each later answer", async () => {
+    await open(50);
+    expect(localStorage.getItem(SESSION_END_KEY)).toBe(`${START}:${START + 50 * MINUTE}`);
+    await pass(MINUTE);
+    fetchMock.mockImplementation(async () => signedIn(7 * DAY));
+    await see("visible");
+    const handed = localStorage.getItem(SESSION_END_KEY);
+    expect(handed).toBe(`${START + MINUTE}:${START + MINUTE + 7 * DAY * 1000}`);
+    // A second tab, still on the old sign-in's page, takes it over.
+    cleanup();
+    resetSessionEndForTests();
+    localStorage.clear();
+    await open(49);
+    expect(line()).toBeTruthy();
+    await otherTab(...(handed!.split(":").map(Number) as [number, number]));
+    expect(line()).toBeNull();
   });
   it("with blocked storage, once the server is next asked", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
@@ -314,6 +358,13 @@ describe("several tabs", () => {
     expect(currentEnd(Date.now())).toBe(START + 50 * MINUTE);
     cleanup();
     await open(5); // a fresh one is not
+    expect(currentEnd(Date.now())).toBe(START + 25 * MINUTE);
+  });
+  it("a layout drawn again with a new number is dated when it is drawn, not at the page load", async () => {
+    const page = await open(50);
+    await pass(20 * MINUTE);
+    page.rerender(<><main>Page</main><SessionWatch secondsLeft={300} /><ToastViewport /></>);
+    await pass(0);
     expect(currentEnd(Date.now())).toBe(START + 25 * MINUTE);
   });
   it("a reading that can't be used is passed over: nonsense, or dated ahead of this computer's clock", async () => {
@@ -416,6 +467,108 @@ describe("with the idle warning", () => {
     expect(line()!.textContent).toContain("3:32 PM");
     expect(currentEnd(Date.now())).toBe(START + 50 * MINUTE);
   });
+  it("the answer to Stay Signed In is a reading like any other", async () => {
+    await open(50, { idleTimeoutSeconds: 600 });
+    await pass(8 * MINUTE);
+    fetchMock.mockImplementation(async () => signedIn(30 * 60)); // an older sign-in's cookie came back
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stay Signed In", hidden: true })); await vi.advanceTimersByTimeAsync(0); });
+    expect(currentEnd(Date.now())).toBe(START + 38 * MINUTE);
+  });
+});
+
+describe("the page's end while the line shows", () => {
+  const block = () => document.querySelector<HTMLElement>(`[${DOCK_ROOM_ATTR}]`);
+  const padding = () => document.documentElement.style.getPropertyValue("scroll-padding-bottom");
+  let stack = 100;
+  let grown: (() => void)[] = [];
+  let focusTop = 0;
+  const scrollBy = vi.fn();
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    [stack, grown, focusTop] = [100, [], 0];
+    scrollBy.mockReset();
+    scrollIntoView.mockReset();
+    vi.stubGlobal("scrollBy", scrollBy);
+    Element.prototype.scrollIntoView = scrollIntoView;
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { grown.push(cb); } observe() {} disconnect() { grown = []; } });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.className.includes("fixed") ? new DOMRect(500, innerHeight - 16 - stack, 400, stack) : new DOMRect(500, focusTop, 100, 40);
+    });
+  });
+  /** The page is this many pixels tall and scrolled this far. */
+  const page = (height: number, scrolled: number) => {
+    vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(height);
+    vi.stubGlobal("scrollY", scrolled);
+  };
+
+  it("room is kept for the whole stack, at the end of <body> and in the scroll-padding, and goes with the line", async () => {
+    page(5000, 0);
+    await open(50);
+    expect(block()!.parentElement).toBe(document.body);
+    expect([block()!.style.height, block()!.style.flexShrink, padding()]).toEqual(["124px", "0", "124px"]);
+    expect([block()!.getAttribute("aria-hidden"), block()!.hasAttribute("data-no-print")]).toEqual(["true", true]);
+    stack = 150; // a toast above the line
+    grown.forEach((tell) => tell());
+    expect([block()!.style.height, padding()]).toEqual(["174px", "174px"]);
+    stack = 100; // it went: the page does not sink back
+    grown.forEach((tell) => tell());
+    expect(block()!.style.height).toBe("174px");
+    expect(scrollBy).not.toHaveBeenCalled();
+    await press("Not Now");
+    expect(block()).toBeNull();
+    expect(document.documentElement.getAttribute("style") ?? "").toBe("");
+  });
+  it("nothing is kept in a hub that does not pass the seconds, nor before the last hour", async () => {
+    render(<><SessionWatch /><ToastViewport /></>);
+    await pass(0);
+    expect([block(), padding()]).toEqual([null, ""]);
+    cleanup();
+    await open(61);
+    expect([block(), padding()]).toEqual([null, ""]);
+  });
+  it("someone at the page's end keeps what was in view; elsewhere, and on a page that does not scroll, nothing moves", async () => {
+    page(5000, 5000 - innerHeight);
+    await open(50);
+    expect(scrollBy.mock.calls).toEqual([[{ top: 124, behavior: "instant" }]]);
+    cleanup();
+    scrollBy.mockReset();
+    for (const [height, scrolled] of [[5000, 1000], [innerHeight, 0]]) {
+      page(height, scrolled);
+      await open(50);
+      expect(line()).toBeTruthy();
+      cleanup();
+    }
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+  it("a focused control the line would cover is brought out; one it does not touch is left", async () => {
+    page(5000, 0);
+    render(<input aria-label="Notes" />);
+    screen.getByLabelText("Notes").focus();
+    await open(50);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await press("Not Now");
+    focusTop = innerHeight - 60;
+    await pass(40 * MINUTE);
+    expect(scrollIntoView.mock.contexts).toEqual([screen.getByLabelText("Notes")]);
+  });
+  it("on a window too short for it the scroll-padding is left alone", async () => {
+    page(5000, 0);
+    stack = innerHeight / 2;
+    await open(50);
+    expect(padding()).toBe("");
+    expect(block()).toBeTruthy();
+  });
+  it("the dock takes the pointer back from the stack, and no room while it is empty", async () => {
+    await open(61);
+    const dock = document.querySelector(".fixed")!.lastElementChild!;
+    expect(dock.parentElement!.classList).toContain("pointer-events-none");
+    expect([...dock.classList]).toEqual(["pointer-events-auto", "empty:hidden"]);
+    expect(dock.childNodes).toHaveLength(0);
+    await pass(2 * MINUTE);
+    expect(dock.contains(line())).toBe(true);
+    const rules = await compileClasses(["pointer-events-auto", "empty:hidden"]);
+    expect(rules.map(({ decls }) => decls)).toEqual(expect.arrayContaining([["pointer-events: auto"], ["display: none"]]));
+  });
 });
 
 describe("the parts", () => {
@@ -448,6 +601,11 @@ describe("the parts", () => {
     expect(fade).toEqual(["animate-seq-fade-in-delayed"]);
     const [rule] = await compileClasses(fade);
     expect(rule.decls.join()).toContain("seq-fade-in-delayed");
+    const css = await compileThemeCss(fade);
+    const frames = /@keyframes seq-fade-in-delayed\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/.exec(css)![1];
+    expect([...frames.matchAll(/([\w-]+)\s*:/g)].map((m) => m[1])).toEqual(["opacity", "opacity"]);
+    const reduced = flattenCss(css).filter(({ within, selector }) => within.some((at) => /prefers-reduced-motion:\s*reduce/.test(at)) && selector.split(/,\s*/).includes(".animate-seq-fade-in-delayed"));
+    expect(reduced.map(({ decls }) => decls)).toEqual([["animation: none"]]);
   });
   it("Not Now is kept for the tab only", async () => {
     await open(50);

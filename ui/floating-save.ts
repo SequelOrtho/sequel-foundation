@@ -102,10 +102,12 @@ export function overflowTrapsSticky(overflowX: string, overflowY: string): boole
 type Saved = { padding: string; paddingPriority: string; height: string; heightPriority: string };
 const heights = new Map<symbol, number>();
 let saved: Saved | null = null;
+// What a docked notice covers above the bars (../ui/toast/dock-room); 0 without one.
+let noticeRoom = 0;
 
 function apply(root: HTMLElement) {
   const clearance = floatingSaveClearance(heights.values());
-  if (clearance === null) {
+  if (clearance === null && noticeRoom === 0) {
     if (saved) {
       if (saved.padding) root.style.setProperty("scroll-padding-bottom", saved.padding, saved.paddingPriority);
       else root.style.removeProperty("scroll-padding-bottom");
@@ -123,8 +125,17 @@ function apply(root: HTMLElement) {
       heightPriority: root.style.getPropertyPriority(FLOATING_SAVE_HEIGHT_VAR),
     };
   }
-  root.style.setProperty("scroll-padding-bottom", `${clearance}px`);
-  root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, `${clearance - FLOATING_SAVE_CLEARANCE_PX}px`);
+  root.style.setProperty("scroll-padding-bottom", `${(clearance ?? 0) + noticeRoom}px`);
+  // The bars' own height only: the notice stands on it.
+  if (clearance !== null) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, `${clearance - FLOATING_SAVE_CLEARANCE_PX}px`);
+  else if (saved.height) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, saved.height, saved.heightPriority);
+  else root.style.removeProperty(FLOATING_SAVE_HEIGHT_VAR);
+}
+
+/** Keeps a focused control clear of a notice docked above the bars as well. 0 takes it back. */
+export function reserveNoticeScrollRoom(px: number, root: HTMLElement = document.documentElement): void {
+  noticeRoom = Math.max(0, px);
+  apply(root);
 }
 
 /** Record (or update) a floating bar's height. Returns the function that removes it. */
@@ -140,6 +151,7 @@ export function registerFloatingSave(key: symbol, height: number, root: HTMLElem
 /** Test seam: forget every registered bar without touching the root. */
 export function resetFloatingSaveForTests(): void {
   heights.clear();
+  noticeRoom = 0;
   saved = null;
 }
 
