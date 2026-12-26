@@ -33,7 +33,7 @@ export {
 } from "./floating-save";
 // Tab-close guard for any surface holding unsaved draft state. useDraftSave
 // wires it automatically; call it directly for hand-rolled dirty state.
-export { useUnsavedGuard, hasUnsavedChanges } from "./unsaved-guard";
+export { useUnsavedGuard, hasUnsavedChanges, losesUnsavedChanges } from "./unsaved-guard";
 // The in-app half of that guard: a link inside the app, or the browser's Back
 // button, asks before unsaved edits are left (DESIGN-CONVENTIONS §3).
 export { UnsavedLeaveGuard, inAppLeaveHref, samePageFragment } from "./UnsavedLeaveGuard";

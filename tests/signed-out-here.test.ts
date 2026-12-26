@@ -67,6 +67,7 @@ describe("a refused session this browser signed out of itself is a Sign Out, not
     const mark = `sequel.signed-out-at=${NOW - 60_000}`;
     expect(await landsOn(`authjs.session-token=${seal({ signedInAt: NOW - 50_000, signedOutSeen: NOW - 60_000 })}; ${mark}`)).toBe(ENDED);
     expect(await landsOn(`authjs.session-token=not-one; ${mark}`)).toBe(ENDED);
+    expect(await landsOn(`authjs.session-token=${seal({ signedInAt: NOW - 120_000 }, "another-secret")}; ${mark}`), "sealed with another secret").toBe(ENDED);
     expect(await landsOn(mark), "no session at all").toBe(PLAIN);
   });
 });

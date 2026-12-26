@@ -288,10 +288,24 @@ describe("endedSessionIssues", () => {
       ["was silent: none, beside a string that names a call with long ones", { [path]: store("", 'const failed = "the $transaction(rows, { maxWait: 60_000, timeout: 60_000 }) failed";') }, owns],
       ["was silent: a client's short one under a quoted key", { [path]: store(""), "lib/db.ts": 'new PrismaClient({ adapter, "transactionOptions": { maxWait: 10_000, timeout: 3000 } });' }, "timeout is 3000 ms"],
       ["was silent: none, beside a string that names a client's long ones", { [path]: store(""), "lib/db.ts": 'export const note = "transactionOptions: { maxWait: 60_000, timeout: 60_000 }";' }, owns],
+      ["gave 5000 for a number that is 2560 in base eight", { [path]: store("{ maxWait: 10_000, timeout: 05000 }") }, "timeout is 2560 ms"],
       ["gave Prisma's own: short ones after a pattern that follows if (…)", { [path]: raw(afterIf, short) }, said],
       ["gave Prisma's own: short ones between two divisions after TypeScript's !", { [path]: store("{ half: total! / 2, maxWait: 3000, timeout: 4000, third: total! / 3 }") }, said],
       ["gave Prisma's own: short ones between two divisions after .in and .of", { [path]: store("{ half: r.in / 2, maxWait: 3000, timeout: 4000, third: r.of / 3 }") }, said],
     ])("reported, and the reader of v0.57.1 %s", async (_name, files, words) => {
+      const [issue, ...rest] = await endedSessionIssues(hub({ files }));
+      expect(rest).toEqual([]);
+      expect(issue).toContain(`${path}: the write of an end is given up too soon (${words}).`);
+    });
+    // …and shapes it read rightly, which must still be reported.
+    it.each<[string, Record<string, string>, string]>([
+      ["a typed return on the callback, short ones", { [path]: raw("async (tx): Promise<void> => { await tx.a(1, 2); }", "{ maxWait: 1000, timeout: 1000 }") }, "maxWait is 1000 ms, timeout is 1000 ms"],
+      ["a typed return on the callback, none", { [path]: `${TYPE}export const s: EndedSessionStore = { end: (rows) => prisma.$transaction(async (tx): Promise<void> => { await tx.a(1, 2); }) };` }, owns],
+      ["a type that names $transaction in angle brackets", { [path]: raw("rows", short, 'type Tx = Pick<PrismaClient, "$transaction">;\n') }, said],
+      ["a pattern on the line after a block's closing brace", { [path]: raw("rows", short, "function plain(key: string) {\n  if (!key) {\n    return false;\n  }\n  /^[a-z]+$/.test(key) || fail(key);\n  return true;\n}\n") }, said],
+      ["the type named only in a string", { [path]: `export const kind = "an EndedSessionStore";\nexport const s = { end: (rows) => prisma.$transaction(rows, ${short}) };` }, said],
+      ["a client's short one inside a spread conditional", { [path]: store(""), "lib/db.ts": "new PrismaClient({ ...(slow ? { transactionOptions: { maxWait: 10_000, timeout: 3000 } } : {}) });" }, "timeout is 3000 ms"],
+    ])("reported, as by the reader of v0.57.1: %s", async (_name, files, words) => {
       const [issue, ...rest] = await endedSessionIssues(hub({ files }));
       expect(rest).toEqual([]);
       expect(issue).toContain(`${path}: the write of an end is given up too soon (${words}).`);
@@ -302,7 +316,6 @@ describe("endedSessionIssues", () => {
       ["long ones between two divisions after TypeScript's !", { [path]: store(`{ half: total! / 2, ${both}, third: total! / 3 }`) }],
       ["long ones between two divisions after .in and .of", { [path]: store(`{ half: r.in / 2, ${both}, third: r.of / 3 }`) }],
       ["a long one under a key written with an escape", { [path]: store("{ maxWait: 10_000, 'time\\u006fut': 15_000 }") }],
-      ["a number JavaScript reads in base eight", { [path]: store("{ maxWait: 10_000, timeout: 05000 }") }],
     ])("not reported, where the reader of v0.57.1 reported: %s", async (_name, files) => {
       await only({ files });
     });

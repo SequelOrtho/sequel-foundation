@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   SESSION_ENDED_MESSAGE,
@@ -140,6 +141,10 @@ describe("signedOutResponse", () => {
     const page = signedOutResponse(req("https://hub.example/projects"));
     const download = signedOutResponse(req("https://hub.example/api/export", { headers: { "sec-fetch-mode": "navigate" } }));
     for (const other of [action, page, download]) expect(other.headers.get("cache-control")).toBe("no-store");
+    // The value is for a 401 only. Seen in Chromium 159 (a local page, not kept): a 403
+    // with this value is shown again on Back with no request to the server after access
+    // was given back; a 401 with it, and either status with no-store, is asked for again.
+    expect(readFileSync("ADOPTING.md", "utf8")).toContain("**Only a 401: a 403 keeps `no-store`.**");
     // Nothing in the body is about anyone, and nothing lets a cache answer in the hub's place.
     for (const name of ["etag", "last-modified", "expires", "vary", "set-cookie"]) {
       expect(signedOutResponse(req("https://hub.example/api/projects")).headers.get(name)).toBeNull();

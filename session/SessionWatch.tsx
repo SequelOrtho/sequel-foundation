@@ -6,7 +6,7 @@ import { buttonClasses } from "../ui/Button";
 import { SIGN_OUT_LEAVE_MS, announceSignOut, isSigningOutHere, onSessionMessage } from "./channel";
 import { clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
-import { DISCARD_LINK_ATTR, allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
+import { DISCARD_LINK_ATTR, allowNextUnload, losesUnsavedChanges } from "../ui/unsaved-guard";
 import {
   DEFAULT_WARN_BEFORE_SECONDS,
   LAST_ACTIVE_KEY,
@@ -343,8 +343,9 @@ export function SessionWatch({
   // in-app guard's (owner 2026-12-22). Why it is harmless: the session is over,
   // so they can't be saved, and the browser would ask after the other tabs were told.
   // The words say so when that is true (v0.58.0): the edits are still behind this
-  // screen, and there is no way back to them.
-  const endedBody = hasUnsavedChanges() ? `${SIGNED_OUT_SCREEN_TEXT} ${SIGNED_OUT_UNSAVED_TEXT}` : SIGNED_OUT_SCREEN_TEXT;
+  // screen, and there is no way back to them. An editor that keeps its draft in
+  // the tab says so (useUnsavedGuard's `keepsDraft`), and is not counted.
+  const endedBody = losesUnsavedChanges() ? `${SIGNED_OUT_SCREEN_TEXT} ${SIGNED_OUT_UNSAVED_TEXT}` : SIGNED_OUT_SCREEN_TEXT;
   if (endedBy === "confirmed") {
     // Another tab or the server already ended it: the cookie is gone, so this
     // is the plain sign-in link, as in v0.28.0.

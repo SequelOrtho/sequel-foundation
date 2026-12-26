@@ -2,8 +2,12 @@
 // (testing/ended-sessions.ts, `writeLimitsRead`), each with what a reader of
 // JavaScript would say of it. One hazard a source, so a wrong answer has a name.
 
-/** What a limit comes to: milliseconds (`own`: Prisma's default, nothing written), or "unknown" where only running the code would say. */
-export type Truth = { ms: number; own: boolean } | "unknown";
+/**
+ * What a limit comes to: milliseconds (`own`: Prisma's default, nothing written), or
+ * "unknown" where only running the code would say. `doubt`: that is what is written,
+ * and something else in the source leaves room for another answer.
+ */
+export type Truth = { ms: number; own: boolean; doubt?: true } | "unknown";
 export type GeneratedStore = {
   /** The one shape in this source that a reader of text can get wrong. */
   hazard: string;
@@ -48,6 +52,14 @@ const FIRST_ARGUMENTS: [string, string][] = [
   ["a template string inside a template string", "rows.map((r) => q(`${r.ok ? `)` : `,{`}`))"],
   ["a comment with brackets", "rows.map((r) => a(r)) /* ), { timeout: 1 } */"],
   ["type arguments with a comma", "make<A, B>(rows)"],
+  ["a typed return on the callback", "async (tx): Promise<void> => { await tx.a(1, 2); }"],
+  ["a typed return with a comma in it", "async (tx): Promise<Map<A, B>> => { await tx.a(1, 2); }"],
+  ["a typed parameter", "async (tx: Tx, n: number = 1) => { await tx.a(n, 2); }"],
+  ["a type after the first argument", "rows as Row[]"],
+  ["a type after the first argument", "rows.map(a) satisfies readonly Op<Row, Key>[]"],
+  ["a comparison in the first argument", "rows.length > 0 ? rows.map(a) : []"],
+  ["a comparison in the first argument", "rows.length < 9 ? rows.map(a) : []"],
+  ["a type parameter on the callback", "async <T,>(tx: T) => { await a(tx, 2); }"],
   ["a spread for the arguments", "...args"],
 ];
 
@@ -85,13 +97,15 @@ function entryFor(limit: Limit, pick: () => number, n: number): [string, Entry][
     ["an exponent", says(`${limit}: ${n / 1000}e3`, known(n))],
     ["hex", says(`${limit}: 0x${n.toString(16)}`, known(n))],
     ["a decimal point", says(`${limit}: ${n}.0`, known(n))],
-    ["a number JavaScript reads another way", says(`${limit}: 0${n}`, "unknown")],
+    ["base eight as it used to be written", says(`${limit}: 0${n}`, known(/[89]/.test(String(n)) ? n : parseInt(String(n), 8)))],
     ["a number JavaScript reads another way", says(`${limit}: ${n}n`, "unknown")],
     ["a name", says(`${limit}: LIMIT`, "unknown")],
     ["a name", says(`${limit}: LIMITS.${limit}`, "unknown")],
     ["a shorthand", says(limit, "unknown")],
     ["a method or a getter", says(`${limit}() { return ${n}; }`, "unknown")],
     ["a method or a getter", says(`get ${limit}() { return ${n}; }`, "unknown")],
+    ["a method with a word before it, of the limit's name", says(`async ${limit}() { return ${n}; }`, "unknown")],
+    ["a method with a word before it, of the limit's name", says(`*${limit}() { yield ${n}; }`, "unknown")],
     ["a spread", { text: "...LATE", all: true }],
     ["the same key twice", says(`${limit}: ${other}, ${limit}: ${n}`, known(n))],
     ["the same key twice", says(`${limit}: ${n}, ['${limit}']: ${other}`, known(other))],
@@ -101,6 +115,9 @@ function entryFor(limit: Limit, pick: () => number, n: number): [string, Entry][
 
 /** Entries beside the limits that set neither, and try where a value ends. */
 const BESIDE: [string, string][] = [
+  ["a comparison beside it", "few: n < 9, many: n > 99"],
+  ["type arguments beside it", "made: make<A, B>(n)"],
+  ["a method with a word before it", "async later() { return 1; }, get other() { return 1; }"],
   ["plain", 'isolationLevel: "Serializable"'],
   ["a string with brackets beside it", 'label: "a, timeout: 1 }"'],
   ["a pattern beside it", "skip: /[,}]/"],
@@ -118,18 +135,23 @@ const AROUND: [string, string, string][] = [
 
 const TYPE = 'import type { EndedSessionStore } from "@sequel/foundation/session/policy";\n';
 
-/** One generated store, from its seed. */
-export function generatedStore(seed: number): GeneratedStore {
+/** One generated store, from its seed. `mixed`: any number of hazards in one source, named together. */
+export function generatedStore(seed: number, mixed = false): GeneratedStore {
   const pick = random(seed);
   const of = <T>(list: readonly T[]) => list[Math.floor(pick() * list.length)];
   const number = () => of(NUMBERS);
   const plain = <T extends [string, ...unknown[]]>(list: readonly T[]) => of(list.filter(([hazard]) => hazard === "plain"));
   let hazard = "plain";
+  /** May this source take one more hazard? */
+  const free = () => mixed || hazard === "plain";
+  const take = (name: string) => {
+    if (name !== "plain") hazard = hazard === "plain" ? name : `${hazard} + ${name}`;
+  };
   /** Takes the hazard for this source if none is taken yet; else gives a plain one. */
   const maybe = <T extends [string, ...unknown[]]>(list: readonly T[]): T => {
-    if (hazard !== "plain" || pick() < 0.5) return plain(list);
+    if (!free() || pick() < 0.5) return plain(list);
     const chosen = of(list);
-    hazard = chosen[0];
+    take(chosen[0]);
     return chosen;
   };
   const truth: { maxWait: Truth; timeout: Truth } = { maxWait: { ms: OWN.maxWait, own: true }, timeout: { ms: OWN.timeout, own: true } };
@@ -164,22 +186,26 @@ export function generatedStore(seed: number): GeneratedStore {
   let callUnknown = firstHazard === "a spread for the arguments";
   const shape = pick();
   if (shape < 0.12) options = ""; // none
-  else if (shape < 0.2 && hazard === "plain") {
-    const kind = of(["a constant for the options", "a conditional for the options", "options with something after them", "a call that is not written as one"]);
-    hazard = kind;
+  else if (shape < 0.2 && free()) {
+    const kind = of(["a constant for the options", "a conditional for the options", "options with something after them", "options an || or ?? follows", "a call that is not written as one"]);
+    take(kind);
     const made = object();
-    callUnknown = true;
-    if (kind === "a constant for the options") [more, options] = [`const LATE = ${made.text};\n`, "LATE"];
+    const wins = kind === "options an || or ?? follows";
+    callUnknown ||= !wins;
+    if (wins) {
+      options = `${made.text} ${of(["||", "??"])} LATE`; // an object always wins
+      for (const limit of LIMITS) if (made.sets[limit]) truth[limit] = made.sets[limit];
+    } else if (kind === "a constant for the options") [more, options] = [`const LATE = ${made.text};\n`, "LATE"];
     else if (kind === "a conditional for the options") options = of([`slow ? ${made.text} : ${object().text}`, `given ?? ${made.text}`, `given || ${made.text}`]);
-    else if (kind === "options with something after them") options = of([`${made.text} || LATE`, `${made.text}.late`, `Object.assign(${made.text}, LATE)`]);
+    else if (kind === "options with something after them") options = of([`${made.text}.late`, `Object.assign(${made.text}, LATE)`, `${made.text} && LATE`]);
     else [call, options] = [of(["prisma.$transaction?.(", "prisma.$transaction.call(prisma, ", "run("]), made.text];
     if (call === "run(") more = "const run = prisma.$transaction.bind(prisma);\n";
   } else {
     const made = object();
     options = made.text + (pick() < 0.1 ? of([" as const", " satisfies Options"]) : "");
     for (const limit of LIMITS) if (made.sets[limit]) truth[limit] = made.sets[limit];
-    if (pick() < 0.05 && hazard === "plain") {
-      hazard = "a call through a quoted name";
+    if (pick() < 0.05 && free()) {
+      take("a call through a quoted name");
       call = 'prisma["$transaction"](';
     }
   }
@@ -190,56 +216,86 @@ export function generatedStore(seed: number): GeneratedStore {
   if (client < 0.3) {
     const made = object();
     let text = `transactionOptions: ${made.text}`;
-    let read = true;
-    if (pick() < 0.4 && hazard === "plain") {
-      const [name, written, counts] = of<[string, string, boolean]>([
+    let read: boolean | "doubt" = true;
+    let whole = "";
+    if (pick() < 0.5 && free()) {
+      const [name, written, counts, all] = of<[string, string, boolean | "doubt", string?]>([
         ["a client's options under a quoted key", `"transactionOptions": ${made.text}`, true],
         ["a client's options under a quoted key", `['transactionOptions']: ${made.text}`, true],
         ["a client's options by name", "transactionOptions", false],
         ["a client's options by name", "transactionOptions: OPTIONS", false],
-        ["a client's options with something after them", `transactionOptions: ${made.text} || OPTIONS`, false],
-        ["a client's options with something after them", `transactionOptions: slow ? ${made.text} : OPTIONS`, false],
+        ["a client's options an || follows", `transactionOptions: ${made.text} || OPTIONS`, "doubt"],
+        ["a client's options in a conditional", `transactionOptions: slow ? ${made.text} : OPTIONS`, false],
+        ["a client's options inside a spread conditional", "", "doubt", `export const prisma = new PrismaClient({ adapter, ...(slow ? { transactionOptions: ${made.text} } : {}) });\n`],
+        ["a client's options with a spread after them", `transactionOptions: ${made.text}, ...overrides`, "doubt"],
+        ["a client's options with a worked-out key after them", `transactionOptions: ${made.text}, [key]: other`, "doubt"],
+        ["a client's options no client is handed", "", "doubt", `export const options = { transactionOptions: ${made.text} };\n`],
+        ["a client's options handed to a helper", "", "doubt", `export const prisma = makeClient({ transactionOptions: ${made.text} });\n`],
+        ["a client's options with a spread before them", `...defaults, transactionOptions: ${made.text}`, true],
+        ["a client made by a longer name", "", true, `export const prisma = new Prisma.PrismaClient({ adapter, transactionOptions: ${made.text} }).$extends(more);\n`],
       ]);
-      [hazard, text, read] = [name, written, counts];
+      take(name);
+      [text, read, whole] = [written, counts, all ?? ""];
     }
-    others.push({ path: "lib/db.ts", source: `export const prisma = new PrismaClient({ adapter, ${text} });\n` });
+    others.push({ path: "lib/db.ts", source: whole || `export const prisma = new PrismaClient({ adapter, ${text} });\n` });
     for (const limit of LIMITS) {
       const now = truth[limit];
-      if (now !== "unknown" && now.own) truth[limit] = read ? (made.sets[limit] ?? now) : "unknown";
+      if (now === "unknown" || !now.own) continue;
+      const theirs = made.sets[limit] ?? now;
+      truth[limit] = read === false ? "unknown" : read === "doubt" && theirs !== "unknown" ? { ...theirs, doubt: true } : theirs;
     }
-  } else if (client < 0.4 && hazard === "plain") {
+  } else if (client < 0.4 && free()) {
     // Text that names a client's options and is not one.
     const [name, path, source] = of<[string, string, string]>([
       ["a client's options named in a comment or a string", "lib/db.ts", "// transactionOptions: { timeout: 60_000, maxWait: 60_000 }\nexport const note = \"transactionOptions: { timeout: 60_000 }\";\n"],
       ["a type for a client's options", "lib/generated/client.ts", "export interface Options {\n  transactionOptions?: {\n    maxWait?: number\n    timeout?: number\n  }\n}\n"],
     ]);
-    hazard = name;
+    take(name);
     others.push({ path, source });
   }
 
   // Around the call, in the store's own file.
   let after = "";
-  if (pick() < 0.25 && hazard === "plain") {
-    const [name, before, behind] = of<[string, string, string]>([
+  let last = "";
+  if (pick() < 0.25 && free()) {
+    const [name, before, behind, unsure] = of<[string, string, string, true?]>([
       ["another timeout in the file", "fetch(url, { timeout: 60_000, maxWait: 60_000 });\n", ""],
       ["another timeout in the file", "", "\nfetch(url, { timeout: 1, maxWait: 1 });"],
       ["a $transaction named in a string or a comment", 'const failed = "the $transaction(rows, { timeout: 60_000, maxWait: 60_000 }) failed";\n', ""],
       ["a $transaction named in a string or a comment", "// prisma.$transaction(rows, { timeout: 60_000, maxWait: 60_000 })\n", ""],
       ["a template string with a comment opener, on the call's line", "", ""],
       ["a pattern with a quote before the call", "const quoted = /[\"']/; ", ""],
+      ["a type that names $transaction in a string", 'type Tx = Pick<PrismaClient, "$transaction">;\n', ""],
+      ["a type that names $transaction in a string", 'type Tx = Parameters<PrismaClient["$transaction"]>[1];\n', "", true],
+      ["a pattern on the line after a block", "function plain(key: string): boolean {\n  if (!key) {\n    return false;\n  }\n  /^[a-z]+$/.test(key) || fail(key);\n  return true;\n}\n", ""],
+      ["a pattern after while (…) and for (…)", "function skip(keys: string[]) { let i = 0; while (i < keys.length) /^#/.test(keys[i++]); for (const key of keys) /[)}]/.test(key); }\n", ""],
+      ["a division after an object and after a block", "const half = { n: 2 }.n / 2;\nfunction third(n: number) { if (n) { n++; }\n  return n / 3; }\n", ""],
+      ["types, interfaces and generics in the file", "type Options = { maxWait: number; timeout: number };\ninterface Row<K extends string = string> { key: K; endedAt: Date }\nexport function first<T, U = T[]>(all: U, pick: (u: U) => T): T { return pick(all); }\n", ""],
+      ["a $transaction named and not called, beside the call", "const run = prisma.$transaction.bind(prisma);\n", "", true],
+      ["a $transaction named in a string of its own, beside the call", 'const name = "$transaction";\n', "", true],
+      ["the type named only in a string", "", ""],
+      ["an empty comment before the call", "/**/ ", ""],
     ]);
-    hazard = name;
+    take((last = name));
     more += before;
     after = behind;
+    // A mention that may be a call nobody can follow: what is written stands, with a doubt.
+    if (unsure) for (const limit of LIMITS) if (truth[limit] !== "unknown") truth[limit] = { ...(truth[limit] as { ms: number; own: boolean }), doubt: true };
   }
-  const lead = hazard === "a template string with a comment opener, on the call's line" ? "q(`http://x`), " : "";
+  const lead = last === "a template string with a comment opener, on the call's line" && firstHazard !== "a spread for the arguments" ? "q(`http://x`), " : "";
   const line = pick() < 0.3 ? "\n    " : " ";
-  const source = `${TYPE}${more}export const endedSessionStore: EndedSessionStore = { end: (rows) =>${line}${call}${lead ? `[${lead}` : ""}${first}${lead ? "]" : ""}${options ? `,${line}${options}` : ""}${pick() < 0.2 ? "," : ""}) };${after}\n`;
+  const type = last === "the type named only in a string" ? 'export const kind = "an EndedSessionStore";\n' : TYPE;
+  const named = last === "the type named only in a string" ? "" : ": EndedSessionStore";
+  const source = `${type}${more}export const endedSessionStore${named} = { end: (rows) =>${line}${call}${lead ? `[${lead}` : ""}${first}${lead ? "]" : ""}${options ? `,${line}${options}` : ""}${pick() < 0.2 ? "," : ""}) };${after}\n`;
   return { hazard, files: [{ path: STORE_PATH, source }, ...others], truth };
 }
 
-/** What the check must say of a limit, where it says anything: the verdict and the number it names. */
+/**
+ * What the check must say of a limit, where it says anything: the verdict and
+ * the number it names. Null where it may say nothing else than "not read":
+ * what can't be known, and "enough" where there is a doubt.
+ */
 export function expected(limit: Limit, truth: Truth): { verdict: "too short" | "enough"; said: string } | null {
-  if (truth === "unknown") return null;
+  if (truth === "unknown" || (truth.doubt && truth.ms > 5000)) return null;
   return { verdict: truth.ms <= 5000 ? "too short" : "enough", said: truth.own ? `Prisma's own ${OWN[limit]}` : String(truth.ms) };
 }

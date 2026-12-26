@@ -129,7 +129,7 @@ describe("the registry: what the root carries in each combination, and where tha
 // bottom, or is on the list below with its reason. Class constants are followed
 // through `${NAME}`, so a token moved into a constant is still read.
 
-const SCANNED = ["ui", "session", "assistant", "alerts"];
+const SCANNED = ["ui", "session", "assistant", "alerts", "access", "brand", "theme"];
 
 /** Left alone, each with its reason. `token` is the foot token as written in the source. */
 const ALLOWED: { file: string; token: string; why: string }[] = [

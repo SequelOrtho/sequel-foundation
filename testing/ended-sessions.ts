@@ -30,14 +30,16 @@
 // What `secondsLeft` is given is taken at its word too.
 //
 // It also reads the two limits of a Prisma store's write (`maxWait`, `timeout`)
-// in the file that names `EndedSessionStore`, and reports only what is certain:
-// every `$transaction` there leaves one out, or writes it as a plain number that
-// is too short. Where a call leaves one out, the client's `transactionOptions`
-// count. Anything else is not read, and is not reported here: a sum, a
-// conditional, a constant's name, a shorthand, a spread, a key that is worked
-// out, a getter, a file that can't be told apart into code, strings and patterns
-// with certainty. `writeLimitsNotRead` lists those, so that "nothing reported" is
-// not taken for "read and long enough". ADOPTING.md step 7 lists what that misses.
+// in the file that names `EndedSessionStore`, and reports what is written out
+// too short: every `$transaction` there leaves one out, or writes it as a plain
+// number of five seconds or less. Where a call leaves one out, the clients'
+// `transactionOptions` count. Anything else is not read, and is not reported
+// here: a sum, a conditional, a constant's name, a shorthand, a spread or a
+// worked-out key before the limit, a getter, a file that can't be told apart
+// into code, strings and patterns with certainty. `writeLimitsNotRead` lists
+// those, and every limit that reads as long enough while something in the
+// source leaves room for another answer, so that "nothing reported" is not
+// taken for "read and long enough". ADOPTING.md step 7 lists what that misses.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
 import { END_PERSON_WRITE_LIMIT_MS, LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
@@ -296,36 +298,50 @@ function setUpsIn(source: string): number {
 //
 // The file is read token by token: comments, strings, template strings and
 // regular expressions are told apart first, so a bracket, a comma or a name
-// inside one is never taken for the code's. Where that reading is not certain
-// the answer is "not read", never a guess.
+// inside one is never taken for the code's. Two rules hold what is said:
+// "too short" is said of what is written out, as before; "enough" only where
+// nothing in the source leaves room for another answer. The rest is "not read".
 
-type Token = { kind: "word" | "number" | "string" | "template" | "pattern" | "mark"; text: string; partner?: number; heads?: boolean };
+type Token = {
+  kind: "word" | "number" | "string" | "template" | "pattern" | "mark";
+  text: string;
+  /** A bracket's other half. */
+  partner?: number;
+  /** A closing bracket: what a slash after it is. True divides, false starts a pattern, null is not known. */
+  value?: boolean | null;
+  /** A template string: the code of each `${…}` in it. */
+  inner?: Token[][];
+};
 
 /** Words a regular expression may follow; after any other word a slash divides. */
-const BEFORE_PATTERN = new Set(["return", "typeof", "case", "in", "instanceof", "void", "delete", "throw", "new", "else", "do"]);
-/** Words that are also plain names, so a slash after one could be either. */
-const EITHER_WAY = new Set(["of", "await", "yield"]);
+const BEFORE_PATTERN = new Set(["return", "typeof", "case", "in", "instanceof", "void", "delete", "throw", "else", "do", "await", "yield"]);
+/** Words an object may follow, where a block may not. */
+const BEFORE_OBJECT = new Set(["return", "typeof", "case", "in", "instanceof", "void", "delete", "throw", "await", "yield", "of"]);
 const NUMBER = /(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)n?/y;
-/** A number JavaScript reads exactly as written: not `010`, not `10n`, no stray underscore. */
-const PLAIN_NUMBER =
-  /^(?:0[xX][\da-fA-F]+(?:_[\da-fA-F]+)*|0[oO][0-7]+(?:_[0-7]+)*|0[bB][01]+(?:_[01]+)*|(?:(?:0|[1-9]\d*(?:_\d+)*)(?:\.(?:\d+(?:_\d+)*)?)?|\.\d+(?:_\d+)*)(?:[eE][+-]?\d+(?:_\d+)*)?)$/;
 const WORD = /[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*/uy;
 const PATTERN = /\/(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\\[\n])+\/[\p{ID_Continue}$]*/uy;
 const OPENERS = "([{";
 const CLOSERS = ")]}";
+/** Marks of more than one character that must not be read as their parts: `=>` and `>=` close no type arguments, `<<` opens none. */
+const MARKS = ["...", "++", "--", "=>", ">=", "<<"];
 
-/** The end of the template string that opens at `from`, or -1. */
-function templateEnd(source: string, from: number): number {
+const isMark = (token: Token | undefined, ...texts: string[]) => token?.kind === "mark" && texts.includes(token.text);
+const isWord = (token: Token | undefined, ...texts: string[]) => token?.kind === "word" && texts.includes(token.text);
+
+/** The end of the template string that opens at `from` and the code inside it, or null. */
+function templateAt(source: string, from: number): { end: number; inner: Token[][] } | null {
+  const inner: Token[][] = [];
   for (let i = from + 1; i < source.length; i++) {
     if (source[i] === "\\") i++;
-    else if (source[i] === "`") return i;
+    else if (source[i] === "`") return { end: i, inner };
     else if (source[i] === "$" && source[i + 1] === "{") {
-      const inner = tokensOf(source, i + 2, true);
-      if (inner === null) return -1;
-      i = inner.end;
+      const code = tokensOf(source, i + 2, true);
+      if (!code) return null;
+      inner.push(code.tokens);
+      i = code.end;
     }
   }
-  return -1;
+  return null;
 }
 
 /** Source as tokens, each bracket with its partner; null where it can't be read with certainty. `inTemplate` stops at the brace that ends a `${`. */
@@ -336,13 +352,32 @@ function tokensOf(source: string, from = 0, inTemplate = false): { tokens: Token
   const endsValue = (at: number): boolean | null => {
     const token = tokens[at];
     if (!token) return false;
-    if (token.kind === "word") return tokens[at - 1]?.text === "." ? true : BEFORE_PATTERN.has(token.text) ? false : EITHER_WAY.has(token.text) ? null : true;
+    if (token.kind === "word") {
+      if (isMark(tokens[at - 1], ".")) return true; // a property, whatever its name
+      // `of` is a word of its own only between a name and what is looped over.
+      if (token.text === "of") return !(tokens[at - 1]?.kind === "word" || isMark(tokens[at - 1], "]", "}"));
+      return !BEFORE_PATTERN.has(token.text);
+    }
     if (token.kind !== "mark") return true;
-    if (token.text === ")") return !token.heads; // after `if (…)` a statement starts
-    if (token.text === "]" || token.text === "++" || token.text === "--") return true;
-    if (token.text === "}") return null; // the end of a block, or of an object
+    if (CLOSERS.includes(token.text)) return token.value!;
     if (token.text === "!") return endsValue(at - 1); // after a value it is TypeScript's `!`, and the value goes on
-    return false;
+    return token.text === "++" || token.text === "--";
+  };
+  /** What a slash after the closing bracket whose partner is at `partner` is. */
+  const afterClosing = (text: string, partner: number): boolean | null => {
+    const before = tokens[partner - 1];
+    if (text === "]") return true;
+    // After `if (…)` a statement starts.
+    if (text === ")") return !(isWord(before, "if", "while", "for", "with") && !isMark(tokens[partner - 2], "."));
+    // A block's end starts a statement; an object's end is a value. A block follows `)`, `=>`, the end of a statement, or a word that is no operator.
+    if (!before || isMark(before, ")", "=>", ";", "{", "}")) return false;
+    if (before.kind === "word") return BEFORE_OBJECT.has(before.text);
+    if (!isMark(before, ":")) return true;
+    // After `:`: the block of a `case`, an object or a type (a value either way), or a labelled block, which reads like an object's first key.
+    let at = partner - 2;
+    while (at >= 0 && !isMark(tokens[at], ";", "{", "}", "(", "[") && !isWord(tokens[at], "case", "default")) at = (tokens[at].partner ?? at) - 1;
+    if (isWord(tokens[at], "case", "default")) return false;
+    return at === partner - 3 && tokens[partner - 2].kind === "word" ? null : true;
   };
   let i = from;
   while (i < source.length) {
@@ -350,10 +385,10 @@ function tokensOf(source: string, from = 0, inTemplate = false): { tokens: Token
     if (/\s/.test(char)) i++;
     else if (char === "/" && source[i + 1] === "/") {
       const end = source.indexOf("\n", i);
-      i = end < 0 ? source.length : end;
+      i = end === -1 ? source.length : end;
     } else if (char === "/" && source[i + 1] === "*") {
       const end = source.indexOf("*/", i + 2);
-      if (end < 0) return null;
+      if (end === -1) return null;
       i = end + 2;
     } else if (char === '"' || char === "'") {
       let end = i + 1;
@@ -362,28 +397,27 @@ function tokensOf(source: string, from = 0, inTemplate = false): { tokens: Token
       tokens.push({ kind: "string", text: source.slice(i, end + 1) });
       i = end + 1;
     } else if (char === "`") {
-      const end = templateEnd(source, i);
-      if (end < 0) return null;
-      tokens.push({ kind: "template", text: source.slice(i, end + 1) });
-      i = end + 1;
+      const template = templateAt(source, i);
+      if (!template) return null;
+      tokens.push({ kind: "template", text: source.slice(i, template.end + 1), inner: template.inner });
+      i = template.end + 1;
     } else if (char === "/") {
       const divides = endsValue(tokens.length - 1);
       PATTERN.lastIndex = i;
       const pattern = divides === false ? PATTERN.exec(source) : null;
-      if (divides === null || (!divides && !pattern)) return null;
+      if (!divides && !pattern) return null;
       tokens.push(pattern ? { kind: "pattern", text: pattern[0] } : { kind: "mark", text: "/" });
       i += pattern ? pattern[0].length : 1;
     } else if ((char >= "0" && char <= "9") || (char === "." && /\d/.test(source[i + 1] ?? ""))) {
       NUMBER.lastIndex = i;
-      const text = NUMBER.exec(source)?.[0];
-      if (!text) return null;
+      const text = NUMBER.exec(source)![0];
       tokens.push({ kind: "number", text });
       i += text.length;
     } else if (((WORD.lastIndex = i), WORD.test(source))) {
       tokens.push({ kind: "word", text: source.slice(i, WORD.lastIndex) });
       i = WORD.lastIndex;
     } else {
-      const text = ["...", "++", "--", "=>"].find((mark) => source.startsWith(mark, i)) ?? char;
+      const text = MARKS.find((mark) => source.startsWith(mark, i)) ?? char;
       if (inTemplate && text === "}" && !open.length) return { tokens, end: i };
       const token: Token = { kind: "mark", text };
       if (OPENERS.includes(text)) open.push(tokens.length);
@@ -392,35 +426,80 @@ function tokensOf(source: string, from = 0, inTemplate = false): { tokens: Token
         if (partner === undefined || OPENERS.indexOf(tokens[partner].text) !== CLOSERS.indexOf(text)) return null;
         token.partner = partner;
         tokens[partner].partner = tokens.length;
-        token.heads = text === ")" && ["if", "while", "for", "with"].includes(tokens[partner - 1]?.text) && tokens[partner - 2]?.text !== ".";
+        token.value = afterClosing(text, partner);
       }
       tokens.push(token);
       i += text.length;
     }
   }
-  return inTemplate || open.length ? null : { tokens, end: i };
+  return open.length ? null : { tokens, end: i };
 }
 
-const isMark = (token: Token | undefined, text: string) => token?.kind === "mark" && token.text === text;
-/** What a quoted key says, when it says it plainly. */
-const plainString = (token: Token | undefined) => (token?.kind === "string" && !token.text.includes("\\") ? token.text.slice(1, -1) : null);
-/** A template string that runs code: a name inside it may be a call. */
-const runsCode = (token: Token, name: string) => token.kind === "template" && token.text.includes("${") && token.text.includes(name);
+/** What a quoted string says; null for what is no string, and where an escape in it is not one of the plain ones. */
+function stringValue(token: Token | undefined): string | null {
+  if (token?.kind !== "string") return null;
+  let plain = true;
+  const value = token.text.slice(1, -1).replace(/\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|\r?\n|[^])/g, (_all, escape: string) => {
+    if (/^[\r\n]/.test(escape)) return ""; // the string goes on, on the next line
+    const code = /^[ux]./.test(escape) ? parseInt(escape.replace(/^u\{?|^x|\}$/g, ""), 16) : NaN;
+    if (code <= 0x10ffff) return String.fromCodePoint(code);
+    if (/[\dux]/.test(escape)) plain = false; // `\0`, an old octal escape, a broken `\u`, or a character past the last one
+    return { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v" }[escape] ?? escape;
+  });
+  return plain ? value : null;
+}
 
-/** The tokens between the bracket at `open` and its partner, split at the commas of that level; null where a mark of that level shows it is not a plain list. */
-function partsAt(tokens: readonly Token[], open: number, notPlain: RegExp): Token[][] | null {
+/** A number as JavaScript reads it, or null where it is not one plain number. Underscores are taken out wherever they stand, as before. */
+function numberValue(value: readonly Token[]): number | null {
+  if (value.length !== 1 || value[0].kind !== "number") return null;
+  const text = value[0].text.replaceAll("_", "");
+  const number = /^0[0-7]+$/.test(text) ? parseInt(text, 8) : Number(text); // `010` is eight, as it was before `0o10`; `10n` is no number
+  return Number.isFinite(number) ? number : null;
+}
+
+/** The places of the tokens between the bracket at `open` and its partner, at that level: a bracket inside stands for all it holds. */
+function ownTokens(tokens: readonly Token[], open: number): number[] {
+  const own: number[] = [];
+  for (let i = open + 1; i < tokens[open].partner!; i = (tokens[i].partner ?? i) + 1) own.push(i);
+  return own;
+}
+
+/**
+ * The tokens between the bracket at `open` and its partner, split at the commas
+ * of that level; null where it can't be told which commas those are. A comma
+ * between `<` and `>` belongs to type arguments where what stands between could
+ * be types and TypeScript would read them as such (by what follows the `>`),
+ * and to the list otherwise.
+ */
+function partsAt(tokens: readonly Token[], open: number): Token[][] | null {
   const parts: Token[][] = [[]];
-  for (let i = open + 1; i < tokens[open].partner!; i++) {
+  /** Open `<`s of this level; for the outermost, how many parts there were when it opened, and whether what stands inside could be types. */
+  let angles = 0;
+  let partsBefore = 0;
+  let types = true;
+  for (const i of ownTokens(tokens, open)) {
     const token = tokens[i];
-    if (token.kind === "mark" && notPlain.test(token.text)) return null;
-    if (isMark(token, ",")) parts.push([]);
-    else if (token.partner !== undefined && token.partner > i) {
-      parts[parts.length - 1].push(...tokens.slice(i, token.partner + 1));
-      i = token.partner;
-    } else parts[parts.length - 1].push(token);
+    if (isMark(token, ";")) return null; // a type's, or a block's: no list
+    if (isMark(token, ",")) {
+      parts.push([]);
+      continue;
+    }
+    parts[parts.length - 1].push(...tokens.slice(i, (token.partner ?? i) + 1));
+    if (isMark(token, "<") && angles++ === 0) [partsBefore, types] = [parts.length, true];
+    else if (token.kind === "mark" && token.partner === undefined && !["<", ">", ".", "|", "&", "?", ":", "=>", "-"].includes(token.text)) types = false;
+    if (!isMark(token, ">") || !angles || --angles > 0 || parts.length === partsBefore || !types) continue;
+    // Commas since the `<`, and types between them: the type arguments', or two comparisons'?
+    const next = tokens[i + 1];
+    const closesTypes =
+      i + 1 === tokens[open].partner ||
+      isMark(next, "(", ",", "=>", ".", ":", "|", "&", "?", "{") ||
+      (isMark(next, "[") && next.partner === i + 2) || // `Type<A, B>[]`
+      isWord(next, "as", "satisfies", "implements", "in", "instanceof");
+    if (closesTypes) parts.splice(partsBefore - 1, Infinity, parts.slice(partsBefore - 1).flat());
+    else if (!["word", "number", "string", "pattern"].includes(next.kind) && !isMark(next, "!", "-", "+", "~")) return null;
   }
-  if (!parts[parts.length - 1].length) parts.pop(); // a trailing comma
-  return parts.some((part) => !part.length) ? null : parts;
+  if (!parts[parts.length - 1].length) parts.pop(); // a trailing comma, or nothing at all
+  return parts;
 }
 
 const WRITE_LIMITS = ["maxWait", "timeout"] as const;
@@ -428,87 +507,123 @@ export type WriteLimit = (typeof WRITE_LIMITS)[number];
 const PRISMAS_OWN = { maxWait: 2000, timeout: 5000 } as const;
 /** A limit as written: its number, "left out", or why it was not read. */
 type Written = number | "left out" | { why: string };
-type Limits = Record<WriteLimit, Written>;
+/** `byName`: of a call by a quoted name, which the reader before this one did not see. */
+type Limits = Record<WriteLimit, Written> & { byName?: boolean };
 const both = (written: Written): Limits => ({ maxWait: written, timeout: written });
 const notRead = (why: string): Limits => both({ why });
+/** What was read of one kind of thing in a file, and what leaves room for another answer than the one read. */
+type Found = { limits: Limits[]; doubts: string[] };
 
-/** After an object's closing brace, `as const` or a type changes nothing; anything else may. */
-const onlyAType = (rest: readonly Token[]) =>
-  !rest.length || (rest.length > 1 && rest[0].kind === "word" && /^(?:as|satisfies)$/.test(rest[0].text) && rest.slice(1).every((token) => token.kind === "word" || /^[.<>[\]]$/.test(token.text)));
+/** After an object's closing brace, from `from` up to `to`: nothing, a type, or `||` and `??`, which an object always wins. Anything else may change it. */
+function keepsTheObject(tokens: readonly Token[], from: number, to: number): boolean {
+  if (from === to || (isMark(tokens[from], "|") && isMark(tokens[from + 1], "|")) || (isMark(tokens[from], "?") && isMark(tokens[from + 1], "?"))) return true;
+  if (!isWord(tokens[from], "as", "satisfies")) return false;
+  // A type, as far as it goes: names, literals, brackets and what joins types. `&&` joins values.
+  for (let i = from + 1; i < to; i = (tokens[i].partner ?? i) + 1) {
+    if (tokens[i].kind === "mark" && tokens[i].partner === undefined && (!isMark(tokens[i], ".", "<", ">", "|", "&") || (isMark(tokens[i], "&") && isMark(tokens[i + 1], "&")))) return false;
+  }
+  return true;
+}
+
+/** The key a part of an object sets and the value it gives it: null for a key that could be any name, no value for one that is not `key: value`. */
+function entryOf(part: readonly Token[]): { key: string; value?: Token[] } | null {
+  let at = 0;
+  // `async name() {}`, `*name() {}`, `get name() {}`: a word before the key, where a key follows it.
+  while ((isMark(part[at], "*") || isWord(part[at], "get", "set", "async")) && part.length > at + 1 && !isMark(part[at + 1], ":", "(")) at++;
+  const first = part[at];
+  const inBrackets = isMark(first, "[");
+  const after = inBrackets ? at + 3 : at + 1;
+  // In brackets, only a string alone is a key that can be read. A number is neither limit's name.
+  const key = inBrackets ? (isMark(part[at + 2], "]") ? stringValue(part[at + 1]) : null) : first?.kind === "word" ? first.text : first?.kind === "number" ? "" : stringValue(first);
+  // A spread, a key that is worked out: either can give any name a value. `__proto__` can give every name one.
+  if (key === null || key === "__proto__") return null;
+  return isMark(part[after], ":") ? { key, value: part.slice(after + 1) } : { key };
+}
 
 /** Each limit as written in the object that opens at `open`. */
 function limitsIn(tokens: readonly Token[], open: number): Limits {
-  // A `<` or `>` may open type arguments, whose commas are not the object's; a `;` is a type's, not an object's.
-  const parts = partsAt(tokens, open, /^[;<>]$/);
+  const parts = partsAt(tokens, open);
   if (!parts) return notRead("the options are not a plain list of keys and values");
-  const found: Record<string, Written> = {};
+  let found: Record<string, Written> = {};
+  /** What a limit is where no key names it: left out, or not known once a spread or a worked-out key may have set it. */
+  let unnamed: Written = "left out";
   for (const part of parts) {
-    const [first, second, third, fourth] = part;
-    let key: string | null = null;
-    let value: Token[] | null = null;
-    if (isMark(first, "[") && plainString(second) !== null && isMark(third, "]") && isMark(fourth, ":")) [key, value] = [plainString(second), part.slice(4)];
-    else if (isMark(second, ":") && first.kind === "word") [key, value] = [first.text, part.slice(2)];
-    else if (isMark(second, ":") && plainString(first) !== null) [key, value] = [plainString(first), part.slice(2)];
-    else if (isMark(second, ":") && first.kind === "number") [key, value] = ["", part.slice(2)];
-    else if (first.kind === "word" && (part.length === 1 || isMark(second, "("))) key = first.text; // a shorthand, or a method
-    // A spread, a key that is worked out, a getter: any of them can give any name a value.
-    if (key === null || key === "__proto__") return notRead("the options hold a spread, a getter or a key that is not written out plainly");
-    const plain = value?.length === 1 && value[0].kind === "number" && PLAIN_NUMBER.test(value[0].text) ? Number(value[0].text.replaceAll("_", "")) : NaN;
-    found[key] = Number.isFinite(plain) ? plain : { why: value ? "it is not written as one plain number" : "it is a shorthand or a method" };
-  }
-  return { maxWait: found.maxWait ?? "left out", timeout: found.timeout ?? "left out" };
-}
-
-/** The limits each `$transaction` in a store's file is given: one entry a call, or a mention that may be one. */
-function callsIn(tokens: readonly Token[]): Limits[] {
-  return tokens.flatMap((token, at): Limits[] => {
-    if (runsCode(token, "$transaction")) return [notRead("a $transaction is named inside a template string")];
-    let open = at + 1;
-    if (plainString(token) === "$transaction") {
-      if (!isMark(tokens[at - 1], "[") || !isMark(tokens[open++], "]")) return [notRead("a $transaction is named, not called")]; // prisma["$transaction"](…) is a call
-    } else if (token.kind !== "word" || token.text !== "$transaction") return [];
-    if (isMark(tokens[open], "<")) {
-      // Its type arguments, as far as the bracket that opens the call.
-      let depth = 0;
-      for (; open < tokens.length; open++) {
-        const { kind, text } = tokens[open];
-        if (kind === "mark" && !/^[<>,.[\]|&]$/.test(text)) return [notRead("a $transaction is named, not called")];
-        if (text === "<") depth++;
-        if (text === ">" && --depth === 0) break;
-      }
-      open++;
+    const entry = entryOf(part);
+    if (!entry) {
+      // It may set either limit, and a key written after it still has the last word.
+      found = {};
+      unnamed = { why: "the options hold a spread or a key that is not written out plainly" };
+      continue;
     }
-    if (!isMark(tokens[open], "(")) return [notRead("a $transaction is named, not called")];
-    const parts = partsAt(tokens, open, /^(?:[;<>]|\.\.\.)$/);
-    if (!parts) return [notRead("the call's arguments are not written out one by one")];
-    const options = parts[1];
-    if (!options) return [both("left out")];
-    const start = tokens.indexOf(options[0]);
-    if (!isMark(options[0], "{") || !onlyAType(options.slice(options[0].partner! - start + 1))) return [notRead("the options are not written out in the call")];
-    return [limitsIn(tokens, start)];
-  });
+    const number = entry.value ? numberValue(entry.value) : null;
+    found[entry.key] = number ?? { why: entry.value ? "it is not written as one plain number" : "it is a shorthand, a method or a getter" };
+  }
+  return { maxWait: found.maxWait ?? unnamed, timeout: found.timeout ?? unnamed };
 }
 
-/** The limits each `transactionOptions` in a file gives a client: one entry a mention. */
-function clientsIn(tokens: readonly Token[]): Limits[] {
-  const elsewhere = notRead("a client's transactionOptions are not written out where they are named");
-  return tokens.flatMap((token, at): Limits[] => {
-    if (runsCode(token, "transactionOptions")) return [elsewhere];
-    let key = at;
-    let next = at + 1;
-    if (plainString(token) === "transactionOptions") {
-      if (isMark(tokens[at - 1], "[") && isMark(tokens[next], "]")) [key, next] = [at - 1, next + 1];
-    } else if (token.kind !== "word" || token.text !== "transactionOptions") return [];
-    // Not `transactionOptions?:`, the type in Prisma's generated client, which a hub keeps under lib/.
-    if (isMark(tokens[next], "?")) return [];
-    const open = next + 1;
-    // A key of an object, with an object written out as its whole value.
-    if (!/^[{,]$/.test(tokens[key - 1]?.text ?? "") || tokens[key - 1].kind !== "mark" || !isMark(tokens[next], ":") || !isMark(tokens[open], "{")) return [elsewhere];
-    let end = tokens[open].partner! + 1;
-    while (end < tokens.length && !(tokens[end].kind === "mark" && /^[,})\];(]$/.test(tokens[end].text))) end++;
-    if (!/^[,}]$/.test(tokens[end]?.text ?? "") || !onlyAType(tokens.slice(tokens[open].partner! + 1, end))) return [elsewhere];
-    return [limitsIn(tokens, open)];
+/** The same search in the code of every `${…}` of the file's template strings. */
+function inTemplates(tokens: readonly Token[], search: (tokens: readonly Token[]) => Found): Found {
+  const found = tokens.flatMap((token) => (token.inner ?? []).map(search));
+  return { limits: found.flatMap(({ limits }) => limits), doubts: found.flatMap(({ doubts }) => doubts) };
+}
+
+/** The limits each `$transaction` in a store's file is given: one entry a call. A doubt is a mention that may be a call the reader can't follow. */
+function callsIn(tokens: readonly Token[]): Found {
+  const { limits, doubts } = inTemplates(tokens, callsIn);
+  tokens.forEach((token, at) => {
+    const byName = stringValue(token) === "$transaction";
+    if (!byName && !isWord(token, "$transaction")) return;
+    if (isMark(tokens[at + 1], ">")) return; // a type's argument, as in Pick<Client, "$transaction">
+    // prisma["$transaction"](…) is a call. A string anywhere else may be one, by that name.
+    if (byName && !(isMark(tokens[at - 1], "[") && isMark(tokens[at + 1], "]"))) return void doubts.push("a $transaction is named in a string, where it may be called by that name");
+    let open = byName ? at + 2 : at + 1;
+    if (isMark(tokens[open], "<")) {
+      // Its type arguments, as far as the bracket that opens the call. A round bracket among them is not followed: it may open the call.
+      let depth = 0;
+      for (; open < tokens.length && !isMark(tokens[open], "(", ")", ";"); open = (tokens[open].partner ?? open) + 1) {
+        if (isMark(tokens[open], "<")) depth++;
+        else if (isMark(tokens[open], ">") && --depth === 0) break;
+      }
+      open = isMark(tokens[open], ">") ? open + 1 : tokens.length;
+    }
+    if (!isMark(tokens[open], "(")) return void doubts.push("a $transaction is named and not called there, so it may be called another way");
+    const parts = partsAt(tokens, open);
+    const options = parts?.[1];
+    /** The options, where they are an object written out in the call and nothing after it may change it. */
+    const written = (options: Token[]) =>
+      isMark(options[0], "{") && keepsTheObject(tokens, options[0].partner! + 1, tokens.indexOf(options.at(-1)!) + 1) ? limitsIn(tokens, tokens.indexOf(options[0])) : notRead("the options are not written out in the call");
+    const read = !parts || isMark(parts[0]?.[0], "...") ? notRead("the call's arguments are not written out one by one") : options ? written(options) : both("left out");
+    limits.push({ ...read, byName });
   });
+  return { limits, doubts };
+}
+
+/** The limits each `transactionOptions` in a file gives a client: one entry a mention. A doubt is one that a client may not get as written. */
+function clientsIn(tokens: readonly Token[]): Found {
+  const { limits, doubts } = inTemplates(tokens, clientsIn);
+  tokens.forEach((token, at) => {
+    if (stringValue(token) !== "transactionOptions" && !isWord(token, "transactionOptions")) return;
+    const inBrackets = token.kind === "string" && isMark(tokens[at - 1], "[") && isMark(tokens[at + 1], "]");
+    const [key, colon] = inBrackets ? [at - 1, at + 2] : [at, at + 1];
+    const open = colon + 1;
+    // Not `transactionOptions?:`, the type in Prisma's generated client, which a hub keeps under lib/.
+    if (isMark(tokens[colon], "?")) return;
+    if (!isMark(tokens[colon], ":") || !isMark(tokens[open], "{")) return void limits.push(notRead("a client's transactionOptions are not written out where they are named"));
+    // A `;` between the braces: a type that says what the options may be, not options.
+    if (ownTokens(tokens, open).some((i) => isMark(tokens[i], ";"))) return;
+    limits.push(limitsIn(tokens, open));
+    // Certain only as a key of the object that a `new …(` is given first, kept as written, with nothing after it that could take its place.
+    let holder = key - 1;
+    while (tokens[holder] && !OPENERS.includes(tokens[holder].text)) holder = (tokens[holder].partner ?? holder) - 1;
+    const parts = isMark(tokens[holder], "{") ? partsAt(tokens, holder) : null;
+    /** The part of that object that ends with these options: where it does not, something after them may change them. */
+    const mine = parts?.find((part) => part.at(-1) === tokens[tokens[open].partner!]);
+    let made = holder - 2;
+    while (isMark(tokens[made - 1], ".")) made -= 2; // `new Prisma.Client(`
+    const given = isMark(tokens[holder - 1], "(") && isWord(tokens[made - 1], "new") && isMark(tokens[tokens[holder]?.partner! + 1], ")", ",");
+    if (!mine || !given || !parts!.slice(parts!.indexOf(mine) + 1).every(entryOf)) doubts.push("a client's transactionOptions are written where a client may not get them as they stand");
+  });
+  return { limits, doubts };
 }
 
 /** One limit of one store's write, as the check read it. */
@@ -516,7 +631,11 @@ export type WriteLimitRead = {
   /** The file that names `EndedSessionStore`. */
   path: string;
   limit: WriteLimit;
-  /** "too short" and "enough" are certain. "not read" says nothing either way. */
+  /**
+   * "too short": every `$transaction` written out in the file gets five seconds or less, as written.
+   * "enough": each gets more, and nothing in the source leaves room for another answer.
+   * "not read" says nothing either way.
+   */
   verdict: "too short" | "enough" | "not read";
   /** What was read: a number of milliseconds, or "Prisma's own 2000". Empty when not read. */
   said: string;
@@ -525,42 +644,52 @@ export type WriteLimitRead = {
 };
 
 /**
- * The two limits of each store's write, as far as the source says them with
- * certainty. `endedSessionIssues` reports the ones that are "too short"; this
- * also tells "enough" from "not read", which that list can't.
+ * The two limits of each store's write, as far as the source says them.
+ * `endedSessionIssues` reports the ones that are "too short"; this also tells
+ * "enough" from "not read", which that list can't.
  */
 export function writeLimitsRead(files: readonly SourceFile[]): WriteLimitRead[] {
   const read = files
     .map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), source }))
     .filter(({ source }) => /EndedSessionStore|transactionOptions/.test(source))
-    // In a .tsx or .jsx file the text between tags is not code, and this does not tell the two apart.
-    .map(({ path, source }) => ({ path, source, tokens: /\.[cm]?[jt]sx$/.test(path) ? null : (tokensOf(source)?.tokens ?? null) }));
-  const unsure = notRead("a file that names transactionOptions could not be read with certainty");
-  const clients = read.flatMap(({ source, tokens }) => (tokens ? clientsIn(tokens) : /\btransactionOptions\b/.test(source) ? [unsure] : []));
-  const stores = read.filter(({ source, tokens }) => (tokens ? tokens.some((token) => token.kind === "word" && token.text === "EndedSessionStore") : /\bEndedSessionStore\b/.test(source)));
+    // In a .tsx or .jsx file the text between tags is not code. One with no closing tag in it has no tags.
+    .map(({ path, source }) => ({ path, source, tokens: /\.[cm]?[jt]sx$/.test(path) && /<\/|\/>/.test(source) ? null : (tokensOf(source)?.tokens ?? null) }));
+  const unsure: Found = { limits: [notRead("a file that names transactionOptions could not be read with certainty")], doubts: [] };
+  const clients = read.map(({ source, tokens }) => (tokens ? clientsIn(tokens) : /\btransactionOptions\b/.test(source) ? unsure : { limits: [], doubts: [] }));
+  const theirs = { limits: clients.flatMap(({ limits }) => limits), doubts: clients.flatMap(({ doubts }) => doubts) };
+  // The type's name anywhere but in a comment, as before.
+  const stores = read.filter(({ source, tokens }) => (tokens ? tokens.some((token) => /\bEndedSessionStore\b/.test(token.text)) : /\bEndedSessionStore\b/.test(source)));
   return stores.flatMap(({ path, tokens }) => {
-    const calls = tokens ? callsIn(tokens) : [notRead("the file could not be read with certainty")];
+    const calls: Found = tokens ? callsIn(tokens) : { limits: [notRead("the file could not be read with certainty")], doubts: [] };
     return WRITE_LIMITS.map((limit): WriteLimitRead => {
       const short = (written: Written) => written === "left out" || (typeof written === "number" && written <= END_PERSON_WRITE_LIMIT_MS);
-      const said = calls.map((call): Written => {
+      const doubts = [...calls.doubts];
+      const each = calls.limits.map((call): Written => {
         if (call[limit] !== "left out") return call[limit];
-        // Left out of the call: the client's count, where every client says the same of it.
-        const theirs = clients.map((client) => client[limit]);
-        const unread = theirs.find((written) => typeof written === "object");
+        // Left out of the call: the clients' count, where they all say the same of it.
+        const written = theirs.limits.map((client) => client[limit]);
+        const unread = written.find((each) => typeof each === "object");
         if (unread) return unread;
-        if (theirs.every((written) => written === "left out")) return "left out";
-        const numbers = theirs.filter((written) => typeof written === "number");
-        if (numbers.length < theirs.length) return { why: "one client sets it and another leaves it out" };
+        if (written.every((each) => each === "left out")) return "left out";
+        const numbers = written.filter((each) => typeof each === "number");
+        if (numbers.length < written.length) return { why: "one client sets it and another leaves it out" };
         const longest = Math.max(...numbers);
-        return short(longest) ? longest : short(Math.min(...numbers)) ? { why: "one client gives it enough and another does not" } : Math.min(...numbers);
+        if (short(longest)) return longest;
+        doubts.push(...theirs.doubts);
+        return short(Math.min(...numbers)) ? { why: "one client gives it enough and another does not" } : Math.min(...numbers);
       });
+      // Beside a plain call, one by a quoted name counts where it is too short. Where it is not, it only takes "enough" away: it may not be the write.
+      const plain = calls.limits.some((call) => !call.byName);
+      const said = each.filter((written, at) => !plain || !calls.limits[at].byName || short(written));
+      if (said.length < each.length) doubts.push("a $transaction called by a quoted name is given another limit, or one that was not read");
       const words = (written: Written) => (written === "left out" ? `Prisma's own ${PRISMAS_OWN[limit]}` : String(written));
       const unread = said.find((written) => typeof written === "object");
-      if (!said.length) return { path, limit, verdict: "not read", said: "", why: "no $transaction is written in this file" };
-      if (unread) return { path, limit, verdict: "not read", said: "", why: unread.why };
+      const not = (why: string): WriteLimitRead => ({ path, limit, verdict: "not read", said: "", why });
+      if (!said.length) return not(doubts[0] ?? "no $transaction is written in this file");
+      if (unread) return not(unread.why);
       if (said.every(short)) return { path, limit, verdict: "too short", said: words(said[0]), why: "" };
-      if (!said.some(short)) return { path, limit, verdict: "enough", said: words(said[0]), why: "" };
-      return { path, limit, verdict: "not read", said: "", why: "one $transaction in the file is given enough and another is not" };
+      if (said.some(short)) return not("one $transaction in the file is given enough and another is not");
+      return doubts.length ? not(doubts[0]) : { path, limit, verdict: "enough", said: words(said[0]), why: "" };
     });
   });
 }

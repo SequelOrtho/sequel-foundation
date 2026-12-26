@@ -8,7 +8,7 @@ import { resetSigningOutForTests } from "../session/channel";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, UnreadBadge, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
 import { REMEMBERED_VIEW_PREFIX } from "../ui/remembered-view";
 import { UnsavedLeaveGuard } from "../ui/UnsavedLeaveGuard";
-import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
+import { hasUnsavedChanges, losesUnsavedChanges, resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 
 // A Sign Out the person takes back (v0.53.4). The wrong version: the browser's
 // "Leave site?" prompt came after the submit, so staying left the other tabs
@@ -307,6 +307,43 @@ describe("the signed-out screen says unsaved changes are lost, where that is tru
     click("Save");
     otherTabSignsOut();
     expect(await body()).toBe(WORDS);
+  });
+  // An editor that keeps what was typed and puts it back after the sign-in: "lost" would be false.
+  it("an editor that keeps its draft is not counted, and still asks before the page is left", async () => {
+    function Kept({ other = false }: { other?: boolean }) {
+      useUnsavedGuard("test:kept", true, { keepsDraft: true });
+      useUnsavedGuard("test:other", other);
+      return <SessionWatch sessionUrl={null} />;
+    }
+    render(<Kept />);
+    expect(hasUnsavedChanges()).toBe(true);
+    expect(losesUnsavedChanges()).toBe(false);
+    expect(browserAsks()).toBe(true);
+    otherTabSignsOut();
+    expect(await body()).toBe(WORDS);
+    // Another editor on the same page that keeps nothing: the sentence is true again.
+    cleanup();
+    FakeChannel.all.clear();
+    stopOtherTab = onSessionMessage(otherTab);
+    render(<Kept other />);
+    expect(losesUnsavedChanges()).toBe(true);
+    otherTabSignsOut();
+    expect(await body()).toBe(`${WORDS} ${LOST}`);
+  });
+  it("an editor that stops keeping its draft, or goes away, is counted as it should be", () => {
+    function Editor({ keepsDraft, dirty = true }: { keepsDraft: boolean; dirty?: boolean }) {
+      useUnsavedGuard("test:editor", dirty, { keepsDraft });
+      return null;
+    }
+    const { rerender, unmount } = render(<Editor keepsDraft />);
+    expect(losesUnsavedChanges()).toBe(false);
+    rerender(<Editor keepsDraft={false} />);
+    expect(losesUnsavedChanges()).toBe(true);
+    rerender(<Editor keepsDraft dirty={false} />);
+    expect([hasUnsavedChanges(), losesUnsavedChanges()]).toEqual([false, false]);
+    rerender(<Editor keepsDraft={false} />);
+    unmount();
+    expect([hasUnsavedChanges(), losesUnsavedChanges()]).toEqual([false, false]);
   });
   it("the idle countdown's screen says the same", async () => {
     vi.useFakeTimers();

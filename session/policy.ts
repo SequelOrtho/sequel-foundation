@@ -136,9 +136,15 @@ const NO_STORE = "no-store";
  * "no-store"). A page that looks only at a refused call's status never reads its
  * body, and Chromium does not report an unread "no-store" answer to the page as
  * finished, so `<SessionWatch recheckOnRefusal>` never heard of it. An answer the
- * browser may keep is reported. It is still never reused: "no-cache" has the
- * browser ask again every time, and "private" keeps it out of shared caches. The
- * body says nothing about anyone. A hub's own 401s for `/api/` calls use this too.
+ * browser may keep is reported. A 401 is still never reused: the browser asks
+ * again every time, also on Back, and "private" keeps it out of shared caches.
+ * The body says nothing about anyone. A hub's own signed-out 401 for an `/api/`
+ * call uses this too.
+ *
+ * For a 401 only. A 403 kept this way is shown again on Back with no request to
+ * the server, also after access was given back (seen in Chromium): a 403 stays
+ * "no-store", and its caller passes it through settleRefusal, which works with
+ * "no-store".
  */
 export const REFUSED_API_CACHE_CONTROL = "private, no-cache";
 
