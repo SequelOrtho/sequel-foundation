@@ -3,6 +3,7 @@ import {
   holdSignOut,
   recordSignOut,
   signOutRoute,
+  withSecondsLeft,
   type EndedSession,
   type EndedSessionStore,
   type EndedSessionsCheck,
@@ -56,7 +57,7 @@ const files = (more: Record<string, string> = {}) =>
     "proxy.ts": 'import { auth } from "@/lib/auth/proxy-auth";',
     "lib/auth/index.ts": 'import NextAuth from "next-auth";\nimport { store } from "./store";\nexport const { auth } = NextAuth({});',
     "lib/auth/proxy-auth.ts": 'import NextAuth, { type NextAuthConfig } from "next-auth";\nexport const { auth } = NextAuth(authConfig("proxy")); // NextAuth(…) once',
-    "app/layout.tsx": "<SessionWatch idleTimeoutSeconds={60 * 60} recheckOnRefusal />",
+    "app/layout.tsx": "<SessionWatch idleTimeoutSeconds={60 * 60} recheckOnRefusal secondsLeft={session.secondsLeft} />",
     ...more,
   }).map(([path, source]) => ({ path, source }));
 
@@ -83,7 +84,7 @@ function hub(wrong: Break = {}): EndedSessionsWiring {
         if (args.profile) args.token.altEmails = [args.profile.upn];
         return wrong.own ? wrong.own(args.token, !!args.account) : args.token;
       }),
-      session: wrong.session,
+      session: wrong.session ?? (({ session, token }: { session: Claims; token: Claims }) => withSecondsLeft(session, token)),
     },
   });
   const record = recordSignOut(store);
@@ -184,14 +185,22 @@ describe("endedSessionIssues", () => {
     expect(issues[0]).toMatch(/do not open each other's cookies/);
   });
   it("the sign-in's id handed to the browser", async () => {
-    await only({ session: ({ session, token }) => ({ ...session, id: token.sid }) }, /hands the sign-in's id to the browser/);
+    await only({ session: ({ session, token }) => ({ ...withSecondsLeft(session, token), id: token.sid }) }, /hands the sign-in's id to the browser/);
   });
   it("no re-check on the page after a refused call", async () => {
-    await only({ files: { "app/layout.tsx": "<SessionWatch idleTimeoutSeconds={1} />" } }, /^No <SessionWatch recheckOnRefusal>/);
-    await only({ files: { "app/layout.tsx": "<SessionWatch recheckOnRefusal={ false } />" } }, /^No <SessionWatch recheckOnRefusal>/);
-    await only({ files: { "app/layout.tsx": "<SessionWatch />{/* <SessionWatch recheckOnRefusal /> */}" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/layout.tsx": "<SessionWatch idleTimeoutSeconds={1} secondsLeft={s} />" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/layout.tsx": "<SessionWatch recheckOnRefusal={ false } secondsLeft={s} />" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/layout.tsx": "<SessionWatch secondsLeft={s} />{/* <SessionWatch recheckOnRefusal /> */}" } }, /^No <SessionWatch recheckOnRefusal>/);
     await only({ files: { "app/layout.tsx": "// <SessionWatch recheckOnRefusal />" } }, /^No <SessionWatch recheckOnRefusal>/);
-    await only({ files: { "app/two/layout.tsx": "<SessionWatch />" } }, /^No <SessionWatch recheckOnRefusal>/);
+    await only({ files: { "app/two/layout.tsx": "<SessionWatch secondsLeft={s} />" } }, /^No <SessionWatch recheckOnRefusal>/);
+  });
+  it("the seconds left dropped on the way to the page: by the session callback, in the wrong unit, or by a SessionWatch that is not given them", async () => {
+    const said = /^The session does not say how long is left/;
+    await only({ session: ({ session }) => session }, said);
+    await only({ session: ({ session }) => ({ ...session, secondsLeft: null }) }, said);
+    await only({ session: ({ session, token }) => ({ ...session, secondsLeft: withSecondsLeft({}, token).secondsLeft! * 1000 }) }, said);
+    await only({ session: ({ session }) => ({ ...session, secondsLeft: 7 * 86_400 }) }, said);
+    await only({ files: { "app/two/layout.tsx": "<SessionWatch recheckOnRefusal />" } }, /^A <SessionWatch> without secondsLeft/);
   });
   it("a set-up the check was not given, whatever the file calls it, and one that can't be counted", async () => {
     for (const source of [
