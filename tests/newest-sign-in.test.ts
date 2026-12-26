@@ -11,7 +11,7 @@ import {
   type EndedSession,
   type HoldSignOutOptions,
 } from "../session/policy";
-import { ACCOUNT_CLAIM, LATE_ANSWER_SEALED_WITHIN_MS, NEWEST_SIGN_IN_COOKIE, NEWEST_SIGN_IN_MAX_AGE_SECONDS, keepNewestSignIn } from "../session/newest-sign-in";
+import { LATE_ANSWER_SEALED_WITHIN_MS, NEWEST_SIGN_IN_COOKIE, NEWEST_SIGN_IN_MAX_AGE_SECONDS, keepNewestSignIn } from "../session/newest-sign-in";
 
 // A newer sign-in wins over the same person's older one that is still good
 // (v0.57.1). The wrong versions: answers to requests sent before the new sign-in
@@ -19,7 +19,7 @@ import { ACCOUNT_CLAIM, LATE_ANSWER_SEALED_WITHIN_MS, NEWEST_SIGN_IN_COOKIE, NEW
 // the older sign-in; and a copy of the newer one that opens it for somebody
 // else's session, or after its own idle end.
 //
-// `who` names a sign-in. The account behind it is one person's unless a test says otherwise.
+// `who` names a sign-in. Its address is one person's unless a test says otherwise.
 // The model: a browser's jar, and the library's session step as every hub runs
 // it (open the cookie, ask the jwt callback, seal what it gives under the same
 // name, or delete it). An answer is made when the request is sent and lands
@@ -30,6 +30,8 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 const START = Date.UTC(2026, 11, 26, 15);
 type Claims = Record<string, unknown>;
+const PAT = "pat@example.test";
+const LEE = "lee@example.test";
 type Jar = Map<string, string>;
 /** One answer's cookies, in the order the browser is given them: a value, or null to delete. */
 type Answer = [name: string, value: string | null][];
@@ -50,8 +52,8 @@ const store = {
   end: async (added: readonly EndedSession[]) => void rows.push(...added),
   find: async (keys: readonly string[]) => rows.filter(({ key }) => keys.includes(key)),
 };
-const own = vi.fn(({ token, profile }: { token: Claims; account?: object | null; profile?: { who: string; roles?: string[]; photo?: string } }): Claims | null =>
-  profile ? { ...token, who: profile.who, email: `${profile.who}@example.test`, roles: profile.roles ?? ["reader"], ...(profile.photo && { picture: profile.photo }) } : token,
+const own = vi.fn(({ token, profile }: { token: Claims; account?: object | null; profile?: { who: string; email?: string; roles?: string[]; photo?: string } }): Claims | null =>
+  profile ? { ...token, who: profile.who, email: profile.email ?? PAT, roles: profile.roles ?? ["reader"], ...(profile.photo && { picture: profile.photo }) } : token,
 );
 const callback = (endedSessions?: HoldSignOutOptions["endedSessions"]) =>
   holdSignOut({ readCookie: async (name) => request.cookies.get(name), onError: (e) => errors.push(e), endedSessions }, own);
@@ -74,12 +76,10 @@ async function ask(jar: Jar, jwt: typeof server = server): Promise<{ session: Cl
   return { session: token && session, answer: [...setByNext(), [SESSION, token && seal(session)]] };
 }
 const setByNext = () => request.set.map(([name, value]): Answer[0] => [name, value || null]);
-const PAT = { provider: "x", providerAccountId: "pat-1" };
-const LEE = { provider: "x", providerAccountId: "lee-2" };
 /** The library's callback route: the new session's cookie, and what Next adds beside it. */
-async function signIn(jar: Jar, who: string, jwt: typeof server = server, extra: object = {}, account: object = PAT): Promise<Answer> {
+async function signIn(jar: Jar, who: string, jwt: typeof server = server, extra: object = {}, email: string = PAT): Promise<Answer> {
   send(jar);
-  const token = await jwt({ token: { sub: crypto.randomUUID() }, account, profile: { who, ...extra } });
+  const token = await jwt({ token: { sub: crypto.randomUUID() }, account: { provider: "x" }, profile: { who, email, ...extra } });
   return token ? [...setByNext(), [SESSION, seal(token)]] : [];
 }
 const land = (jar: Jar, answer: Answer) => {
@@ -100,10 +100,10 @@ async function signOut(jar: Jar): Promise<Answer> {
   return [...cookies, [SESSION, null]];
 }
 /** A browser signed in as `who` with this long left of the seven days, and an answer it still waits for. */
-async function signedIn(who: string, left = 50 * MINUTE, jwt = server, account: object = PAT) {
+async function signedIn(who: string, left = 50 * MINUTE, jwt = server, email: string = PAT) {
   const jar: Jar = new Map();
   now = START - LONGEST_SESSION_SECONDS * 1000 + left;
-  land(jar, await signIn(jar, who, jwt, {}, account));
+  land(jar, await signIn(jar, who, jwt, {}, email));
   now = START;
   jar.set(SESSION, seal(opened(jar.get(SESSION)!))); // kept in use until now
   return { jar, late: (await ask(jar, jwt)).answer };
@@ -141,6 +141,18 @@ describe("a newer sign-in wins", () => {
       expect(errors).toEqual([]);
     });
   }
+  it("a session made by v0.57.0 is covered: nothing about it had to be recorded for this", async () => {
+    const jar: Jar = new Map();
+    // What v0.57.0's holdSignOut left in the cookie of a hub with the list: the hub's own claims and these.
+    const older = { sub: "s", who: "before", email: PAT, roles: ["reader"], sid: "older-id", signedInAt: START - 7 * DAY + 50 * MINUTE };
+    jar.set(SESSION, seal(older));
+    const { session, answer: late } = await ask(jar);
+    expect(session).toEqual(older); // and this release adds nothing to it
+    land(jar, await signIn(jar, "after"));
+    expect(Object.keys((await ask(jar)).session!).sort()).toEqual(Object.keys(older).sort()); // nor to a new one
+    land(jar, late);
+    for (const jwt of Object.values(setUps)) expect(await who(jar, jwt)).toBe("after");
+  });
   it("each set-up of one hub reads it, whichever wrote it, and they agree within a request", async () => {
     const { jar, late } = await signedIn("before");
     land(jar, await signIn(jar, "after"));
@@ -242,6 +254,29 @@ describe("what it leaves alone", () => {
       for (const jwt of [proxy, plain, server]) expect(await who(jar, jwt), `${later} ms later`).toBe("lee");
     }
   });
+  it("the same address in another case or with spaces round it is the same person; nothing else is", async () => {
+    const answers = async (older: string, newer: string) => {
+      const { jar, late } = await signedIn("before", 3 * DAY, server, older);
+      land(jar, await signIn(jar, "after", server, {}, newer));
+      land(jar, late);
+      return who(jar);
+    };
+    for (const same of ["Pat@Example.TEST", " pat@example.test ", "\tPAT@example.test\n"]) {
+      expect(await answers(same, PAT), same).toBe("after");
+      expect(await answers(PAT, same), same).toBe("after");
+    }
+    for (const other of [
+      LEE, "pat@example.tes", "pat@example.test.example", "xpat@example.test", "p.at@example.test", "pat+x@example.test", "pat @example.test",
+      "p\u00e4t@example.test", "p\u0430t@example.test", // a dotted a, and a Cyrillic one
+    ]) {
+      expect(await answers(other, PAT), other).toBe("before");
+      expect(await answers(PAT, other), other).toBe("before");
+    }
+    // Letters that lower case alone would turn into a plain k and i.
+    expect("\u212aim@example.test".toLowerCase()).toBe("kim@example.test");
+    expect(await answers("\u212aim@example.test", "kim@example.test")).toBe("before");
+    expect(await answers("pat@example.test\u0130", "pat@example.testi\u0307")).toBe("before");
+  });
   it("the same person's older session still in use long after the sign-in: it is no late answer, and an idled-out copy opens nothing", async () => {
     const { jar } = await signedIn("before", 3 * DAY);
     const older = opened(jar.get(SESSION)!);
@@ -268,7 +303,7 @@ describe("what it leaves alone", () => {
     jar.set(SESSION, seal(older, idle));
     expect(await who(jar)).toBe("before");
   });
-  it("a session or a copy that lacks a time or an account, and one signed in at the same moment: the session's own", async () => {
+  it("a session or a copy that lacks a time or an address, and one signed in at the same moment: the session's own", async () => {
     const { jar } = await signedIn("before", 3 * DAY);
     const older = opened(jar.get(SESSION)!);
     land(jar, await signIn(jar, "after"));
@@ -278,11 +313,11 @@ describe("what it leaves alone", () => {
       return (await ask(jar, plain)).session?.who;
     };
     expect(await says({})).toBe("after");
-    for (const change of [{ signedInAt: undefined }, { signedInAt }, { signedInAt: "1" }, { iat: undefined }, { [ACCOUNT_CLAIM]: undefined }, { [ACCOUNT_CLAIM]: "" }]) {
+    for (const change of [{ signedInAt: undefined }, { signedInAt }, { signedInAt: "1" }, { iat: undefined }, { email: undefined }, { email: "" }, { email: " " }, { email: [PAT] }]) {
       expect(await says(change), JSON.stringify(change)).toBe("before");
     }
     // Sealed by this hub, with one thing missing: the copy's side.
-    for (const drop of ["signedInAt", ACCOUNT_CLAIM]) {
+    for (const drop of ["signedInAt", "email"]) {
       const { [drop]: _gone, ...kept } = (await ask(new Map([[SESSION, seal({ ...older, who: "after", signedInAt })]]), plain)).session!;
       send(jar);
       await keepNewestSignIn(kept, null, (e) => errors.push(e));
@@ -312,7 +347,7 @@ describe("what it leaves alone", () => {
     const base = opened(jar.get(SESSION)!);
     own.mockImplementationOnce(({ token }) => ((given = { ...token }), token));
     send(jar);
-    await server({ token: base, account: PAT });
+    await server({ token: base, account: {} });
     expect(given).toEqual(base);
     expect(given.who).toBe("before");
   });
@@ -421,7 +456,7 @@ describe("Sign Out and ended sessions", () => {
     const { jar, late } = await signedIn("before");
     land(jar, await signIn(jar, "after"));
     land(jar, late);
-    rows = [{ key: "person:after@example.test", endedAt: new Date(now), reason: "ended-by-admin" }];
+    rows = [{ key: "person:pat@example.test", endedAt: new Date(now), reason: "ended-by-admin" }];
     const { session, answer } = await ask(jar);
     expect(session).toBeNull();
     land(jar, answer);
@@ -489,7 +524,7 @@ describe("the second cookie", () => {
     expect(name).toBe("sequel.newest-sign-in");
     expect(options).toEqual({ httpOnly: true, path: "/", maxAge: 600, sameSite: "lax", secure: true });
     expect(value).toMatch(/^[\w-]+$/);
-    expect(atob(value.replaceAll("-", "+").replaceAll("_", "/"))).not.toMatch(/after|example|reader|signedIn|pat-1/);
+    expect(atob(value.replaceAll("-", "+").replaceAll("_", "/"))).not.toMatch(/after|example|reader|signedIn|pat/);
     const again = (await signIn(jar, "after"), request.set[0][1]);
     expect(again).not.toBe(value);
   });

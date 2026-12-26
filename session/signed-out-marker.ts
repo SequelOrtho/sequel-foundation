@@ -31,7 +31,7 @@
 // Since v0.57.1 it also keeps the newest sign-in when an older one's late answer
 // has overwritten it (./newest-sign-in). Nothing in a hub's wiring changes for that.
 
-import { ACCOUNT_CLAIM, NEWEST_SIGN_IN_COOKIE, accountOf, dropNewestSignIn, keepNewestSignIn, newerSignIn } from "./newest-sign-in";
+import { NEWEST_SIGN_IN_COOKIE, dropNewestSignIn, keepNewestSignIn, newerSignIn } from "./newest-sign-in";
 import { SESSION_ID_CLAIM, endedSessionsReader, pastLongestLife, type EndedSessionsCheck } from "./ended-sessions";
 
 /** The cookie the sign-out answer sets. Its value is a time in ms, nothing about the person. */
@@ -221,18 +221,16 @@ export function holdSignOut<Args extends JwtArgs, Token extends object>(
     }
     // Made at sign-in and never given to an older session, which goes by its `sub`.
     const id = endedSessions && (signingIn ? crypto.randomUUID() : carried[SESSION_ID_CLAIM]);
-    const account = signingIn ? accountOf(args.account) : carried[ACCOUNT_CLAIM];
 
     const token = await jwt(args);
     if (token === null) return null;
-    const { [SIGNED_IN_AT_CLAIM]: _at, [SIGNED_OUT_SEEN_CLAIM]: _seen, [ACCOUNT_CLAIM]: _account, ...rest } = token as Record<string, unknown>;
+    const { [SIGNED_IN_AT_CLAIM]: _at, [SIGNED_OUT_SEEN_CLAIM]: _seen, ...rest } = token as Record<string, unknown>;
     if (endedSessions) delete rest[SESSION_ID_CLAIM];
     const session = {
       ...rest,
       ...(id !== undefined && { [SESSION_ID_CLAIM]: id }),
       ...(record.signedInAt !== undefined && { [SIGNED_IN_AT_CLAIM]: record.signedInAt }),
       ...(record.signedOutSeen !== undefined && { [SIGNED_OUT_SEEN_CLAIM]: record.signedOutSeen }),
-      ...(account !== undefined && { [ACCOUNT_CLAIM]: account }),
     } as Token;
     if (signingIn) {
       await keepNewestSignIn(session, parseSignedOutAt(raw, now), onError ?? ((error) => console.error("[session] this sign-in could not be kept beside the one it follows", error)));

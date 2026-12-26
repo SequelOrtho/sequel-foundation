@@ -18,8 +18,8 @@
 //    with the copy's session in its place, and the library re-issues the newer
 //    sign-in under its own cookie as it always does.
 //
-// What counts as a late answer's cookie is narrow (newerSignIn): the same person,
-// an earlier sign-in, sealed no later than about the new sign-in. Another
+// What counts as a late answer's cookie is narrow (newerSignIn): the same sign-in
+// address, an earlier sign-in, sealed no later than about the new sign-in. Another
 // person's session is answered as that person's, never as the copy's.
 //
 // The copy is never a session by itself. The library asks only when the browser
@@ -45,9 +45,6 @@ export const NEWEST_SIGN_IN_MAX_AGE_SECONDS = 10 * 60;
  */
 export const LATE_ANSWER_SEALED_WITHIN_MS = 5 * 60_000;
 
-/** The claim holding the identity provider's own id for the account: the same at every sign-in, unlike `sub`. */
-export const ACCOUNT_CLAIM = "signedInAs";
-
 /** Auth.js session cookies (all chunks, secure-prefixed or not). */
 export const AUTHJS_SESSION_COOKIE = /^(__Secure-)?(authjs|next-auth)\.session-token(\.\d+)?$/;
 
@@ -61,12 +58,6 @@ type Claims = Record<string, unknown>;
  * browser code too, by way of ./policy, and must not bring next/headers with it.
  */
 const requestCookies = async () => (await import("next/headers")).cookies();
-
-/** The account of a sign-in, from what the library hands the `jwt` callback; undefined when it does not say. */
-export function accountOf(account: unknown): string | undefined {
-  const { provider, providerAccountId: id } = (account ?? {}) as { provider?: unknown; providerAccountId?: unknown };
-  return typeof id === "string" && id ? `${String(provider)}:${id}` : undefined;
-}
 
 /**
  * Called with a new sign-in's session, on the answer that sets it. `signedOutAt`
@@ -120,21 +111,28 @@ export async function dropNewestSignIn(): Promise<void> {
   }
 }
 
+/**
+ * A session's sign-in address for comparing, "" when it has none: trimmed, A to Z
+ * in lower case, and nothing else changed. Not `toLowerCase`, which turns some
+ * other letters into plain ones and would make two addresses one.
+ */
+const addressOf = ({ email }: Claims): string => (typeof email === "string" ? email.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : "");
+
 const number = (value: unknown): number => (typeof value === "number" ? value : NaN);
 
 /**
  * The copy's session, when the one the browser sent is what a late answer left
- * behind; null otherwise, and whenever either lacks a time or an account id (a
- * session from before v0.57.1 has no account id). `token` is the opened session
- * cookie, with the library's own `iat` and `exp`.
+ * behind; null otherwise, and whenever either lacks a time or an address.
+ * `token` is the opened session cookie, with the library's own `iat` and `exp`.
  */
 export async function newerSignIn(token: object, copy: string | null | undefined, now: number): Promise<Claims | null> {
   const kept = copy ? await open(copy) : null;
   if (!kept) return null;
-  const { signedInAt, iat, exp, [ACCOUNT_CLAIM]: account } = token as Claims;
+  const { signedInAt, iat, exp } = token as Claims;
   const at = number(kept.signedInAt);
   // A comparison with a time that can't be read is false, so each must hold.
-  const samePerson = typeof account === "string" && account === kept[ACCOUNT_CLAIM];
+  const address = addressOf(token as Claims);
+  const samePerson = address !== "" && address === addressOf(kept);
   const earlier = number(signedInAt) < at;
   const sealedByThen = number(iat) * 1000 <= at + LATE_ANSWER_SEALED_WITHIN_MS;
   const idleSeconds = number(exp) - number(iat); // the hub's own idle limit
