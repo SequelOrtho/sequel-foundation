@@ -74,8 +74,10 @@ export {
   getNavProgress,
   useNavProgress,
   clickStartsNavigation,
+  transitionStartsNavigation,
+  onRouterTransitionStart,
 } from "./nav-progress";
-export type { NavProgressPhase, NavProgressSnapshot, NavClickInfo } from "./nav-progress";
+export type { NavProgressPhase, NavProgressSnapshot, NavClickInfo, RouterTransitionInfo } from "./nav-progress";
 export { LinkPendingHint } from "./LinkPendingHint";
 // Header brand link (logo + title → Home) with the standard departure toast.
 export { HomeLink, toastHomeNav, HOME_TOAST_MESSAGE } from "./HomeLink";
