@@ -56,6 +56,10 @@ export interface EndedSessionStore {
    *
    * Written one after another in the order of their keys: two ends of the same
    * people in opposite order would each hold a row the other waits for.
+   *
+   * Allowed longer than END_PERSON_WRITE_LIMIT_MS. The callers here stop waiting
+   * then; a client that takes the write back at that moment (Prisma, unless it is
+   * given a longer `timeout`) loses an end the database only answers late.
    */
   end(rows: readonly EndedSession[]): Promise<unknown>;
   /** The rows whose key is exactly one of `keys`: equality, never a pattern match. No cache. `endedAt` is never null. */
@@ -228,7 +232,7 @@ export const END_PERSON_WRITE_LIMIT_MS = 5_000;
  * Tried twice, then logged. It never throws, and it answers within
  * SIGN_OUT_WRITE_LIMIT_MS, so Sign Out always goes on: the cookie is deleted and
  * the marker set as before. Running out of time counts as a failed write; the
- * write may still land later, which does no harm.
+ * write may still land later, when the store allows it that long, and does no harm.
  */
 export function recordSignOut(store: EndedSessionStore): (message: object) => Promise<void> {
   return async (message) => {
@@ -249,7 +253,8 @@ export function recordSignOut(store: EndedSessionStore): (message: object) => Pr
  * known (tried twice and logged, or there was no address), and then the caller
  * must say so and never report success. It answers within
  * END_PERSON_WRITE_LIMIT_MS. A write that lands after that still ends the
- * sessions, as of the time this was called.
+ * sessions, as of the time this was called; it can land only when the store
+ * allows it longer than that. Otherwise nothing is recorded.
  */
 export async function endPersonSessions(
   store: EndedSessionStore,

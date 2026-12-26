@@ -28,8 +28,13 @@
 // hand), nor anything in a file left out of `files`. An expression given to
 // `recheckOnRefusal` is taken at its word; only a written-out `false` is refused.
 // What `secondsLeft` is given is taken at its word too.
+//
+// It also reads how long a Prisma store's write may take, from the `timeout`
+// written in the store's file (the one that names `EndedSessionStore`) or in the
+// client's `transactionOptions`. An expression is taken at its word, and a limit
+// set any other way, or by another database client, is not seen.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
-import { LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
+import { END_PERSON_WRITE_LIMIT_MS, LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
 import { withoutComments } from "./without-comments";
 
@@ -282,6 +287,10 @@ function setUpsIn(source: string): number {
   return names.reduce((calls, name) => calls + [...source.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].length, 0);
 }
 
+/** The `timeout`s written in this source, in ms; Infinity for one that is an expression. */
+const writeLimits = (source: string): number[] =>
+  [...source.matchAll(/\btimeout\s*:\s*([\w.]+)/g)].map(([, value]) => (/^\d[\d_]*$/.test(value) ? Number(value.replaceAll("_", "")) : Infinity));
+
 function sourceIssues(given: readonly SourceFile[], { proxyModule, serverModule, setUps }: { proxyModule: string; serverModule: string; setUps: number }): string[] {
   const issues: string[] = [];
   const files = given.map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), source: withoutComments(source) }));
@@ -303,6 +312,15 @@ function sourceIssues(given: readonly SourceFile[], { proxyModule, serverModule,
       `The source makes ${made.length} sign-in set-ups with NextAuth(…) (${made.join(", ") || "none"}) and this check was given ${setUps}: ` +
         (made.length > setUps ? "one that is not checked may let an ended session in. Remove it, or pass its config in `others`." : "call NextAuth once for each set-up, in a file in `files`, so that one more would be seen."),
     );
+  }
+  const clients = files.flatMap(({ source }) => source.match(/\btransactionOptions\s*:\s*\{[^}]*\}/g) ?? []).flatMap(writeLimits);
+  for (const { path, source } of files) {
+    if (!/\bEndedSessionStore\b/.test(source) || !/\$transaction\s*\(/.test(source)) continue;
+    const own = writeLimits(source);
+    const limits = own.length ? own : clients;
+    if (!limits.length || limits.some((ms) => ms <= END_PERSON_WRITE_LIMIT_MS)) {
+      issues.push(`${path}: the write of an end is taken back after ${limits.length ? Math.min(...limits) : "Prisma's own 5000"} ms, when the foundation has only just stopped waiting for it, so an end the database answers late is lost. Pass { timeout: 15_000 } to its $transaction.`);
+    }
   }
   const watches = files.flatMap(({ source }) => source.match(/<SessionWatch\b[\s\S]*?\/>/g) ?? []);
   if (!watches.length || !watches.every((tag) => /\brecheckOnRefusal\b(?!\s*=\s*\{\s*false\s*\})/.test(tag))) {

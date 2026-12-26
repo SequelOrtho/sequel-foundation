@@ -213,6 +213,31 @@ describe("endedSessionIssues", () => {
     for (const source of ['import type NextAuth from "next-auth";\nNextAuth(', '// import NextAuth from "next-auth"; NextAuth({})', "function NextAuth() {}\nNextAuth();"]) await only({ files: { "app/x.ts": source } });
     await only({ files: { "lib/auth/index.ts": "export const { auth } = makeAuth();" } }, /^The source makes 1 sign-in set-ups .* call NextAuth once for each/);
   });
+  it("a Prisma store whose late write is taken back as the foundation stops waiting", async () => {
+    const store = (options: string, more = "") => `import type { EndedSessionStore } from "@sequel/foundation/session/policy";\n${more}\nexport const endedSessionStore: EndedSessionStore = { end: (rows) => prisma.$transaction([], ${options}) };`;
+    const client = (options: string) => ({ "lib/db.ts": `new PrismaClient({ adapter, transactionOptions: { maxWait: 2000, ${options} } });` });
+    const path = "lib/auth/ended-session-store.ts";
+    for (const [files, ms] of [
+      [{ [path]: store("") }, "Prisma's own 5000"],
+      [{ [path]: store("{ maxWait: 9000 }, // { timeout: 15_000 }\n") }, "Prisma's own 5000"],
+      [{ [path]: store("{ timeout: 5_000 }") }, "5000"],
+      [{ [path]: store("{ timeout: 4000 }"), ...client("timeout: 20_000") }, "4000"],
+      [{ [path]: store(""), ...client("timeout: 5000") }, "5000"],
+    ] as const) {
+      const [issue, ...rest] = await endedSessionIssues(hub({ files }));
+      expect(rest).toEqual([]);
+      expect(issue).toContain(`${path}: the write of an end is taken back after ${ms} ms`);
+    }
+    const right: Record<string, string>[] = [
+      { [path]: store("{ timeout: 15_000 }") },
+      { [path]: store("LATE", "const LATE = { timeout: 15_000 };") },
+      { [path]: store("{ timeout: LATE_MS }") },
+      { [path]: store(""), ...client("timeout: 20_000") },
+      { [path]: "export const s: EndedSessionStore = { end: (rows) => pool.query(sql) };" },
+      { "lib/other.ts": "prisma.$transaction([])" },
+    ];
+    for (const files of right) await only({ files });
+  });
   it("known limits: two shapes of an unlisted set-up it does not see (ADOPTING.md step 7 names them; closing one changes both)", async () => {
     for (const source of [
       'import * as Library from "next-auth";\nLibrary.default({});',
