@@ -31,7 +31,7 @@
 // Since v0.57.1 it also keeps the newest sign-in when an older one's late answer
 // has overwritten it (./newest-sign-in). Nothing in a hub's wiring changes for that.
 
-import { NEWEST_SIGN_IN_COOKIE, keepNewestSignIn, newerSignIn } from "./newest-sign-in";
+import { ACCOUNT_CLAIM, NEWEST_SIGN_IN_COOKIE, accountOf, dropNewestSignIn, keepNewestSignIn, newerSignIn } from "./newest-sign-in";
 import { SESSION_ID_CLAIM, endedSessionsReader, pastLongestLife, type EndedSessionsCheck } from "./ended-sessions";
 
 /** The cookie the sign-out answer sets. Its value is a time in ms, nothing about the person. */
@@ -156,6 +156,9 @@ export type HoldSignOutOptions = {
 /** The part of Auth.js's jwt callback arguments this reads. */
 type JwtArgs = { token: object; account?: unknown; trigger?: string };
 
+/** `account` and these triggers are passed on a sign-in only, never on a session read or an update. */
+const isSignIn = ({ account, trigger }: JwtArgs) => account != null || trigger === "signIn" || trigger === "signUp";
+
 /**
  * Wraps a hub's Auth.js `jwt` callback so a session this browser signed out of
  * is refused, also when a late answer has put its cookie back:
@@ -170,8 +173,9 @@ type JwtArgs = { token: object; account?: unknown; trigger?: string };
  * callback is not run for a refused session. `endedSessions` adds the longest
  * life and the hub's list of ended sessions.
  *
- * A session older than this browser's newest sign-in is taken for that newest
- * one, in every check here and in what the hub's callback gets.
+ * A session that a late answer put back over the same person's newer sign-in is
+ * taken for that newer one, in every check here and in what the hub's callback
+ * gets (./newest-sign-in). A session refused here takes the newer one's copy with it.
  */
 export function holdSignOut<Args extends JwtArgs, Token extends object>(
   {
@@ -183,9 +187,15 @@ export function holdSignOut<Args extends JwtArgs, Token extends object>(
 ): (args: Args) => Promise<Token | null> {
   const isEnded = endedSessions && endedSessions !== "proxy" ? endedSessionsReader(endedSessions) : null;
   return async (args) => {
-    // `account` and these triggers are passed on a sign-in only, never on a
-    // session read or an update.
-    const signingIn = args.account != null || args.trigger === "signIn" || args.trigger === "signUp";
+    const session = await judge(args);
+    // Only where this is known not to be the proxy (dropNewestSignIn says why).
+    if (session === null && (isEnded || isSignIn(args))) await dropNewestSignIn();
+    return session;
+  };
+
+  async function judge(args: Args): Promise<Token | null> {
+    // A new sign-in never reads the copy: it would start from the last one's claims.
+    const signingIn = isSignIn(args);
     let raw: string | null | undefined;
     let copy: string | null | undefined;
     try {
@@ -211,20 +221,22 @@ export function holdSignOut<Args extends JwtArgs, Token extends object>(
     }
     // Made at sign-in and never given to an older session, which goes by its `sub`.
     const id = endedSessions && (signingIn ? crypto.randomUUID() : carried[SESSION_ID_CLAIM]);
+    const account = signingIn ? accountOf(args.account) : carried[ACCOUNT_CLAIM];
 
     const token = await jwt(args);
     if (token === null) return null;
-    const { [SIGNED_IN_AT_CLAIM]: _at, [SIGNED_OUT_SEEN_CLAIM]: _seen, ...rest } = token as Record<string, unknown>;
+    const { [SIGNED_IN_AT_CLAIM]: _at, [SIGNED_OUT_SEEN_CLAIM]: _seen, [ACCOUNT_CLAIM]: _account, ...rest } = token as Record<string, unknown>;
     if (endedSessions) delete rest[SESSION_ID_CLAIM];
     const session = {
       ...rest,
       ...(id !== undefined && { [SESSION_ID_CLAIM]: id }),
       ...(record.signedInAt !== undefined && { [SIGNED_IN_AT_CLAIM]: record.signedInAt }),
       ...(record.signedOutSeen !== undefined && { [SIGNED_OUT_SEEN_CLAIM]: record.signedOutSeen }),
+      ...(account !== undefined && { [ACCOUNT_CLAIM]: account }),
     } as Token;
     if (signingIn) {
       await keepNewestSignIn(session, parseSignedOutAt(raw, now), onError ?? ((error) => console.error("[session] this sign-in could not be kept beside the one it follows", error)));
     }
     return session;
-  };
+  }
 }

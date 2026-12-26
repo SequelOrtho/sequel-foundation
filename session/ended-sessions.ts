@@ -20,7 +20,7 @@
 // sign in can come straight back. And it does not end the identity provider's
 // own sign-ins, so a lost device needs those ended too.
 
-import { newerSignInHere } from "./newest-sign-in";
+import { dropNewestSignIn, newerSignInHere } from "./newest-sign-in";
 
 const DAY_SECONDS = 24 * 60 * 60;
 
@@ -240,6 +240,7 @@ export function recordSignOut(store: EndedSessionStore): (message: object) => Pr
     // The library opens the cookie it was sent. When a late answer had put an
     // older sign-in's there, the person is signing out of the newer one as well.
     const newer = token && (await newerSignInHere(token, Date.now()));
+    await dropNewestSignIn(); // also when this is the library's own sign-out address
     const keys = [token, newer].map((claims) => claims && sessionKey(claims)).filter((key) => key != null);
     const endedAt = now();
     if (keys.length) await write(store, [...new Set(keys)].sort().map((key) => ({ key, endedAt, reason: "signed-out" as const })), SIGN_OUT_WRITE_LIMIT_MS);

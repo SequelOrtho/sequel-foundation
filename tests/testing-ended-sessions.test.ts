@@ -213,30 +213,58 @@ describe("endedSessionIssues", () => {
     for (const source of ['import type NextAuth from "next-auth";\nNextAuth(', '// import NextAuth from "next-auth"; NextAuth({})', "function NextAuth() {}\nNextAuth();"]) await only({ files: { "app/x.ts": source } });
     await only({ files: { "lib/auth/index.ts": "export const { auth } = makeAuth();" } }, /^The source makes 1 sign-in set-ups .* call NextAuth once for each/);
   });
-  it("a Prisma store whose late write is taken back as the foundation stops waiting", async () => {
-    const store = (options: string, more = "") => `import type { EndedSessionStore } from "@sequel/foundation/session/policy";\n${more}\nexport const endedSessionStore: EndedSessionStore = { end: (rows) => prisma.$transaction([], ${options}) };`;
-    const client = (options: string) => ({ "lib/db.ts": `new PrismaClient({ adapter, transactionOptions: { maxWait: 2000, ${options} } });` });
+  describe("a Prisma store's limits for the write", () => {
     const path = "lib/auth/ended-session-store.ts";
-    for (const [files, ms] of [
-      [{ [path]: store("") }, "Prisma's own 5000"],
-      [{ [path]: store("{ maxWait: 9000 }, // { timeout: 15_000 }\n") }, "Prisma's own 5000"],
-      [{ [path]: store("{ timeout: 5_000 }") }, "5000"],
-      [{ [path]: store("{ timeout: 4000 }"), ...client("timeout: 20_000") }, "4000"],
-      [{ [path]: store(""), ...client("timeout: 5000") }, "5000"],
-    ] as const) {
+    const TYPE = 'import type { EndedSessionStore } from "@sequel/foundation/session/policy";\n';
+    const store = (options: string, more = "", call = "$transaction(") =>
+      `${TYPE}${more}\nexport const endedSessionStore: EndedSessionStore = { end: (rows) => prisma.${call}rows.flatMap((row) => [a({ x: ")" }), b(row, 1)]), ${options}) };`;
+    const client = (options: string) => ({ "lib/db.ts": `new PrismaClient({ adapter, transactionOptions: { ${options} } });` });
+    const both = "maxWait: 10_000, timeout: 15_000";
+
+    it.each<[string, Record<string, string>, string]>([
+      ["no options", { [path]: store("") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["only a comment", { [path]: store("// { timeout: 15_000 }\n") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["declared and never passed", { [path]: store("", `const LATE_WRITE = { ${both} };`) }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["another long timeout in the file", { [path]: store("", "fetch(url, { timeout: 60_000, maxWait: 60_000 });") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["typed, with none", { [path]: store("", "", "$transaction<Row, Row[]>(") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["the function form", { [path]: `${TYPE}prisma.$transaction(async (tx) => { await tx.a(1, 2); }, { maxWait: 9000 });` }, "timeout is Prisma's own 5000 ms"],
+      ["no longer wait for a connection", { [path]: store("{ timeout: 15_000 }") }, "maxWait is Prisma's own 2000 ms"],
+      ["five seconds exactly", { [path]: store('{ "maxWait": 5000, timeout: 5_000 }') }, "maxWait is 5000 ms, timeout is 5000 ms"],
+      ["its own short one, over a client's long one", { [path]: store("{ maxWait: 10_000, timeout: 4000 }"), ...client(both) }, "timeout is 4000 ms"],
+      ["none, beside Prisma's generated client and its types", { [path]: store(""), "lib/generated/prisma/internal/prismaNamespace.ts": "export interface PrismaClientOptions {\n  transactionOptions?: {\n    maxWait?: number\n    timeout?: number\n  }\n}\n$transaction<R>(fn: X, options?: { maxWait?: number, timeout?: number }): R" }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["the client's, too short", { [path]: store(""), ...client("maxWait: 10_000, timeout: 5000") }, "timeout is 5000 ms"],
+      ["a client that says nothing of it", { [path]: store("{ maxWait: 10_000 }"), ...client('isolationLevel: "Serializable"') }, "timeout is Prisma's own 5000 ms"],
+      ["two calls, both short", { [path]: `${store("{ maxWait: 10_000, timeout: 5000 }")}\nprisma.$transaction([], { maxWait: 10_000, timeout: 300 });` }, "timeout is 5000 ms"],
+    ])("reported: %s", async (_name, files, said) => {
       const [issue, ...rest] = await endedSessionIssues(hub({ files }));
       expect(rest).toEqual([]);
-      expect(issue).toContain(`${path}: the write of an end is taken back after ${ms} ms`);
-    }
-    const right: Record<string, string>[] = [
-      { [path]: store("{ timeout: 15_000 }") },
-      { [path]: store("LATE", "const LATE = { timeout: 15_000 };") },
-      { [path]: store("{ timeout: LATE_MS }") },
-      { [path]: store(""), ...client("timeout: 20_000") },
-      { [path]: "export const s: EndedSessionStore = { end: (rows) => pool.query(sql) };" },
-      { "lib/other.ts": "prisma.$transaction([])" },
-    ];
-    for (const files of right) await only({ files });
+      expect(issue).toContain(`${path}: the write of an end is given up too soon (${said}).`);
+    });
+    it.each<[string, Record<string, string>]>([
+      ["both as numbers", { [path]: store(`{ ${both} }`) }],
+      ["a trailing comma", { [path]: store(`{ ${both}, },\n`) }],
+      ["a sum", { [path]: store("{ maxWait: 10 * 1000, timeout: 15 * 1000 }") }],
+      ["shorthands", { [path]: store("{ maxWait, timeout }", "const timeout = 15_000, maxWait = 10_000;") }],
+      ["a constant", { [path]: store("LATE_WRITE", `const LATE_WRITE = { ${both} };`) }],
+      ["constants inside, and a spread", { [path]: store("{ maxWait: WAIT, timeout: LIMITS.write }"), "lib/b.ts": store("{ ...LATE }") }],
+      ["the client's, as numbers and as a sum", { [path]: store(""), ...client("maxWait: 10_000, timeout: 20 * 1000") }],
+      ["the client's, by name", { [path]: store(""), "lib/db.ts": "new PrismaClient({ adapter, transactionOptions });" }],
+      ["an unrelated short timeout beside it", { [path]: store(`{ ${both} }`, "fetch(url, { timeout: 200 });") }],
+      ["typed", { [path]: store(`{ ${both} }`, "", "$transaction<Row>(") }],
+      ["not Prisma", { [path]: `${TYPE}export const s: EndedSessionStore = { end: (rows) => pool.query(sql) };` }],
+      ["another file's transaction", { "lib/other.ts": "prisma.$transaction([])" }],
+    ])("taken as right: %s", async (_name, files) => {
+      await only({ files });
+    });
+    it.each<[string, Record<string, string>]>([
+      ["a constant that is too short", { [path]: store("LATE", "const LATE = { timeout: 3000 };") }],
+      ["a sum that is too short", { [path]: store("{ maxWait: 1 * 1000, timeout: 3 * 1000 }") }],
+      ["a transaction in a helper's file", { [path]: `${TYPE}export const s: EndedSessionStore = { end: (rows) => writeAll(rows) };`, "lib/write-all.ts": "prisma.$transaction([])" }],
+      ["a second transaction in the file that is right", { [path]: `${store("")}\nprisma.$transaction([], { ${both} });` }],
+      ["one of two clients that is right", { [path]: store(""), ...client(both), "lib/db2.ts": "new PrismaClient({ transactionOptions: { timeout: 1000 } });" }],
+    ])("known limits, named in ADOPTING.md step 7: %s", async (_name, files) => {
+      await only({ files });
+    });
   });
   it("known limits: two shapes of an unlisted set-up it does not see (ADOPTING.md step 7 names them; closing one changes both)", async () => {
     for (const source of [

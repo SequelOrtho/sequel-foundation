@@ -11,12 +11,15 @@ import {
   type EndedSession,
   type HoldSignOutOptions,
 } from "../session/policy";
-import { NEWEST_SIGN_IN_COOKIE, NEWEST_SIGN_IN_MAX_AGE_SECONDS } from "../session/newest-sign-in";
+import { ACCOUNT_CLAIM, LATE_ANSWER_SEALED_WITHIN_MS, NEWEST_SIGN_IN_COOKIE, NEWEST_SIGN_IN_MAX_AGE_SECONDS, keepNewestSignIn } from "../session/newest-sign-in";
 
-// A newer sign-in wins over an older one that is still good (v0.57.1). The wrong
-// version: answers to requests sent before the new sign-in land after it, each
-// with the older session's cookie, and the person is back on the older sign-in.
+// A newer sign-in wins over the same person's older one that is still good
+// (v0.57.1). The wrong versions: answers to requests sent before the new sign-in
+// land after it, each with the older session's cookie, and the person is back on
+// the older sign-in; and a copy of the newer one that opens it for somebody
+// else's session, or after its own idle end.
 //
+// `who` names a sign-in. The account behind it is one person's unless a test says otherwise.
 // The model: a browser's jar, and the library's session step as every hub runs
 // it (open the cookie, ask the jwt callback, seal what it gives under the same
 // name, or delete it). An answer is made when the request is sent and lands
@@ -58,22 +61,26 @@ const plain = callback();
 const setUps = { server, proxy, "a hub without the list": plain };
 const IDLE = 8 * 60 * MINUTE;
 
-const seal = (token: Claims) => JSON.stringify({ token, exp: now + IDLE });
+const seal = (token: Claims, idle = IDLE) => JSON.stringify({ token: { ...token, iat: Math.floor(now / 1000), exp: Math.floor((now + idle) / 1000) } });
+const opened = (cookie: string) => (JSON.parse(cookie) as { token: Claims & { iat: number; exp: number } }).token;
 const send = (jar: Jar) => void ((request.cookies = new Map(jar)), (request.set = []));
 /** A request with this jar: who the hub says it is, and the answer still on its way. */
 async function ask(jar: Jar, jwt: typeof server = server): Promise<{ session: Claims | null; answer: Answer }> {
   send(jar);
   const cookie = jar.get(SESSION);
-  const opened = cookie && (JSON.parse(cookie) as { token: Claims; exp: number });
-  if (!opened || opened.exp <= now) return { session: null, answer: [] }; // the library never calls the callback
-  const token = await jwt({ token: opened.token });
-  return { session: token, answer: [[SESSION, token && seal(token)]] };
+  if (!cookie || opened(cookie).exp * 1000 <= now) return { session: null, answer: [] }; // the library never calls the callback
+  const token = await jwt({ token: opened(cookie) });
+  const { iat: _iat, exp: _exp, ...session } = token ?? {};
+  return { session: token && session, answer: [...setByNext(), [SESSION, token && seal(session)]] };
 }
+const setByNext = () => request.set.map(([name, value]): Answer[0] => [name, value || null]);
+const PAT = { provider: "x", providerAccountId: "pat-1" };
+const LEE = { provider: "x", providerAccountId: "lee-2" };
 /** The library's callback route: the new session's cookie, and what Next adds beside it. */
-async function signIn(jar: Jar, who: string, jwt: typeof server = server, extra: object = {}): Promise<Answer> {
+async function signIn(jar: Jar, who: string, jwt: typeof server = server, extra: object = {}, account: object = PAT): Promise<Answer> {
   send(jar);
-  const token = await jwt({ token: { sub: crypto.randomUUID() }, account: {}, profile: { who, ...extra } });
-  return token ? [...request.set.map(([name, value]): Answer[0] => [name, value]), [SESSION, seal(token)]] : [];
+  const token = await jwt({ token: { sub: crypto.randomUUID() }, account, profile: { who, ...extra } });
+  return token ? [...setByNext(), [SESSION, seal(token)]] : [];
 }
 const land = (jar: Jar, answer: Answer) => {
   for (const [name, value] of answer) if (value === null) jar.delete(name);
@@ -83,7 +90,7 @@ const land = (jar: Jar, answer: Answer) => {
 async function signOut(jar: Jar): Promise<Answer> {
   send(jar);
   const { POST } = signOutRoute({
-    endSession: async () => { if (jar.has(SESSION)) await recordSignOut(store)({ token: (JSON.parse(jar.get(SESSION)!) as { token: Claims }).token }); },
+    endSession: async () => { if (jar.has(SESSION)) await recordSignOut(store)({ token: opened(jar.get(SESSION)!) }); },
   });
   const res = await POST(new Request("https://hub.example/auth/sign-out", { method: "POST", headers: { cookie: [...jar].map(([n, v]) => `${n}=${encodeURIComponent(v)}`).join("; ") } }));
   const cookies = res.headers.getSetCookie().map((c): Answer[0] => {
@@ -93,13 +100,12 @@ async function signOut(jar: Jar): Promise<Answer> {
   return [...cookies, [SESSION, null]];
 }
 /** A browser signed in as `who` with this long left of the seven days, and an answer it still waits for. */
-async function signedIn(who: string, left = 50 * MINUTE, jwt = server) {
+async function signedIn(who: string, left = 50 * MINUTE, jwt = server, account: object = PAT) {
   const jar: Jar = new Map();
   now = START - LONGEST_SESSION_SECONDS * 1000 + left;
-  land(jar, await signIn(jar, who, jwt));
+  land(jar, await signIn(jar, who, jwt, {}, account));
   now = START;
-  const [[, cookie]] = [...jar];
-  jar.set(SESSION, seal((JSON.parse(cookie) as { token: Claims }).token)); // kept in use until now
+  jar.set(SESSION, seal(opened(jar.get(SESSION)!))); // kept in use until now
   return { jar, late: (await ask(jar, jwt)).answer };
 }
 const who = async (jar: Jar, jwt = server) => (await ask(jar, jwt)).session?.who ?? null;
@@ -166,12 +172,12 @@ describe("a newer sign-in wins", () => {
       const onTheWay: Answer[] = [late];
       let newest: string | null = "p0";
       for (let step = 1; step <= 25; step++) {
-        now += 1 + pick(MINUTE);
+        now += 1 + pick(10_000); // the whole round within the copy's ten minutes
         const doing = pick(10);
         if (doing < 5) {
           const { session, answer } = await ask(jar, pick(2) ? server : proxy);
           expect(session?.who ?? null, `round ${round}, step ${step}`).toBe(newest);
-          for (const [, value] of answer) if (value) expect((JSON.parse(value) as { token: Claims }).token.who).toBe(newest);
+          for (const [, value] of answer) if (value) expect(opened(value).who).toBe(newest);
           onTheWay.push(answer);
         } else if (doing < 8 && onTheWay.length) {
           land(jar, onTheWay.splice(pick(onTheWay.length), 1)[0]);
@@ -212,7 +218,7 @@ describe("what it leaves alone", () => {
   it("the idle limit: the copy by itself is no session, and Stay Signed In rolls only the cookie the library writes", async () => {
     const { jar } = await signedIn("before");
     land(jar, await signIn(jar, "after"));
-    const copy = jar.get(NEWEST_SIGN_IN_COOKIE);
+    const copy = jar.get(NEWEST_SIGN_IN_COOKIE)!;
     now += 7 * 60 * MINUTE;
     const stayed = await ask(jar);
     expect(stayed.answer.map(([name]) => name)).toEqual([SESSION]);
@@ -221,10 +227,94 @@ describe("what it leaves alone", () => {
     now += 7 * 60 * MINUTE;
     expect(await who(jar)).toBe("after");
     now += IDLE;
-    expect(jar.get(NEWEST_SIGN_IN_COOKIE)).toBe(copy);
+    jar.set(NEWEST_SIGN_IN_COOKIE, copy);
     expect(await who(jar)).toBeNull();
     jar.delete(SESSION);
     expect(await who(jar)).toBeNull();
+  });
+  it("another person's session: answered as theirs, never as the copy's, before and after the copied sign-in idled out", async () => {
+    for (const later of [0, MINUTE, 20 * 60 * MINUTE]) {
+      const { jar } = await signedIn("lee", 3 * DAY, server, LEE);
+      const lee = jar.get(SESSION)!;
+      land(jar, await signIn(jar, "pat"));
+      now += later;
+      jar.set(SESSION, later ? seal(opened(lee)) : lee); // still in use somewhere
+      for (const jwt of [proxy, plain, server]) expect(await who(jar, jwt), `${later} ms later`).toBe("lee");
+    }
+  });
+  it("the same person's older session still in use long after the sign-in: it is no late answer, and an idled-out copy opens nothing", async () => {
+    const { jar } = await signedIn("before", 3 * DAY);
+    const older = opened(jar.get(SESSION)!);
+    land(jar, await signIn(jar, "after"));
+    now += LATE_ANSWER_SEALED_WITHIN_MS;
+    jar.set(SESSION, seal(older));
+    expect(await who(jar)).toBe("after");
+    now += 1000;
+    jar.set(SESSION, seal(older));
+    expect(await who(jar)).toBe("before");
+    now = START + 20 * 60 * MINUTE;
+    jar.set(SESSION, seal(older));
+    expect(await who(jar)).toBe("before");
+  });
+  it("a hub whose idle limit is shorter than the copy's ten minutes: the copy ends with it", async () => {
+    const { jar } = await signedIn("before", 3 * DAY);
+    const older = opened(jar.get(SESSION)!);
+    land(jar, await signIn(jar, "after"));
+    const idle = 4 * MINUTE;
+    now += idle - 1000;
+    jar.set(SESSION, seal(older, idle));
+    expect(await who(jar)).toBe("after");
+    now += 1000;
+    jar.set(SESSION, seal(older, idle));
+    expect(await who(jar)).toBe("before");
+  });
+  it("a session or a copy that lacks a time or an account, and one signed in at the same moment: the session's own", async () => {
+    const { jar } = await signedIn("before", 3 * DAY);
+    const older = opened(jar.get(SESSION)!);
+    land(jar, await signIn(jar, "after"));
+    const { signedInAt } = (await ask(jar)).session!;
+    const says = async (change: Claims) => {
+      jar.set(SESSION, JSON.stringify({ token: { ...older, ...change } }));
+      return (await ask(jar, plain)).session?.who;
+    };
+    expect(await says({})).toBe("after");
+    for (const change of [{ signedInAt: undefined }, { signedInAt }, { signedInAt: "1" }, { iat: undefined }, { [ACCOUNT_CLAIM]: undefined }, { [ACCOUNT_CLAIM]: "" }]) {
+      expect(await says(change), JSON.stringify(change)).toBe("before");
+    }
+    // Sealed by this hub, with one thing missing: the copy's side.
+    for (const drop of ["signedInAt", ACCOUNT_CLAIM]) {
+      const { [drop]: _gone, ...kept } = (await ask(new Map([[SESSION, seal({ ...older, who: "after", signedInAt })]]), plain)).session!;
+      send(jar);
+      await keepNewestSignIn(kept, null, (e) => errors.push(e));
+      jar.set(NEWEST_SIGN_IN_COOKIE, request.set[0][1]);
+      expect(await says({}), drop).toBe("before");
+      expect(await says({ [drop]: undefined }), `${drop} on neither`).toBe("before");
+    }
+    expect(errors).toEqual([]);
+  });
+  it("no exp on the session: its idle limit is not known, and the copy counts for nothing", async () => {
+    const { jar } = await signedIn("before", 3 * DAY);
+    const { exp: _exp, ...older } = opened(jar.get(SESSION)!);
+    land(jar, await signIn(jar, "after"));
+    send(jar);
+    expect(await plain({ token: older })).toMatchObject({ who: "before" });
+  });
+  it("a sign-in never starts from the last one's claims, though the browser holds a copy of it", async () => {
+    const { jar, late } = await signedIn("before");
+    land(jar, await signIn(jar, "after", server, { roles: ["editor"] }));
+    land(jar, late);
+    let given: Claims = {};
+    own.mockImplementationOnce(({ token }) => ((given = { ...token }), { ...token, who: "lee" }));
+    const answer = await signIn(jar, "lee", server, {}, LEE);
+    expect(Object.keys(given)).toEqual(["sub"]);
+    expect(opened(answer.at(-1)![1]!)).not.toHaveProperty("roles");
+    // Nor when the sign-in's own token is one the copy would stand in for.
+    const base = opened(jar.get(SESSION)!);
+    own.mockImplementationOnce(({ token }) => ((given = { ...token }), token));
+    send(jar);
+    await server({ token: base, account: PAT });
+    expect(given).toEqual(base);
+    expect(given.who).toBe("before");
   });
   it("the seven days: an older session's end never moves, with a copy that can't be used or none", async () => {
     const { jar } = await signedIn("before", 50 * MINUTE);
@@ -236,27 +326,39 @@ describe("what it leaves alone", () => {
       land(jar, answer);
       now = START + 50 * MINUTE;
       expect(await who(jar)).toBeNull();
-      jar.set(SESSION, answer[0][1]!);
+      jar.set(SESSION, answer.at(-1)![1]!);
     }
     expect(errors).toEqual([]);
   });
-  it("a sign-in after the copied one: the copy is older and counts for nothing", async () => {
+  it("a sign-in after the copied one replaces the copy, also with no session cookie left and a slow clock", async () => {
     const { jar } = await signedIn("before");
     land(jar, await signIn(jar, "after"));
+    const second = jar.get(SESSION)!;
     const copy = jar.get(NEWEST_SIGN_IN_COOKIE)!;
-    now += MINUTE;
     jar.delete(SESSION);
+    now -= 2000; // this server's clock is behind the last one's
     land(jar, await signIn(jar, "third"));
-    expect(jar.get(NEWEST_SIGN_IN_COOKIE)).toBe(copy);
+    expect(jar.get(NEWEST_SIGN_IN_COOKIE)).not.toBe(copy);
+    expect(await who(jar)).toBe("third");
+    now += MINUTE;
+    land(jar, await signIn(jar, "fourth"));
+    jar.set(SESSION, second);
+    expect(await who(jar)).toBe("fourth");
+  });
+  it("a sign-in that can't be kept clears the copy that was there", async () => {
+    const { jar } = await signedIn("before");
+    land(jar, await signIn(jar, "after"));
+    expect(jar.has(NEWEST_SIGN_IN_COOKIE)).toBe(true);
+    land(jar, await signIn(jar, "third", server, { roles: Array(400).fill("a role name") }));
+    expect(jar.has(NEWEST_SIGN_IN_COOKIE)).toBe(false);
+    expect(request.set.at(-1)).toEqual([NEWEST_SIGN_IN_COOKIE, "", { httpOnly: true, path: "/", expires: new Date(0), sameSite: "lax" }]);
     expect(await who(jar)).toBe("third");
   });
-  it("a copy lasts a day, whoever holds it", async () => {
-    const { jar } = await signedIn("before", 3 * DAY);
-    const old = jar.get(SESSION)!;
+  it("a copy lasts ten minutes, though the browser kept the cookie longer", async () => {
+    const { jar, late } = await signedIn("before", 3 * DAY);
     land(jar, await signIn(jar, "after"));
-    const good = JSON.parse(old) as { token: Claims };
+    land(jar, late);
     now += NEWEST_SIGN_IN_MAX_AGE_SECONDS * 1000 - 1;
-    jar.set(SESSION, seal(good.token));
     expect(await who(jar)).toBe("after");
     now += 1;
     expect(await who(jar)).toBe("before");
@@ -295,7 +397,7 @@ describe("Sign Out and ended sessions", () => {
     expect([...jar.keys()]).toEqual(["sequel.signed-out-at"]);
     now += MINUTE;
     land(jar, await signIn(new Map([...jar, ["__Secure-authjs.state", "x"]]), "after"));
-    expect(request.set[0][2]).toMatchObject({ sameSite: "none", secure: true });
+    expect(request.set[0][2]).toMatchObject({ secure: true });
     land(jar, late);
     for (const jwt of Object.values(setUps)) expect(await who(jar, jwt)).toBe("after");
   });
@@ -303,10 +405,10 @@ describe("Sign Out and ended sessions", () => {
     const { jar, late } = await signedIn("before");
     land(jar, await signIn(jar, "after"));
     const newer = (await ask(jar)).session!;
-    const older = JSON.parse(late[0][1]!) as { token: Claims };
+    const older = opened(late[0][1]!);
     land(jar, late);
     await signOut(jar);
-    expect(rows.map(({ key }) => key).sort()).toEqual([`session:${newer.sid}`, `session:${older.token.sid}`].sort());
+    expect(rows.map(({ key }) => key).sort()).toEqual([`session:${newer.sid}`, `session:${older.sid}`].sort());
   });
   it("and otherwise only the one signed out of", async () => {
     const { jar } = await signedIn("before");
@@ -320,26 +422,80 @@ describe("Sign Out and ended sessions", () => {
     land(jar, await signIn(jar, "after"));
     land(jar, late);
     rows = [{ key: "person:after@example.test", endedAt: new Date(now), reason: "ended-by-admin" }];
-    expect(await who(jar)).toBeNull();
+    const { session, answer } = await ask(jar);
+    expect(session).toBeNull();
+    land(jar, answer);
+    expect([...jar.keys()]).toEqual([]); // neither cookie is left
+  });
+  it("a refusal by the hub's own callback takes the copy with it, at a request or at a sign-in", async () => {
+    const { jar } = await signedIn("before");
+    land(jar, await signIn(jar, "after"));
+    const both = new Map(jar);
+    own.mockReturnValueOnce(null);
+    land(jar, (await ask(jar)).answer);
+    expect([...jar.keys()]).toEqual([]);
+    own.mockReturnValueOnce(null);
+    await signIn(both, "lee", plain, {}, LEE);
+    expect(request.set.map(([name, value]) => [name, value])).toEqual([[NEWEST_SIGN_IN_COOKIE, ""]]);
+  });
+  it("in the proxy the callback sets no cookie: Next would put it in place of the answer's others", async () => {
+    const { jar } = await signedIn("before");
+    land(jar, await signIn(jar, "after"));
+    now += 8 * DAY;
+    jar.set(SESSION, seal(opened(jar.get(SESSION)!)));
+    for (const jwt of [proxy, plain]) {
+      if (jwt === plain) own.mockReturnValueOnce(null); // the seven days refuse it in the proxy
+      expect((await ask(jar, jwt)).session).toBeNull();
+      expect(request.set).toEqual([]);
+    }
+  });
+  it("the proxy deletes it instead: when its answer ends the session, and when the browser has no session left", async () => {
+    const { jar } = await signedIn("before");
+    land(jar, await signIn(jar, "after"));
+    const copy = `${NEWEST_SIGN_IN_COOKIE}=${jar.get(NEWEST_SIGN_IN_COOKIE)}`;
+    const after = async (cookie: string, answer: Response | undefined, async_ = true) => {
+      const req = { nextUrl: { pathname: "/page" }, headers: new Headers({ cookie }) };
+      const got = await bypassOnSignOut((_req: typeof req) => (async_ ? Promise.resolve(answer) : answer))(req);
+      return got?.headers.getSetCookie() ?? null;
+    };
+    const live = () => new Response(null, { headers: { "set-cookie": `${SESSION}=x; Path=/` } });
+    const ended = () => new Response(null, { headers: { "set-cookie": `${SESSION}=; Max-Age=0; Path=/` } });
+    const deleted = expect.stringMatching(/^sequel\.newest-sign-in=; .*Max-Age=0; Expires=Thu, 01 Jan 1970/);
+    for (const waits of [true, false]) {
+      expect(await after(`${SESSION}=x; ${copy}`, live(), waits)).toEqual([`${SESSION}=x; Path=/`]);
+      expect(await after(`${SESSION}=x; ${copy}`, ended(), waits)).toEqual([`${SESSION}=; Max-Age=0; Path=/`, deleted]);
+      expect(await after(copy, new Response(null), waits)).toEqual([deleted]);
+      expect(await after(`${SESSION}=; ${copy}`, new Response(null), waits)).toEqual([deleted]);
+      expect(await after(`${SESSION}=x`, ended(), waits)).toHaveLength(1);
+      expect(await after(copy, undefined, waits)).toBeNull();
+    }
+    expect(await after(copy, Response.redirect("https://hub.example/"))).toEqual([]); // headers that can't be changed
+  });
+  it("the library's own sign-out address: its event deletes the copy", async () => {
+    const { jar } = await signedIn("before");
+    land(jar, await signIn(jar, "after"));
+    send(jar);
+    await recordSignOut(store)({ token: opened(jar.get(SESSION)!) });
+    expect(setByNext()).toEqual([[NEWEST_SIGN_IN_COOKIE, null]]);
   });
 });
 
 describe("the second cookie", () => {
-  it("is HttpOnly, sealed, a day long, and says nothing of the person", async () => {
+  it("is HttpOnly, sealed, ten minutes long, and says nothing of the person", async () => {
     const { jar } = await signedIn("before");
     await signIn(jar, "after");
     expect(request.set).toHaveLength(1);
     const [name, value, options] = request.set[0];
     expect(name).toBe("sequel.newest-sign-in");
-    expect(options).toEqual({ httpOnly: true, path: "/", maxAge: 86_400, sameSite: "none", secure: true });
+    expect(options).toEqual({ httpOnly: true, path: "/", maxAge: 600, sameSite: "lax", secure: true });
     expect(value).toMatch(/^[\w-]+$/);
-    expect(atob(value.replaceAll("-", "+").replaceAll("_", "/"))).not.toMatch(/after|example|reader|signedInAt/);
+    expect(atob(value.replaceAll("-", "+").replaceAll("_", "/"))).not.toMatch(/after|example|reader|signedIn|pat-1/);
     const again = (await signIn(jar, "after"), request.set[0][1]);
     expect(again).not.toBe(value);
   });
-  it("on plain http it is Lax and not Secure, as the session cookie is", async () => {
+  it("on plain http it is not Secure, as the session cookie is not", async () => {
     await signIn(new Map([["authjs.session-token.0", "x"]]), "after");
-    expect(request.set[0][2]).toMatchObject({ sameSite: "lax", secure: false });
+    expect(request.set[0][2]).toMatchObject({ secure: false });
   });
   it("altered, or sealed under another secret, it is passed over", async () => {
     const { jar, late } = await signedIn("before");
@@ -362,6 +518,12 @@ describe("the second cookie", () => {
     vi.stubEnv("AUTH_SECRET", "x");
     await signIn(jar, "after", server, { roles: Array(400).fill("a role name") });
     expect(request.set).toEqual([]);
+    vi.stubEnv("AUTH_SECRET", undefined);
+    vi.stubEnv("NEXTAUTH_SECRET", "the older name"); // enough by itself, as for the library
+    const { jar: other, late } = await signedIn("before");
+    land(other, await signIn(other, "after"));
+    land(other, late);
+    expect(await who(other)).toBe("after");
     expect(String(errors[1])).toMatch(/too large to keep a copy of/);
   });
   it("leaves out the library's photo, which could fill it by itself", async () => {

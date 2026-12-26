@@ -32,8 +32,9 @@
 //    nothing in a tab left open across a deploy (v0.55.0).
 // 7. A hub that keeps a list of ended sessions refuses what is on it, and any
 //    session seven days after its sign-in (./ended-sessions, v0.56.0).
-// 8. A sign-in made while an older one is still good wins over it, also when a
-//    late answer puts the older one's cookie back (./newest-sign-in, v0.57.1).
+// 8. A sign-in made while the same person's older one is still good wins over it,
+//    also when a late answer puts the older one's cookie back (./newest-sign-in,
+//    v0.57.1).
 
 import { AUTHJS_SESSION_COOKIE, NEWEST_SIGN_IN_COOKIE } from "./newest-sign-in";
 import { isOwnPath } from "./own-path";
@@ -211,8 +212,25 @@ export function bypassOnSignOut<Args extends [{ nextUrl: { pathname: string } },
 ): (...args: Args) => Result | undefined {
   return (...args: Args) => {
     const { pathname } = args[0].nextUrl;
-    return setsOrEndsSession(pathname) || isSignInStartPath(pathname) ? undefined : proxy(...args);
+    if (setsOrEndsSession(pathname) || isSignInStartPath(pathname)) return undefined;
+    const cookies = (args[0] as { headers?: HeaderReader }).headers?.get("cookie") ?? null;
+    const result = proxy(...args);
+    if (!cookies?.includes(`${NEWEST_SIGN_IN_COOKIE}=`)) return result;
+    return (result instanceof Promise ? result.then((answer) => withoutCopy(cookies, answer)) : withoutCopy(cookies, result)) as Result;
   };
+}
+
+// The copy of a newer sign-in (rule 8) goes with the session: on an answer that
+// deletes the session cookie, and when the browser has none left (it idled out).
+function withoutCopy(cookies: string, answer: unknown): unknown {
+  const headers = (answer as Response | null | undefined)?.headers;
+  const ended = () => headers?.getSetCookie?.().some((cookie) => /^[^=]+=(;|$)/.test(cookie) && AUTHJS_SESSION_COOKIE.test(cookie.split("=")[0]));
+  try {
+    if (headers && (!sessionCookieNames(cookies).length || ended())) headers.append("set-cookie", expireCookie(NEWEST_SIGN_IN_COOKIE, "lax"));
+  } catch {
+    // An answer whose headers can't be changed: a later request deletes it.
+  }
+  return answer;
 }
 
 // Sign Out refuses only a press the browser says came from another site: by
@@ -226,13 +244,14 @@ export function isCrossSiteRequest(headers: HeaderReader): boolean {
 
 // The session's cookies on a request, Auth.js's unless `match` says otherwise.
 // Used to clear the session by hand when the library's own signOut throws, so
-// Sign Out still ends the session instead of failing.
+// Sign Out still ends the session instead of failing. A cookie with no value is
+// none: Next can leave a deleted one behind empty, and it says nothing of a session.
 
 export function sessionCookieNames(cookieHeader: string | null, match: RegExp = AUTHJS_SESSION_COOKIE): string[] {
   if (!cookieHeader) return [];
   const names = cookieHeader
     .split(";")
-    .map((part) => part.split("=")[0]?.trim() ?? "")
+    .map((part) => /^\s*([^=]+?)\s*=\s*\S/.exec(part)?.[1] ?? "")
     .filter((name) => name && match.test(name));
   return [...new Set(names)];
 }

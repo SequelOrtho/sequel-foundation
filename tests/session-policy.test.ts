@@ -282,6 +282,14 @@ describe("helpers", () => {
     expect(sessionCookieNames("a=1; authjs.session-token=x; authjs.csrf-token=y")).toEqual(["authjs.session-token"]);
     expect(sessionCookieNames(null)).toEqual([]);
   });
+  it("a cookie with no value is no session: someone who idled out is not told that a session ended", () => {
+    const emptied = "authjs.state=; __Secure-authjs.pkce.code_verifier=; authjs.session-token=; __Secure-authjs.session-token.0= ; authjs.session-token.1=";
+    expect(sessionCookieNames(emptied)).toEqual([]);
+    expect(sessionCookieNames(`${emptied}; authjs.session-token.2 = x`)).toEqual(["authjs.session-token.2"]);
+    const asked = (cookie: string) => signedOutResponse(new Request("https://hub.example/orders", { headers: { cookie } }), { sayEnded: true }).headers.get("location");
+    expect(asked(emptied)).toBe("https://hub.example/auth/signin?callbackUrl=%2Forders");
+    expect(asked("authjs.session-token=x")).toContain("ended=1");
+  });
   it("detects cross-site requests only when the browser says so", () => {
     expect(isCrossSiteRequest(new Headers({ "sec-fetch-site": "cross-site" }))).toBe(true);
     expect(isCrossSiteRequest(new Headers({ "sec-fetch-site": "same-origin" }))).toBe(false);
