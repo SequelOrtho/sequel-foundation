@@ -9,7 +9,7 @@
 // out. This tells the two apart for that sentence, and changes nothing else: the
 // request is refused before it is asked.
 //
-// Four hubs each kept this as a file of their own; it is lifted from them as it
+// Four hubs, six by the release, each kept this as a file of their own; it is lifted as it
 // was, with the library's reader and the secret as parameters.
 
 import { AUTHJS_SESSION_COOKIE } from "./newest-sign-in";

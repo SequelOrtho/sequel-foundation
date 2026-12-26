@@ -484,7 +484,7 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 ## Lessons learned (Dec 2026, sign-out follow-ups: v0.58.0)
 
-- **The same local file in four hubs is a lift that is late.** "Signed out here" was one text four times; `signedOutHere` takes the library's reader as a parameter, since this package does not depend on the library. Compared with the hubs' copy over generated requests, in a scratch copy with the real library too.
+- **The same local file in four hubs is a lift that is late.** "Signed out here" was one text four times (six by the release); `signedOutHere` takes the library's reader as a parameter, since this package does not depend on the library. Compared with the hubs' copy over generated requests, in a scratch copy with the real library too.
 - **Two findings that disagree are one finding not yet read closely.** One browser run said an unread refused answer is never reported to the page, another that it always is. Both were right: it is lost when the answer says `no-store`, and any refusal is lost when the call is aborted after its status was read. Say which header and which caller a browser result was seen with.
 - **A variable that is deliberately unset in one state needs a twin.** `--seq-floating-save-h` is not set while a notice shows, so "add the notice's room" alone left Back to Top inside a Save bar standing on the line.
 - **A source reader passes only what it is certain of.** What it cannot read is listed as not read, never passed and never guessed.
