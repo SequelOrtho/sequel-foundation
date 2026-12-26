@@ -34,7 +34,8 @@
 // every `$transaction` there leaves one out, or writes it as a plain number that
 // is too short. Where a call leaves one out, the client's `transactionOptions`
 // count. Anything else is an expression and is taken at its word: a sum, a
-// constant's name, a shorthand, a spread. ADOPTING.md step 7 lists what that misses.
+// conditional, a constant's name, a shorthand, a spread, a key in brackets, a
+// getter. ADOPTING.md step 7 lists what that misses.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
 import { END_PERSON_WRITE_LIMIT_MS, LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
@@ -289,12 +290,23 @@ function setUpsIn(source: string): number {
   return names.reduce((calls, name) => calls + [...source.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))].length, 0);
 }
 
+/** A regular expression, from its first slash, and what must stand before one: elsewhere the slash divides. */
+const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
+const BEFORE_PATTERN = /(?:[(,=:[!&|?{};>]|\b(?:return|typeof|case|in|of|await|void|yield))\s*$/;
+
 /** The parts between the bracket at `open` and its partner, split at the commas of that level; null when it has no partner. */
 function partsAt(source: string, open: number): string[] | null {
   const parts = [""];
   let depth = 0;
   for (let i = open; i < source.length; i++) {
     const char = source[i];
+    PATTERN.lastIndex = i;
+    const pattern = char === "/" && BEFORE_PATTERN.test(source.slice(open, i)) ? PATTERN.exec(source)?.[0] : undefined;
+    if (pattern) {
+      parts[parts.length - 1] += pattern; // its brackets, quotes and commas are not the code's
+      i += pattern.length - 1;
+      continue;
+    }
     if (/["'`]/.test(char)) {
       const from = i;
       do i += source[i] === "\\" ? 2 : 1; while (i < source.length && source[i] !== char);
@@ -316,10 +328,12 @@ type WriteLimit = (typeof WRITE_LIMITS)[number];
 function limitIn(options: string | undefined, name: WriteLimit): number | "left out" | "unread" {
   if (options === undefined) return "left out";
   const parts = options.startsWith("{") ? partsAt(options, 0) : null;
-  if (!parts || parts.some((part) => part.startsWith("..."))) return "unread";
+  // A spread, a key in brackets or a getter can give any name a value.
+  if (!parts || parts.some((part) => /^(?:\.\.\.|\[|get\s+["'\w[])/.test(part))) return "unread";
   const written = parts.filter((part) => new RegExp(`^["']?${name}\\b`).test(part)).at(-1);
   if (written === undefined) return "left out";
-  const value = /:\s*(\d[\d_]*)$/.exec(written)?.[1];
+  // The whole value, tied to its key: not the last number of a longer expression.
+  const value = /^["']?\w+["']?\s*:\s*(\d[\d_]*)$/.exec(written)?.[1];
   return value ? Number(value.replaceAll("_", "")) : "unread";
 }
 

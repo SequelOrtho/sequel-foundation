@@ -220,11 +220,15 @@ describe("endedSessionIssues", () => {
       `${TYPE}${more}\nexport const endedSessionStore: EndedSessionStore = { end: (rows) => prisma.${call}rows.flatMap((row) => [a({ x: ")" }), b(row, 1)]), ${options}) };`;
     const client = (options: string) => ({ "lib/db.ts": `new PrismaClient({ adapter, transactionOptions: { ${options} } });` });
     const both = "maxWait: 10_000, timeout: 15_000";
+    const withPattern = (options: string) =>
+      `${TYPE}export const s: EndedSessionStore = { end: (rows) => prisma.$transaction(rows.filter((r) => /\\)$/.test(r.key) && r.n / 2 > 1 / r.m).map((r) => { return /\\}/.test(r.key) ? a(r) : b(r); }), ${options}) };`;
 
     it.each<[string, Record<string, string>, string]>([
       ["no options", { [path]: store("") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
       ["only a comment", { [path]: store("// { timeout: 15_000 }\n") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
       ["declared and never passed", { [path]: store("", `const LATE_WRITE = { ${both} };`) }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["none, after a regular expression with a lone closing bracket", { [path]: withPattern("") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
+      ["short ones, after such an expression", { [path]: withPattern("{ maxWait: 3000, timeout: 5000 }") }, "maxWait is 3000 ms, timeout is 5000 ms"],
       ["another long timeout in the file", { [path]: store("", "fetch(url, { timeout: 60_000, maxWait: 60_000 });") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
       ["typed, with none", { [path]: store("", "", "$transaction<Row, Row[]>(") }, "maxWait is Prisma's own 2000 ms, timeout is Prisma's own 5000 ms"],
       ["the function form", { [path]: `${TYPE}prisma.$transaction(async (tx) => { await tx.a(1, 2); }, { maxWait: 9000 });` }, "timeout is Prisma's own 5000 ms"],
@@ -244,6 +248,10 @@ describe("endedSessionIssues", () => {
       ["both as numbers", { [path]: store(`{ ${both} }`) }],
       ["a trailing comma", { [path]: store(`{ ${both}, },\n`) }],
       ["a sum", { [path]: store("{ maxWait: 10 * 1000, timeout: 15 * 1000 }") }],
+      ["a conditional that ends in a short number", { [path]: store("{ maxWait: slow ? 60_000 : 5_000, timeout: slow ? 60_000 : 5_000 }") }],
+      ["keys in brackets", { [path]: store("{ ['maxWait']: 10_000, ['timeout']: 15_000 }") }],
+      ["getters", { [path]: store("{ get maxWait() { return 10_000; }, get timeout() { return 15_000; } }") }],
+      ["a regular expression with a lone closing bracket before the options", { [path]: withPattern(`{ ${both} }`) }],
       ["shorthands", { [path]: store("{ maxWait, timeout }", "const timeout = 15_000, maxWait = 10_000;") }],
       ["a constant", { [path]: store("LATE_WRITE", `const LATE_WRITE = { ${both} };`) }],
       ["constants inside, and a spread", { [path]: store("{ maxWait: WAIT, timeout: LIMITS.write }"), "lib/b.ts": store("{ ...LATE }") }],

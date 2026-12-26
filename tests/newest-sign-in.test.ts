@@ -221,7 +221,7 @@ describe("what it leaves alone", () => {
     expect((await ask(jar)).session).toMatchObject({ who: "before" });
   });
   it("an ordinary first sign-in: no second cookie, and nothing reported", async () => {
-    const jar: Jar = new Map([["authjs.callback-url", "/"], ["sequel.signed-out-at", String(START - DAY)]]);
+    const jar: Jar = new Map([["authjs.callback-url", "/"], ["sequel.signed-out-at", String(START - 11 * MINUTE)], [`${SESSION}.0`, ""]]); // emptied: no session
     land(jar, await signIn(jar, "first"));
     expect([...jar.keys()].filter((name) => /newest/.test(name))).toEqual([]);
     expect(await who(jar)).toBe("first");
