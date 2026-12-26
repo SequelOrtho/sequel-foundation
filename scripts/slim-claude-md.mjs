@@ -4,17 +4,56 @@
 // rules). Run it when the hub's CLAUDE.md size test fails.
 //
 //   node node_modules/@sequel/foundation/scripts/slim-claude-md.mjs [repo-dir] [--dry-run]
+//       [--keep "A section's heading"]… [--under <bytes>]
+//
+// --keep names a section that stays in CLAUDE.md whole, beside the ones that
+// always do (the heading's first words are enough; give it once per section).
+// --under asks for a smaller result than the usual four fifths of the limit,
+// and lets shorter entries move to get there. Without them it splits as it
+// did. An option it does not know, and a second folder, are refused (before
+// v0.58.1 an unknown option was ignored).
+//
+// The foundation's own CLAUDE.md was slimmed with (v0.58.1), and is again with:
+//   node scripts/slim-claude-md.mjs . --keep "What this repo is" --keep "Commands" \
+//     --keep "Releasing" --keep "The fleet" --under 110000
+//
+// As that file grows, entries too short to move add up, and the run then says
+// the result is not under the size asked for: raise --under (to the limit at
+// most), or leave it out.
 //
 // It writes nothing unless the original can be rebuilt byte for byte from
 // the result, the result is under the limit, and every check a hub's test
 // makes passes on what it wrote. Review the change and open a pull request.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CLAUDE_MD_LIMIT_BYTES, CLAUDE_NOTES_DIR, claudeMdIssues, splitClaudeMd } from "../testing/claude-md.mjs";
+import { CLAUDE_MD_LIMIT_BYTES, CLAUDE_NOTES_DIR, DEFAULT_KEPT_SECTIONS, claudeMdIssues, claudeSectionHeadings, splitClaudeMd } from "../testing/claude-md.mjs";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
-const root = resolve(args.find((a) => !a.startsWith("--")) ?? ".");
+const keep = [];
+let under = null;
+let dir = null;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg === "--dry-run") continue;
+  if (arg === "--keep" || arg === "--under") {
+    const value = args[(i += 1)];
+    if (value === undefined || value.startsWith("--")) {
+      console.error(`slim-claude-md: ${arg} needs a value`);
+      process.exit(1);
+    }
+    if (arg === "--keep") keep.push(value.replace(/^##\s*/, "").trim());
+    else under = /^\d+$/.test(value) ? Number(value) : NaN;
+  } else if (arg.startsWith("--")) {
+    console.error(`slim-claude-md: unknown option ${arg}`);
+    process.exit(1);
+  } else if (dir !== null) {
+    // A heading given without its quotes: `--keep The fleet` would keep every section that starts "The".
+    console.error(`slim-claude-md: "${arg}" is a second folder; put a heading of more than one word in quotes`);
+    process.exit(1);
+  } else dir = arg;
+}
+const root = resolve(dir ?? ".");
 const file = join(root, "CLAUDE.md");
 const notes = join(root, CLAUDE_NOTES_DIR);
 const fail = (msg) => {
@@ -22,6 +61,8 @@ const fail = (msg) => {
   process.exit(1);
 };
 
+if (keep.some((name) => !name)) fail("--keep needs a section's heading");
+if (under !== null && !(under > 0 && under <= CLAUDE_MD_LIMIT_BYTES)) fail(`--under takes a number of bytes, at most the limit (${CLAUDE_MD_LIMIT_BYTES})`);
 if (!existsSync(file)) fail(`no CLAUDE.md in ${root}`);
 const src = readFileSync(file, "utf8");
 const existing = Object.fromEntries(
@@ -36,11 +77,22 @@ const LADDER = [
   { entryBytes: 1000, sectionBytes: 5000 },
   { entryBytes: 700, sectionBytes: 2000 },
 ];
+// One more rung, only for a run that asks for less with --under.
+if (under !== null) LADDER.push({ entryBytes: 500, sectionBytes: 1000 });
+const enough = under ?? CLAUDE_MD_LIMIT_BYTES * 0.8;
+// A kept section is named for this run only: a later run without --keep may move it.
+const kept = keep.length ? { exempt: [...DEFAULT_KEPT_SECTIONS, ...keep] } : {};
+if (keep.length) {
+  // As the split reads them: a "## " line inside a code fence is no section.
+  const headings = claudeSectionHeadings(src);
+  const unknown = keep.filter((name) => !headings.some((heading) => heading.startsWith(name)));
+  if (unknown.length) fail(`--keep names no section of CLAUDE.md: ${unknown.join("; ")}`);
+}
 let result;
 try {
   for (const step of LADDER) {
-    result = splitClaudeMd(src, { existing, ...step });
-    if (Buffer.byteLength(result.claudeMd) < CLAUDE_MD_LIMIT_BYTES * 0.8) break;
+    result = splitClaudeMd(src, { existing, ...kept, ...step });
+    if (Buffer.byteLength(result.claudeMd) < enough) break;
   }
 } catch (e) {
   fail(e instanceof Error ? e.message : String(e));
@@ -51,10 +103,12 @@ console.log(`CLAUDE.md: ${before} -> ${after} bytes; ${result.moved} entries mov
 for (const [name, content] of Object.entries(result.files)) console.log(`  ${CLAUDE_NOTES_DIR}/${name}.md  ${Buffer.byteLength(content)} bytes`);
 if (result.moved === 0) {
   if (before >= CLAUDE_MD_LIMIT_BYTES) fail("nothing long enough to move, and the file is still over the limit: its sections are made of short entries. Split it by hand.");
+  if (under !== null && before >= under) fail(`nothing long enough to move, and the file is ${before} bytes, not under ${under}.`);
   console.log("Nothing to move.");
   process.exit(0);
 }
 if (after >= CLAUDE_MD_LIMIT_BYTES) fail(`the result would still be ${after} bytes (limit ${CLAUDE_MD_LIMIT_BYTES}); nothing written.`);
+if (under !== null && after >= under) fail(`the result would be ${after} bytes, not under ${under}; nothing written.`);
 if (dry) process.exit(0);
 
 // Anything that goes wrong from here on, a failed write included, puts the

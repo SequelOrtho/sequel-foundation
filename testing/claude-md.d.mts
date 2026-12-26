@@ -4,6 +4,10 @@ export declare const CLAUDE_MD_LIMIT_BYTES: number;
 export declare const CLAUDE_NOTES_DIR: string;
 /** The heading of the section that explains the layout. */
 export declare const CLAUDE_INDEX_HEADING: string;
+/** Sections `splitClaudeMd` never moves an entry out of, by the first words of their heading. */
+export declare const DEFAULT_KEPT_SECTIONS: readonly string[];
+/** The file's section headings ("## " lines outside code fences), without the marks. */
+export declare function claudeSectionHeadings(claudeMd: string): string[];
 
 export interface ClaudeIndexLine {
     /** The line up to the arrow. */

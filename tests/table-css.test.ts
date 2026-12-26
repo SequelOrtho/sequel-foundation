@@ -11,7 +11,7 @@ import { compileThemeCss, flattenCss } from "./_tailwind";
 // is that the file an app imports holds exactly what the generator writes;
 // the rest read the rules the way a browser will, flattened. What they DO in a
 // layout only a browser can show: the release's browser check is recorded in
-// CLAUDE.md ("Lessons learned (Dec 2026, tables without sideways scroll)").
+// docs/claude/lessons-learned-s28.md ("Lessons learned (Dec 2026, tables without sideways scroll)").
 const theme = readFileSync(join(__dirname, "../brand/theme.css"), "utf8");
 const block = theme.slice(theme.indexOf(TABLE_CSS_START), theme.indexOf(TABLE_CSS_END) + TABLE_CSS_END.length);
 const rules = flattenCss(block);
@@ -100,7 +100,7 @@ describe("a stacking table", () => {
 });
 
 // v0.52.0: two opt-ins lifted from the Missed Punch Hub. What they do in a
-// layout is recorded in CLAUDE.md ("Lessons learned (Dec 2026, print as a
+// layout is recorded in docs/claude/lessons-learned-s29.md ("Lessons learned (Dec 2026, print as a
 // table and cards in columns: v0.52.0)"); here, what the rules say.
 describe("cards in columns (data-card-columns)", () => {
   const sizes = STACK_SIZES.filter((s) => s > CARD_COLUMNS.from);

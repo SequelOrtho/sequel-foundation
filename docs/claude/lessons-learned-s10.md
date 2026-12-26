@@ -1,0 +1,5 @@
+# Lessons learned (Nov 2026, Graph sender + in-app alerts lift — v0.39.0) (lessons-learned-s10)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Nov 2026, Graph sender + in-app alerts lift — v0.39.0)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **"Copy now, lift later" has a date.** The Graph app-only sender went project-insights → scheduler-hub → incident-event-hub → Sequel_Ortho by copy, each copy a little different (two timeouts vs one budget, raw error bodies vs codes only, no token cache vs one). The lift took the newest copy (Sequel_Ortho's, after the independent review of its task-email pull request) and kept every hub-specific knob as a parameter: the runbook named in a 403 (`docsHint`), the log tag, the log ref, the budget. A hub that consumes it loses nothing but its copy.

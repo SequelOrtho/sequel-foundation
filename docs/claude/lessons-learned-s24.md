@@ -1,0 +1,5 @@
+# Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0) (lessons-learned-s24)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **Byte for byte is not the same as rightly filed.** The independent read of the release found a `## ` line inside a quoted code block taken for a heading: the entry was cut in two and its neighbour filed under the wrong index line, with the rebuild still exact. The fix read three-mark fences only, and the next read cut an entry the same way with a four-mark fence quoting a three-mark one: a fence now closes only on its own mark, at least as long, with nothing after it. Headings, entries and index lines are all read outside code fences, the check fails an entry that has no index line, and the command puts the checkout back when a write fails, not only when its own check does.

@@ -1,0 +1,5 @@
+# Lessons learned (Nov 2026, the browser check in a cloud session — v0.41.0) (lessons-learned-s13)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Nov 2026, the browser check in a cloud session — v0.41.0)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **A pinned Playwright asks for one exact Chromium build, and a cloud session has a different one.** Every hub pins `@playwright/test`; the session machine ships a single Chromium at `/opt/pw-browsers/chromium` for a newer Playwright and cannot download another. Each session's browser check failed to launch and was re-pointed by hand (the owner saw the message "often"). `chromiumLaunchOptions(chromium.executablePath())` from `testing/browser` in each hub's `playwright.config.ts` falls back only when the pinned build is missing, so CI and laptops are unchanged.

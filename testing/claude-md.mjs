@@ -18,6 +18,8 @@ import { join } from "node:path";
 export const CLAUDE_MD_LIMIT_BYTES = 150_000;
 export const CLAUDE_NOTES_DIR = "docs/claude";
 export const CLAUDE_INDEX_HEADING = "Where the rulings are (read this first)";
+/** Sections splitClaudeMd never moves an entry out of, by the first words of their heading (its `exempt` option replaces the list). */
+export const DEFAULT_KEPT_SECTIONS = ["Working with the owner", "The review gate", "Production secrets", CLAUDE_INDEX_HEADING];
 
 const ARROW = " → ";
 const bytes = (s) => Buffer.byteLength(s, "utf8");
@@ -59,6 +61,13 @@ export function claudeIndexLines(claudeMd) {
       return m ? [{ stem: line.slice(0, m.index), name: m[1] }] : [];
     })
     .filter((l) => l.name !== "name");
+}
+
+/** The file's section headings ("## " lines outside code fences), without the marks: what `splitClaudeMd` splits at. */
+export function claudeSectionHeadings(claudeMd) {
+  const lines = claudeMd.split(/\r?\n/);
+  const inFence = fenced(lines);
+  return lines.filter((line, i) => line.startsWith("## ") && !inFence[i]).map((line) => line.slice(3).trim());
 }
 
 /** Text with its markdown marks taken off and its spacing collapsed, so an index line can be compared with the entry it was cut from. */
@@ -218,7 +227,7 @@ export function splitClaudeMd(src, options = {}) {
   const sectionMin = options.sectionBytes ?? 15_000;
   const partBytes = options.partBytes ?? 100_000;
   const titleChars = options.titleChars ?? 180;
-  const exempt = options.exempt ?? ["Working with the owner", "The review gate", "Production secrets", CLAUDE_INDEX_HEADING];
+  const exempt = options.exempt ?? DEFAULT_KEPT_SECTIONS;
   const notesDir = options.notesDir ?? CLAUDE_NOTES_DIR;
   const existing = options.existing ?? {};
   const lines = src.split("\n");
@@ -261,7 +270,9 @@ export function splitClaudeMd(src, options = {}) {
       const tail = [];
       while (blk.length && blk[blk.length - 1] === "") tail.push(blk.pop());
       const text = blk.join("\n");
-      if (!blk.length || bytes(text) <= threshold) {
+      // An index line already there stays where it is, whatever its length: one
+      // lengthened by hand to carry a ruling is still a pointer, never an entry.
+      if (!blk.length || bytes(text) <= threshold || claudeIndexLines(text).some((line) => line.name in existing)) {
         out.push(...blk, ...tail);
         continue;
       }

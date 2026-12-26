@@ -1,0 +1,5 @@
+# Lessons learned (Dec 2026, a hover colour with no dark twin: v0.49.2) (lessons-learned-s25)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, a hover colour with no dark twin: v0.49.2)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **A plain `hover:` colour beats a `dark:` colour by specificity, wherever it is emitted.** "Show fewer" was `text-red-700 dark:text-red-400 hover:text-red-800`: the dark variant is a `:where()` (no weight) and `:hover` counts, so the hovered link went red-800 in the dark theme, 2.37:1 on the dark page and 1.78:1 on a zinc-800 row. The fix is a `dark:hover:` twin (red-300, 7.76:1 at worst). The test picks the winning rule from the compiled stylesheet by specificity and then order, per theme and pointer state (`tests/show-more-contrast.test.ts`); a check of emit order alone would have called the old string fine.
