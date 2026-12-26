@@ -55,6 +55,21 @@ describe("signOutWaitIssues", () => {
     expect(signOutWaitIssues([right, note])).toEqual([]);
   });
 
+  it("is not satisfied by the helper's name in a comment, wherever the file is", () => {
+    const files = [
+      layout(`<SessionWatch trackSaves={false} /><SignOutForm />`),
+      { path: "lib/save.ts", source: `// trackSave(save()) was tried here\n/* trackSave( */\nexport const save = () => fetch('/api/x', { method: 'POST' });` },
+    ];
+    expect(signOutWaitIssues(files)).toEqual([expect.stringMatching(/trackSaves=\{false\} and no file calls trackSave/)]);
+  });
+
+  it("finds a second door written with single quotes or back-quotes, in a file under lib", () => {
+    for (const quote of ["'", "`"]) {
+      const source = `export const Door = () => <form method='post' action=${quote}/auth/sign-out${quote}><button>Sign Out</button></form>;`;
+      expect(signOutWaitIssues([right, { path: "lib/door.tsx", source }])).toEqual([expect.stringMatching(/^lib\/door\.tsx: a form of the hub's own/)]);
+    }
+  });
+
   it("keeps what follows an address on the same line", () => {
     const source = `const help = "https://example.org/help"; export const H = () => <><SessionWatch /><SignOutForm /></>;`;
     expect(signOutWaitIssues([{ path: "app/h.tsx", source }])).toEqual([]);

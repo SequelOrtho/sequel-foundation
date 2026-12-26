@@ -46,9 +46,10 @@ import { SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, savesInFlight, signOutMustWa
 // and whatever goes wrong while waiting (decided here, not an owner ruling):
 //   - a save refused, failed or never answered: sent when the wait ends;
 //   - an error in a page's flush: caught, then as above;
-//   - the page closed, reloaded or sent elsewhere while waiting: sent as the
-//     page goes, in a request that outlives it. The edit may be lost; the
-//     person is signed out;
+//   - the page closed, reloaded, sent elsewhere or put out of sight (another
+//     tab, a phone's home screen) while waiting: sent at that moment, in a
+//     request that outlives the page. The edit may be lost; the person is
+//     signed out;
 //   - this form taken off the page while waiting: sent from a form of its own.
 // The one thing that still keeps a person signed in is the question about
 // unsaved changes, asked at the press and before anything is waited for, as
@@ -119,11 +120,21 @@ export function SignOutForm({
     waiting.current = true;
     setBusy(true);
     // The page going away is the only thing that can stop the code below.
+    // Hidden counts too: a phone can end a page it has put away with no
+    // other word. Sent once; the route takes a second sign-out as it takes
+    // the first, so the form's own post after it changes nothing.
+    let gone = false;
     const onHide = () => {
+      if (gone) return;
+      gone = true;
       leaving();
       sendAsThePageGoes(action);
     };
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") onHide();
+    };
     window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHidden);
     try {
       if (flush) flushBeforeSignOut();
       await waitForSaves(SIGN_OUT_SAVE_WAIT_MS);
@@ -131,6 +142,7 @@ export function SignOutForm({
       // Nothing here may keep the person signed in.
     } finally {
       window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHidden);
       waiting.current = false;
     }
     send();

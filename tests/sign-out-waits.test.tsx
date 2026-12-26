@@ -391,6 +391,30 @@ describe("the wait cannot keep a person signed in", () => {
     expect(otherTab).toHaveBeenCalledTimes(1);
   });
 
+  it("sends it when the page is put out of sight during the wait, and once however the page then goes", async () => {
+    const beacon = vi.fn(() => true);
+    vi.stubGlobal("navigator", { ...navigator, sendBeacon: beacon });
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    render(<Page />);
+    pressSignOutFromTheBox();
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(beacon).not.toHaveBeenCalled(); // back in sight is not a going
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(beacon).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(beacon).toHaveBeenCalledTimes(1);
+    expect(otherTab).toHaveBeenCalledTimes(1);
+    // The page was only out of sight: when the wait ends the form is posted as well.
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => new Promise((r) => setTimeout(r, 5)));
+    expect(posted()).toHaveLength(1);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(beacon).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to a request that outlives the page where there is no beacon, or it is refused", () => {
     vi.stubGlobal("navigator", { ...navigator, sendBeacon: () => false });
     render(<Page />);
