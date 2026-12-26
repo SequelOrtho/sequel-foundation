@@ -18,6 +18,8 @@ import { join } from "node:path";
 export const CLAUDE_MD_LIMIT_BYTES = 150_000;
 export const CLAUDE_NOTES_DIR = "docs/claude";
 export const CLAUDE_INDEX_HEADING = "Where the rulings are (read this first)";
+/** Sections splitClaudeMd never moves an entry out of, by the first words of their heading (its `exempt` option replaces the list). */
+export const DEFAULT_KEPT_SECTIONS = ["Working with the owner", "The review gate", "Production secrets", CLAUDE_INDEX_HEADING];
 
 const ARROW = " → ";
 const bytes = (s) => Buffer.byteLength(s, "utf8");
@@ -218,7 +220,7 @@ export function splitClaudeMd(src, options = {}) {
   const sectionMin = options.sectionBytes ?? 15_000;
   const partBytes = options.partBytes ?? 100_000;
   const titleChars = options.titleChars ?? 180;
-  const exempt = options.exempt ?? ["Working with the owner", "The review gate", "Production secrets", CLAUDE_INDEX_HEADING];
+  const exempt = options.exempt ?? DEFAULT_KEPT_SECTIONS;
   const notesDir = options.notesDir ?? CLAUDE_NOTES_DIR;
   const existing = options.existing ?? {};
   const lines = src.split("\n");

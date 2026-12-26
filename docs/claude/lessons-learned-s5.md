@@ -1,0 +1,5 @@
+# Lessons learned (Sep 2026, dark `<select>` options — v0.15.1) (lessons-learned-s5)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Sep 2026, dark `<select>` options — v0.15.1)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **`color-scheme: dark` does not darken a native `<select>` popup everywhere.** Chrome/Edge on Windows paint the open list on a light ground while each `<option>` inherits the dark `--foreground`, so any `dark:bg-transparent` select (AdaptiveSelect, SearchCombobox, most hub selects) went white-on-white. The fix is the unlayered `[data-theme="dark"] option, optgroup` rule in `theme.css`. A hub stopgap for a theme-level bug (Project Hub #400) is a signal to move the rule here and delete the copy in the same sweep. Native popups can't be screenshotted headless; a `<select size="4">` listbox set on a white ground reproduces the colours.

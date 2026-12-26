@@ -376,6 +376,120 @@ describe("scripts/slim-claude-md.mjs", () => {
   });
 });
 
+// Two options of the script (added for this repository's own file): a section named to
+// stay whole, and a smaller result than the usual four fifths of the limit.
+describe("scripts/slim-claude-md.mjs --keep and --under", () => {
+  const script = join(process.cwd(), "scripts", "slim-claude-md.mjs");
+  const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [script, root, ...args], { encoding: "utf8" });
+  const read = (root: string) => readFileSync(join(root, "CLAUDE.md"), "utf8");
+  const tree = (root: string) => (existsSync(join(root, "docs")) ? readdirSync(join(root, "docs", "claude")).sort() : null);
+  const big = (heading: string) => [`## ${heading}`, "", `- ${heading} first ${"word ".repeat(4000)}`, "", `- ${heading} second ${"word ".repeat(4000)}`, ""];
+  const src = ["# CLAUDE.md", "", ...big("Alpha (how we release)"), ...big("Beta"), ...big("Gamma")].join("\n");
+  const sectionOf = (text: string, heading: string) => {
+    const lines = text.split("\n");
+    const from = lines.findIndex((l) => l.startsWith(`## ${heading}`));
+    const to = lines.findIndex((l, i) => i > from && l.startsWith("## "));
+    return lines.slice(from, to === -1 ? undefined : to).join("\n");
+  };
+
+  it("--keep leaves a named section whole and unchanged, by the first words of its heading, and may be given more than once", () => {
+    const root = checkout(src);
+    expect(run(root, "--keep", "Alpha", "--keep", "## Gamma").status).toBe(0);
+    expect(tree(root)).toEqual(["beta.md"]);
+    for (const heading of ["Alpha", "Gamma"]) expect(sectionOf(read(root), heading)).toBe(sectionOf(src, heading));
+    expect(sectionOf(read(root), "Beta")).not.toBe(sectionOf(src, "Beta"));
+    expect(claudeMdIssues(root)).toEqual([]);
+  });
+
+  it("without --keep the same file is split as before: every long section moves", () => {
+    const root = checkout(src);
+    expect(run(root).status).toBe(0);
+    expect(tree(root)).toEqual(["alpha.md", "beta.md", "gamma.md"]);
+  });
+
+  it("--keep that names no section, or has no value, changes nothing and says so", () => {
+    const root = checkout(src);
+    const unknown = run(root, "--keep", "Delta");
+    expect([unknown.status, unknown.stderr]).toEqual([1, expect.stringMatching(/--keep names no section of CLAUDE\.md: Delta/)]);
+    const bare = run(root, "--keep");
+    expect([bare.status, bare.stderr]).toEqual([1, expect.stringMatching(/--keep needs a value/)]);
+    const flag = run(root, "--keep", "--dry-run");
+    expect([flag.status, flag.stderr]).toEqual([1, expect.stringMatching(/--keep needs a value/)]);
+    expect(read(root)).toBe(src);
+    expect(tree(root)).toBeNull();
+  });
+
+  it("an option's value is never taken for the folder, and an unknown option is refused", () => {
+    const root = checkout(src);
+    // The folder comes after the option here: "Beta" must not be read as it.
+    const r = spawnSync(process.execPath, [script, "--keep", "Beta", root], { encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(tree(root)).toEqual(["alpha.md", "gamma.md"]);
+    const other = checkout(src);
+    const typo = run(other, "--kep", "Beta");
+    expect([typo.status, typo.stderr]).toEqual([1, expect.stringMatching(/unknown option --kep/)]);
+    expect(read(other)).toBe(src);
+  });
+
+  // Short entries under small sections: the usual run stops at four fifths of the limit.
+  const many = ["# CLAUDE.md", ""];
+  for (let section = 0; section < 60; section += 1) {
+    many.push(`## Notes ${section}`, "");
+    for (let entry = 0; entry < 4; entry += 1) many.push(`- Note ${section}.${entry} ${"word ".repeat(120)}`, "");
+  }
+  const small = many.join("\n");
+
+  it("--under moves shorter entries to get under the size asked for; without it the same file is left as it is", () => {
+    expect(Buffer.byteLength(small)).toBeLessThan(CLAUDE_MD_LIMIT_BYTES);
+    const usual = checkout(small);
+    expect(run(usual).stdout).toContain("Nothing to move.");
+    expect(read(usual)).toBe(small);
+    const root = checkout(small);
+    const r = run(root, "--under", "100000");
+    expect(r.status).toBe(0);
+    expect(Buffer.byteLength(read(root))).toBeLessThan(100_000);
+    expect(claudeMdIssues(root)).toEqual([]);
+  });
+
+  it("--under that can't be met writes nothing; a value that is no size is refused", () => {
+    const root = checkout(small);
+    const r = run(root, "--under", "20000");
+    expect([r.status, r.stderr]).toEqual([1, expect.stringMatching(/not under 20000; nothing written/)]);
+    for (const value of ["0", "ten", "-5", String(CLAUDE_MD_LIMIT_BYTES + 1)]) {
+      const bad = run(root, "--under", value);
+      expect([value, bad.status, bad.stderr]).toEqual([value, 1, expect.stringMatching(/--under (takes a number of bytes|needs a value)/)]);
+    }
+    expect(read(root)).toBe(small);
+    expect(tree(root)).toBeNull();
+  });
+});
+
+// This repository's own file, slimmed with the script and those two options.
+describe("this repository's CLAUDE.md", () => {
+  const text = readFileSync("CLAUDE.md", "utf8");
+  it("passes the check a hub runs, with room for the next releases' entries", () => {
+    expect(claudeMdIssues(process.cwd())).toEqual([]);
+    expect(Buffer.byteLength(text)).toBeLessThan(CLAUDE_MD_LIMIT_BYTES * 0.8);
+  });
+  it("keeps its standing sections whole: an index line stands only under a dated Lessons learned heading", () => {
+    let heading = "";
+    const under = new Set<string>();
+    for (const line of text.split("\n")) {
+      if (line.startsWith("## ")) heading = line.slice(3);
+      else if (claudeIndexLines(line).length) under.add(heading.startsWith("Lessons learned (") ? "Lessons learned" : heading);
+    }
+    expect([...under]).toEqual(["Lessons learned"]);
+    for (const kept of ["What this repo is", "Commands", "Releasing", "The review gate", "Working with the owner", "The fleet (apps pinning this package)"]) {
+      expect(text).toContain(`\n## ${kept}\n`);
+    }
+  });
+  it("every notes file says where its links start", () => {
+    const names = readdirSync(join("docs", "claude"));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(readFileSync(join("docs", "claude", name), "utf8"), name).toContain("Links and paths in it are written from the repository root");
+  });
+});
+
 describe("claudeMdIssues", () => {
   const split = () => splitClaudeMd(["# CLAUDE.md", "", "## Big", "", `- First ${"word ".repeat(4000)}`, "", `- Second ${"word ".repeat(4000)}`, ""].join("\n"));
 

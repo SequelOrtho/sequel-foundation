@@ -1,0 +1,5 @@
+# Lessons learned (Dec 2026, an end that can't be confirmed: v0.56.1) (lessons-learned-s42)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, an end that can't be confirmed: v0.56.1)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **A write that follows a saved change needs a limit too.** v0.56.0 limited Sign Out's write and left an administrator's end to wait for ever. The first hub to use it had to add its own five seconds: the roles were already saved, and a request the platform stopped would have left no audit row and no answer. The limit is now here (`END_PERSON_WRITE_LIMIT_MS`; *an engineering choice*), and the Project Hub drops its own at its next pin. The pin does not bring the erase statement that skips locked rows: a hub already on v0.56.0 changes its own job (ADOPTING.md, step 6).
