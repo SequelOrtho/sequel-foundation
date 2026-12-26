@@ -31,6 +31,16 @@ export const FLOATING_SAVE_HEIGHT_VAR = "--seq-floating-save-h";
 export const NOTICE_ROOM_VAR = "--seq-notice-room";
 
 /**
+ * The CSS custom property set on `<html>` while a bar floats ON a docked notice:
+ * the tallest such bar's height. FLOATING_SAVE_HEIGHT_VAR is not set then (it
+ * would lift the toast stack, notice and all, over the bar), so what is fixed
+ * to the window's foot outside that stack, BackToTop, adds this as well to be
+ * clear of the bar: `calc(… + var(--seq-floating-save-h, 0px) +
+ * var(--seq-notice-room, 0px) + var(--seq-floating-save-on-notice-h, 0px))`.
+ */
+export const FLOATING_SAVE_ON_NOTICE_HEIGHT_VAR = "--seq-floating-save-on-notice-h";
+
+/**
  * Whether a save row has something to float for: unsaved edits, a save in
  * flight (the outcome then appears where the user is), or a refused save's
  * error still showing. A clean form's Save is disabled, so its row stays put.
@@ -122,6 +132,7 @@ function apply(root: HTMLElement) {
       else root.style.removeProperty("scroll-padding-bottom");
       if (saved.height) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, saved.height, saved.heightPriority);
       else root.style.removeProperty(FLOATING_SAVE_HEIGHT_VAR);
+      root.style.removeProperty(FLOATING_SAVE_ON_NOTICE_HEIGHT_VAR);
       saved = null;
     }
     return;
@@ -139,6 +150,9 @@ function apply(root: HTMLElement) {
   if (clearance !== null && noticeRoom === 0) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, `${clearance - FLOATING_SAVE_CLEARANCE_PX}px`);
   else if (saved.height) root.style.setProperty(FLOATING_SAVE_HEIGHT_VAR, saved.height, saved.heightPriority);
   else root.style.removeProperty(FLOATING_SAVE_HEIGHT_VAR);
+  // What lifts BackToTop, outside that stack, over bars that stand on a notice.
+  if (clearance !== null && noticeRoom > 0) root.style.setProperty(FLOATING_SAVE_ON_NOTICE_HEIGHT_VAR, `${clearance - FLOATING_SAVE_CLEARANCE_PX}px`);
+  else root.style.removeProperty(FLOATING_SAVE_ON_NOTICE_HEIGHT_VAR);
 }
 
 /** Publishes the height of a notice docked at the window's foot: NOTICE_ROOM_VAR and the scroll-padding. 0 takes both back. */

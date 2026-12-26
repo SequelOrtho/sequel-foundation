@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { isAlertRow, type AlertRow } from "./index";
 import { pollAllowed, POLL_MS } from "./rows";
+import { settleRefusal } from "../session/refused-call";
 
 // The in-app alerts feed for the signed-in person, the client half
 // (DESIGN-CONVENTIONS §3 "In-app alerts"; the Missed Punch Hub's
@@ -110,7 +111,11 @@ export function createAlertsFeed(options: AlertsFeedOptions = {}): AlertsFeed {
     if (pending > 0) return;
     try {
       const res = await fetch(feedPath, { cache: "no-store" });
-      if (!res.ok) return failedRead();
+      if (!res.ok) {
+        // Only the status is used: let a refusal arrive whole, so the page can tell (session/refused-call).
+        await settleRefusal(res);
+        return failedRead();
+      }
       const body = (await res.json()) as { alerts?: unknown };
       if (!Array.isArray(body.alerts) || !body.alerts.every(isAlertRow)) return failedRead();
       if (writes !== begunAfter || pending > 0) return;
@@ -127,6 +132,7 @@ export function createAlertsFeed(options: AlertsFeedOptions = {}): AlertsFeed {
     pending++;
     try {
       const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) await settleRefusal(res);
       return res.ok;
     } catch {
       return false;

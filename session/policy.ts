@@ -35,6 +35,8 @@
 // 8. A sign-in made while the same person's older one is still good wins over it,
 //    also when a late answer puts the older one's cookie back (./newest-sign-in,
 //    v0.57.1).
+// 9. A person who signed out is not told that their session "has ended": the
+//    proxy asks signedOutHere before it says so (./signed-out-here, v0.58.0).
 
 import { AUTHJS_SESSION_COOKIE, NEWEST_SIGN_IN_COOKIE } from "./newest-sign-in";
 import { isOwnPath } from "./own-path";
@@ -43,6 +45,11 @@ import { signOutStamp, signedOutAtCookie, signedOutAtFrom, type SignOutSameSite 
 
 // Sign Out holds in this browser: the marker cookie and the jwt wrapper (rule 5).
 export * from "./signed-out-marker";
+// Whether a refused session is one this browser signed out of (rule 9).
+export { signedOutHere } from "./signed-out-here";
+export type { SignedOutHereOptions } from "./signed-out-here";
+// Lets a refused call arrive whole, so the page's record of it has its status (v0.58.0).
+export { REFUSAL_BODY_WAIT_MS, settleRefusal } from "./refused-call";
 // Ending a session on the server (rule 7). The reader is holdSignOut's own.
 export {
   ERASE_ENDED_SESSIONS_AFTER_SECONDS,
@@ -124,6 +131,17 @@ export function signedOutRequestKind(pathname: string, headers: HeaderReader): S
 
 const NO_STORE = "no-store";
 
+/**
+ * Cache-Control on the 401 a signed-out `/api/` call gets (since v0.58.0; it was
+ * "no-store"). A page that looks only at a refused call's status never reads its
+ * body, and Chromium does not report an unread "no-store" answer to the page as
+ * finished, so `<SessionWatch recheckOnRefusal>` never heard of it. An answer the
+ * browser may keep is reported. It is still never reused: "no-cache" has the
+ * browser ask again every time, and "private" keeps it out of shared caches. The
+ * body says nothing about anyone. A hub's own 401s for `/api/` calls use this too.
+ */
+export const REFUSED_API_CACHE_CONTROL = "private, no-cache";
+
 // The proxy's answer to a signed-out request (rule 3 above). The redirect
 // Location is absolute on the request's own origin: Next's proxy rejects a
 // relative Location ("Invalid URL" → 500), and the proxy sees the public host
@@ -141,7 +159,7 @@ export function signedOutResponse(
   if (kind === "api") {
     return new Response(JSON.stringify({ error: SESSION_ENDED_MESSAGE, signIn: SIGN_IN_PATH }), {
       status: 401,
-      headers: { "content-type": "application/json", "cache-control": NO_STORE },
+      headers: { "content-type": "application/json", "cache-control": REFUSED_API_CACHE_CONTROL },
     });
   }
   // For an action (and an RSC navigation) the page the person is on is the

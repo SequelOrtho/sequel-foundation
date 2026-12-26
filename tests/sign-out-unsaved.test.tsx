@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SIGN_OUT_LEAVE_MS, SessionWatch, SignOutForm, announceSignOut, isSigningOutHere, onSessionMessage } from "../session";
+import { SIGNED_OUT_SCREEN_TEXT, SIGNED_OUT_UNSAVED_TEXT, SIGN_OUT_LEAVE_MS, SessionWatch, SignOutForm, announceSignOut, isSigningOutHere, onSessionMessage } from "../session";
 import { resetSigningOutForTests } from "../session/channel";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, UnreadBadge, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
 import { REMEMBERED_VIEW_PREFIX } from "../ui/remembered-view";
@@ -273,5 +274,56 @@ describe("Sign In Again with unsaved edits", () => {
     // Any other link is still held.
     fireEvent.click(screen.getByText("Elsewhere"));
     expect(screen.getByText("Leave without saving?")).toBeTruthy();
+  });
+});
+
+// v0.58.0, words only: Sign In Again leaves the page without a question, so the
+// screen says what that costs when the page had unsaved edits, and only then.
+describe("the signed-out screen says unsaved changes are lost, where that is true", () => {
+  const WORDS = "Your session ended, here or in another tab. Sign in again to pick up on this page.";
+  const LOST = "Changes you had not saved on this page are lost.";
+  const otherTabSignsOut = () => act(() => new FakeChannel("sequel-session").postMessage({ type: "signed-out" }));
+  const body = async () => {
+    const dialog = await screen.findByRole("alertdialog", { name: "You’ve been signed out" });
+    return document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent;
+  };
+
+  it("the constants are the words", () => {
+    expect([SIGNED_OUT_SCREEN_TEXT, SIGNED_OUT_UNSAVED_TEXT]).toEqual([WORDS, LOST]);
+  });
+  it("with unsaved edits on the page: both sentences, and they are the dialog's description", async () => {
+    render(<Page />);
+    otherTabSignsOut();
+    expect(await body()).toBe(`${WORDS} ${LOST}`);
+  });
+  it("with nothing unsaved, or after Save: the screen reads as it did", async () => {
+    render(<Page dirty={false} />);
+    otherTabSignsOut();
+    expect(await body()).toBe(WORDS);
+    cleanup();
+    FakeChannel.all.clear();
+    stopOtherTab = onSessionMessage(otherTab);
+    render(<Page />);
+    click("Save");
+    otherTabSignsOut();
+    expect(await body()).toBe(WORDS);
+  });
+  it("the idle countdown's screen says the same", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T15:00:00Z"));
+    function Idle() {
+      useUnsavedGuard("test:editor", true);
+      return <SessionWatch sessionUrl="/api/auth/session" idleTimeoutSeconds={600} />;
+    }
+    render(<Idle />);
+    act(() => void vi.advanceTimersByTime(601_000));
+    const dialog = screen.getByRole("alertdialog", { name: "You’ve been signed out" });
+    expect(dialog.querySelector("form")).not.toBeNull(); // the countdown's own screen
+    expect(document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent).toBe(`${WORDS} ${LOST}`);
+  });
+  it("DESIGN-CONVENTIONS §4 quotes the same two sentences", () => {
+    const conventions = readFileSync("docs/DESIGN-CONVENTIONS.md", "utf8");
+    expect(conventions).toContain(`"${WORDS}"`);
+    expect(conventions).toContain(`"${LOST}"`);
   });
 });

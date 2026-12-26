@@ -156,11 +156,11 @@ describe("the main button stands out from the bar's ground (non-text, 3:1)", () 
 
 describe("BackToTop and the toast stack sit above a held bar (criterion 4)", () => {
   it("their compiled bottom adds --seq-floating-save-h, 0 when no bar floats", async () => {
-    const tokens = ["bottom-[calc(1.5rem+var(--seq-floating-save-h,0px))]", "bottom-[calc(1rem+var(--seq-floating-save-h,0px))]"];
+    const tokens = ["bottom-[calc(1.5rem+var(--seq-floating-save-h,0px)+var(--seq-notice-room,0px)+var(--seq-floating-save-on-notice-h,0px))]", "bottom-[calc(1rem+var(--seq-floating-save-h,0px))]"];
     const rules = await compileClasses(tokens);
     const backToTop = rules.find((r) => r.token === tokens[0])!.decls.join(";");
     const toasts = rules.find((r) => r.token === tokens[1])!.decls.join(";");
-    expect(backToTop).toMatch(/bottom:\s*calc\(1\.5rem \+ var\(--seq-floating-save-h,\s*0px\)\)/);
+    expect(backToTop).toMatch(/bottom:\s*calc\(1\.5rem \+ var\(--seq-floating-save-h,\s*0px\) \+ var\(--seq-notice-room,\s*0px\) \+ var\(--seq-floating-save-on-notice-h,\s*0px\)\)/);
     expect(toasts).toMatch(/bottom:\s*calc\(1rem \+ var\(--seq-floating-save-h,\s*0px\)\)/);
   });
 });
