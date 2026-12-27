@@ -56,23 +56,32 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-/** A form that stays unsaved until its answer, the way a hub's order form does. */
-function EntryForm({ pass = true }: { pass?: boolean }) {
+/**
+ * A form that stays unsaved until its answer and stays editable while it sends.
+ * "compare" is the wiring ADOPTING.md documents; "busy" the one it warns about;
+ * "none" a form that passes nothing.
+ */
+type Wiring = "compare" | "busy" | "none";
+function EntryForm({ wiring = "compare" }: { wiring?: Wiring }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useUnsavedGuard("entry", text !== "", pass ? { saving: busy } : undefined);
+  const [sent, setSent] = useState<string | null>(null);
+  const saving = wiring === "busy" ? busy : sent !== null && text === sent;
+  useUnsavedGuard("entry", text !== "", wiring === "none" ? undefined : { saving });
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
     setBusy(true);
+    setSent(text);
     setError("");
     try {
       const res = await fetch("/api/entries", { method: "POST", body: JSON.stringify({ text }) });
-      if (res.ok) setText("");
+      if (res.ok) setText((now) => (now === text ? "" : now));
       else setError("This entry was refused.");
     } finally {
       setBusy(false);
+      setSent(null);
     }
   }
   return (
@@ -90,12 +99,12 @@ function Other({ start = "" }: { start?: string }) {
 }
 
 const LINE = 50 * 60; // seconds left: the last-hour line shows
-function Page({ pass, other, line, extra = true }: { pass?: boolean; other?: string; line?: boolean; extra?: boolean }) {
+function Page({ wiring, other, line, extra = true }: { wiring?: Wiring; other?: string; line?: boolean; extra?: boolean }) {
   return (
     <>
       <SessionWatch sessionUrl={null} secondsLeft={line ? LINE : undefined} />
       <SignOutForm />
-      {extra && <EntryForm pass={pass} />}
+      {extra && <EntryForm wiring={wiring} />}
       {other !== undefined && <Other start={other} />}
     </>
   );
@@ -228,7 +237,6 @@ describe("the answer arrives while the question is up", () => {
     fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "next" } });
     await press("Sign Out");
     expect(question()).toEqual(ORDINARY_OUT);
-    expect(screen.getByRole("dialog").querySelector('[role="status"]')).toBeNull();
   });
 
   it("the form leaves the page with its answer (a hub that goes to the new record): the question closes too", async () => {
@@ -238,6 +246,81 @@ describe("the answer arrives while the question is up", () => {
     rerender(<Page extra={false} />);
     expect(question()).toBeNull();
     expect(posted).toEqual([]);
+  });
+});
+
+describe("typed on after the send, in a form that stays editable", () => {
+  const typeOn = (value: string) => act(async () => void fireEvent.change(screen.getByLabelText("Entry"), { target: { value } }));
+
+  it("wired as documented: the ordinary words, for the later words are in no request", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await typeOn("typed and more");
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+    await answer(0, 200); // the first words are saved; the later ones still are not
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(entry()).toBe("typed and more");
+  });
+
+  it("wired as documented: put back to what was sent, it is being saved again; the last-hour line goes by the same rule", async () => {
+    render(<Page line />);
+    await pass(0);
+    await typeAndSend();
+    await typeOn("typed and more");
+    await press("Sign In Again");
+    expect(question()).toEqual(ORDINARY_IN);
+    await press("Keep Editing");
+    await typeOn("typed");
+    await press("Sign In Again");
+    expect(question()).toEqual(SAVING_IN);
+  });
+
+  // Not wanted: what ADOPTING.md warns about. The hook cannot see what was sent, so the caller has to say.
+  it("THE WIRING THE DOCS WARN ABOUT, a bare busy flag: the later words are called still being saved, though no request holds them", async () => {
+    render(<Page wiring="busy" />);
+    await typeAndSend();
+    await typeOn("typed and more");
+    await press("Sign Out");
+    expect(server.mock.calls.map(([, init]) => (init as RequestInit).body)).toEqual([JSON.stringify({ text: "typed" })]);
+    expect(question()?.[0]).toBe(SAVING_OUT[0]);
+    const adopting = readFileSync("ADOPTING.md", "utf8");
+    expect(adopting).toContain("**Not `saving: busy` alone, unless the fields are locked while the form sends**");
+    expect(adopting).toContain("{ saving: sent !== null && now === sent }"); // the wiring the tests above use
+  });
+});
+
+describe("the words change while the question is up: read out from a region that was already there", () => {
+  const region = () => screen.getByRole("dialog").querySelector('[role="status"]');
+
+  it("ordinary first, then a send begins under it", async () => {
+    render(<Page />);
+    fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "typed" } });
+    await press("Sign Out");
+    const live = region()!;
+    expect(live.textContent).toBe(ORDINARY_OUT[1]);
+    await act(async () => void fireEvent.submit(screen.getByLabelText("Entry").closest("form")!)); // a save on a timer, say
+    expect(question()).toEqual(SAVING_OUT);
+    expect(region()).toBe(live);
+    expect(live.textContent).toBe(SAVING_OUT[1]);
+  });
+
+  it("stays the same element when the editor that reported leaves the page", async () => {
+    const { rerender } = render(<Page other="also typed" />);
+    await typeAndSend();
+    await press("Sign Out");
+    const live = region();
+    rerender(<Page other="also typed" extra={false} />);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(live).not.toBeNull();
+    expect(region()).toBe(live);
+  });
+
+  it("is not in the markup where no editor passes `saving`", async () => {
+    render(<Page wiring="none" />);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(region()).toBeNull();
   });
 });
 
@@ -283,7 +366,7 @@ describe("something else on the page is unsaved", () => {
 
 describe("a form that does not pass `saving`", () => {
   it("is asked about as before, and the question stays up when the page becomes saved under it", async () => {
-    render(<Page pass={false} />);
+    render(<Page wiring="none" />);
     await typeAndSend();
     await press("Sign Out");
     expect(question()).toEqual(ORDINARY_OUT);
@@ -322,7 +405,7 @@ describe("the last-hour line's Sign In Again", () => {
     await answer(1, 409);
     expect(question()).toEqual(ORDINARY_IN);
     cleanup();
-    await open({ pass: false });
+    await open({ wiring: "none" });
     expect(question()).toEqual(ORDINARY_IN);
   });
   it("closes when the changes are saved under it, and the line stays", async () => {

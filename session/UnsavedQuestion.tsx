@@ -4,7 +4,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { SIGN_OUT_FORM_ATTR } from "../ui/UnreadBadge";
-import { onUnsavedChange, unsavedState } from "../ui/unsaved-guard";
+import { onUnsavedChange, savingIsReported, unsavedState } from "../ui/unsaved-guard";
 
 // The question Sign Out (SignOutForm) and the last-hour line's Sign In Again
 // (SessionEndWarning) ask before unsaved edits are left. One component, so the
@@ -20,6 +20,13 @@ import { onUnsavedChange, unsavedState } from "../ui/unsaved-guard";
 //   - refused, or something else unsaved: the ordinary words, which are now true;
 //   - saved, nothing unsaved left: the question closes, as Wait would have done,
 //     and the page's own answer is there to read. Nobody is signed out by it.
+//     The alternative, finishing the Sign Out that was pressed, is on the
+//     owner's list; staying signed in is not his decision.
+//
+// The description is a live region from the moment the question opens on a page
+// where an editor passes `saving`, so a change of words either way is a change
+// inside a region that was already there. With no such editor the words never
+// change, and the markup is what it was in v0.58.3.
 
 const ORDINARY = {
   "sign-out": {
@@ -66,9 +73,14 @@ export function UnsavedQuestion({
   const state = useSyncExternalStore(onUnsavedChange, unsavedState, () => "none" as const);
   // Whether this asking has said "still being saved": only then does a saved answer close it.
   const [saidSaving, setSaidSaving] = useState(false);
+  const reported = useSyncExternalStore(onUnsavedChange, savingIsReported, () => false);
+  // Kept for as long as this asking is up, also when the editor that reported leaves the page.
+  const [live, setLive] = useState(false);
   const saysSaving = open && state === "saving";
   if (saysSaving && !saidSaving) setSaidSaving(true);
   if (!open && saidSaving) setSaidSaving(false);
+  if (open && reported && !live) setLive(true);
+  if (!open && live) setLive(false);
 
   const answered = open && saidSaving && state === "none";
   useLayoutEffect(() => {
@@ -82,8 +94,7 @@ export function UnsavedQuestion({
       open={open}
       onClose={onStay}
       title={words.title}
-      // Words that change under the person are read out; ordinary words never change.
-      description={saidSaving ? <span role="status">{words.description}</span> : words.description}
+      description={live ? <span role="status">{words.description}</span> : words.description}
       closeOnBackdrop={false}
       footer={
         <>

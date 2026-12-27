@@ -29,6 +29,8 @@ const dirtyKeys = new Set<string>();
 const keptKeys = new Set<string>();
 // Dirty keys whose edit has been sent and not yet answered (useUnsavedGuard's `saving`).
 const savingKeys = new Set<string>();
+// Keys of mounted editors that pass `saving` at all, dirty or not.
+const savingAwareKeys = new Set<string>();
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 let installed = false;
@@ -62,17 +64,26 @@ function ensureInstalled() {
  * (losesUnsavedChanges). Default false: as before.
  *
  * `saving` (v0.58.4) is for an editor that stays dirty until its save is
- * answered: true from the send to the answer. Leaving still asks. The one thing
+ * answered: true while what is on the page is exactly what was sent and has not
+ * been answered. A bare busy flag is right only where the fields are locked
+ * during the send. Where they stay editable, words typed after the send are in
+ * no request, so compare with what was sent:
+ *
+ *   const now = JSON.stringify(values);
+ *   const [sent, setSent] = useState<string | null>(null); // setSent(now) at the send, setSent(null) in `finally`
+ *   useUnsavedGuard("entry-form", dirty, { saving: sent !== null && now === sent });
+ *
+ * Leaving still asks. The one thing
  * it changes: while EVERY dirty key on the page is saving, Sign Out's question
  * and the last-hour line's Sign In Again question say the changes are still
- * being saved, not that they are lost. Set it back to false with the answer,
- * whatever the answer is, and clear `dirty` in the same update when it was
- * saved. Default false: as before.
+ * being saved, not that they are lost. It is false again with the answer,
+ * whatever the answer is; clear `dirty` in the same update when it was saved.
+ * Not passed: as before.
  */
 export function useUnsavedGuard(
   key: string,
   dirty: boolean,
-  { keepsDraft = false, saving = false }: { keepsDraft?: boolean; saving?: boolean } = {},
+  { keepsDraft = false, saving }: { keepsDraft?: boolean; saving?: boolean } = {},
 ) {
   useEffect(() => {
     ensureInstalled();
@@ -82,11 +93,14 @@ export function useUnsavedGuard(
     else keptKeys.delete(key);
     if (dirty && saving) savingKeys.add(key);
     else savingKeys.delete(key);
+    if (saving !== undefined) savingAwareKeys.add(key);
+    else savingAwareKeys.delete(key);
     changed();
     return () => {
       dirtyKeys.delete(key);
       keptKeys.delete(key);
       savingKeys.delete(key);
+      savingAwareKeys.delete(key);
       changed();
     };
   }, [key, dirty, keepsDraft, saving]);
@@ -118,7 +132,12 @@ export function unsavedState(): "none" | "unsaved" | "saving" {
   return "saving";
 }
 
-/** Calls back when unsavedState may have changed; returns the function that stops it. */
+/** Whether an editor on the page passes `saving`, so that the question's words can change while it is up. */
+export function savingIsReported(): boolean {
+  return savingAwareKeys.size > 0;
+}
+
+/** Calls back when unsavedState or savingIsReported may have changed; returns the function that stops it. */
 export function onUnsavedChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -168,6 +187,7 @@ export function resetUnsavedGuard(): void {
   dirtyKeys.clear();
   keptKeys.clear();
   savingKeys.clear();
+  savingAwareKeys.clear();
   leaveAgreed = false;
   leaveHeld = 0;
 }

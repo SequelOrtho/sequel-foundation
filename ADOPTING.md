@@ -712,18 +712,34 @@ A test that presses Sign Out while a save is under way and then looks for the bu
 
 ## Sign Out while a form is being sent
 
-Optional (v0.58.4; DESIGN-CONVENTIONS §4 "While everything unsaved is being sent, the question says so"). A form that counts as unsaved until its save is answered makes Sign Out ask "Sign out without saving?" and say the changes are lost, when they may well be saved. Hand the guard the form's own busy state:
+Optional (v0.58.4; DESIGN-CONVENTIONS §4 "While everything unsaved is being sent, the question says so"). A form that counts as unsaved until its save is answered makes Sign Out ask "Sign out without saving?" and say the changes are lost, when they may well be saved. Tell the guard when what is on the page is exactly what has been sent and not yet answered:
 
 ```tsx
-useUnsavedGuard("entry-form", dirty, { saving: busy });
+const now = JSON.stringify({ name, quantity }); // every field the form sends
+const [sent, setSent] = useState<string | null>(null); // what the request under way carries
+useUnsavedGuard("entry-form", dirty, { saving: sent !== null && now === sent });
+
+async function submit() {
+  setSent(now);
+  try {
+    // send it; when the answer is "saved", clear the fields here, but keep words typed since the send
+  } finally {
+    setSent(null);
+  }
+}
 ```
+
+**Not `saving: busy` alone, unless the fields are locked while the form sends** (a `<fieldset disabled={busy}>`, say). In a form that stays editable, words typed after the send are in no request: with a bare busy flag the question would say they are being saved, and Sign Out Anyway would lose them. The same goes for one guard that covers several drafts of which only one is sent.
 
 While every unsaved edit on the page is being sent, Sign Out then asks "Your changes are still being saved", with **Wait** and **Sign Out Anyway**, and the last-hour line's Sign In Again asks the same with **Sign In Anyway**. If anything else on the page is unsaved, the ordinary question shows.
 
-- `saving` is true from the send to the answer, and false again whatever the answer was (a `finally`).
+- `saving` is false again with the answer, whatever the answer was (the `finally`).
 - When the answer is "saved", clear `dirty` in the same update that clears `saving`; in between, the question would say the changes have not been saved.
 - Keep `dirty` true while sending. A form that passes `dirty && !busy` is not asked about at all while it sends: Sign Out waits for the save and then goes, and an edit refused in that moment is gone with nobody told.
 - `saving` changes words only. How long Sign Out waits still goes by the requests the page has under way ("Sign Out waits for a save" above).
+
+- **If the save is answered "saved" while the question is up,** and nothing else is unsaved, the question closes and the person stays signed in. This is an engineering choice, not the owner's decision; it is on the owner's list, with the alternative of finishing the Sign Out that was pressed.
+- **`useDraftSave` does not pass `saving`, on purpose:** its existing callers keep the words they have. A form that wants the new words holds its draft itself, with `useSaveRunner` and a `useUnsavedGuard` of its own wired as above, in place of `useDraftSave` (a second guard beside it changes nothing, because the first still counts as unsaved).
 
 A form that passes nothing is asked about as before.
 
