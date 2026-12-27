@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_OUT_SAVE_WAIT_MS, SessionWatch, SignOutForm, onBeforeSignOut, onSessionMessage, savesInFlight, trackSave } from "../session";
 import { resetSigningOutForTests } from "../session/channel";
+import { endSignOutWaitsForTests } from "../session/SignOutForm";
 import { SAVE_SETTLE_MS, SIGNED_OUT_AS_PAGE_WENT_KEY, resetSavesForTests } from "../session/saves";
 
 /** Long enough for the wait to see the page stay quiet after its last answer. */
@@ -42,7 +43,8 @@ const server = vi.fn((_input: unknown, _init?: unknown) => {
 
 function onSubmit(e: Event) {
   log.push(`sign-out posted to ${(e.target as HTMLFormElement).getAttribute("action")}`);
-  e.preventDefault(); // jsdom can't navigate
+  // Not cancelled: a cancelled post is no sign-out, and the form says so (v0.58.3).
+  // jsdom cannot navigate; it notes that and goes on.
 }
 
 beforeEach(() => {
@@ -65,6 +67,7 @@ afterEach(async () => {
   vi.useRealTimers();
   for (const answer of answers) answer.resolve(new Response("ok"));
   await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
+  endSignOutWaitsForTests();
   cleanup();
   stopOtherTab();
   document.removeEventListener("submit", onSubmit);
@@ -427,17 +430,36 @@ describe("the wait cannot keep a person signed in", () => {
     expect(server).toHaveBeenCalledWith("/auth/sign-out", { method: "POST", keepalive: true, credentials: "same-origin" });
   });
 
-  it("sends nothing as the page goes when no press is being held", async () => {
+  it("sends nothing as the page goes when no press was held, or once a page that stayed is itself again", async () => {
+    vi.useFakeTimers();
     const beacon = vi.fn(() => true);
     vi.stubGlobal("navigator", { ...navigator, sendBeacon: beacon });
     render(<Page />);
     window.dispatchEvent(new Event("pagehide"));
+    expect(beacon).not.toHaveBeenCalled();
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    expect(posted()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS)); // the page stayed
+    window.dispatchEvent(new Event("pagehide"));
+    expect(beacon).not.toHaveBeenCalled();
+  });
+
+  // The post may not have left the browser when a tab is closed in the instant
+  // after it: the listeners stay up for that instant, and send it again.
+  it("sends it as the page goes in the moments after the post too, once", async () => {
+    const beacon = vi.fn(() => true);
+    vi.stubGlobal("navigator", { ...navigator, sendBeacon: beacon });
+    render(<Page />);
     pressSignOutFromTheBox();
     await act(async () => answers[0].resolve(new Response("ok")));
     await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
     expect(posted()).toHaveLength(1);
-    window.dispatchEvent(new Event("pagehide")); // the sign-out's own leaving
     expect(beacon).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(beacon).toHaveBeenCalledTimes(1);
   });
 
   it("signs out from a form of its own when the header is taken off the page during the wait", async () => {
@@ -556,7 +578,6 @@ describe("a page that becomes unsaved during the wait", () => {
     page();
     pressSignOutFromTheBox();
     fireEvent.input(screen.getByLabelText("Title"), { target: { value: "more" } });
-    expect(browserAsks()).toBe(true); // unsaved now, and a leave by any other way is still asked about
     await finish(() => answers[0].resolve(new Response("ok")));
     expect(posted()).toHaveLength(1);
     expect(asked).toEqual([false]);
@@ -577,7 +598,6 @@ describe("a page that becomes unsaved during the wait", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     pressSignOutFromTheBox(); // a second write, from the notes box
     await act(async () => answers[0].resolve(new Response("no", { status: 500 }))); // the form is unsaved again
-    expect(browserAsks()).toBe(true);
     await finish(() => answers[1].resolve(new Response("ok")));
     expect(posted()).toHaveLength(1);
     expect(asked).toEqual([false]);
@@ -611,7 +631,6 @@ describe("a page that becomes unsaved during the wait", () => {
     fireEvent.click(signOut());
     fireEvent.click(screen.getByRole("button", { name: "Sign Out Without Saving" }));
     browserAsks(); // a download link, say: the one-time agreement is spent on it
-    expect(browserAsks()).toBe(true);
     await finish(() => answers[0].resolve(new Response("ok")));
     expect(posted()).toHaveLength(1);
     expect(asked).toEqual([false]);
@@ -769,5 +788,233 @@ describe("a page that comes straight back after the sign-out was sent as it went
     cleanup();
     render(<SessionWatch sessionUrl="/api/auth/session" />);
     expect(server).not.toHaveBeenCalled();
+  });
+});
+
+// Closing the tab during the wait. The browser's "Leave site?" stops the page
+// while it is up, and the sign-out with it: left unanswered the person stays
+// signed in; answered late, the overdue wait and the closing tab can lose the
+// post between them. So the leave is agreed for the whole wait.
+describe("the browser's leave prompt during the wait", () => {
+  const browserAsks = () => {
+    const leave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leave);
+    return leave.defaultPrevented;
+  };
+  function Dirty({ on = true }: { on?: boolean }) {
+    useUnsavedGuard("dirty", on);
+    return null;
+  }
+  function Later() {
+    const [dirty, setDirty] = useState(false);
+    useUnsavedGuard("later", dirty);
+    return <input aria-label="Title" onInput={() => setDirty(true)} />;
+  }
+  const withEditor = () =>
+    render(
+      <>
+        <Page />
+        <Later />
+      </>,
+    );
+  const typeOn = () => fireEvent.input(screen.getByLabelText("Title"), { target: { value: "more" } });
+
+  it("is not shown from the press to the post, however often the browser would ask", async () => {
+    withEditor();
+    expect(browserAsks()).toBe(false); // nothing unsaved yet
+    pressSignOutFromTheBox();
+    typeOn();
+    expect(browserAsks()).toBe(false);
+    expect(browserAsks()).toBe(false); // not a one-time agreement: every leave during the wait
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
+    expect(posted()).toHaveLength(1);
+    expect(browserAsks()).toBe(false); // nor in the moments after the post
+  });
+
+  it("is shown again on a page that stayed, once it is itself again", async () => {
+    vi.useFakeTimers();
+    withEditor();
+    pressSignOutFromTheBox();
+    typeOn();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS));
+    expect(browserAsks()).toBe(true);
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("is shown as ever while the question about unsaved changes is up, and after Keep Editing", () => {
+    render(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    void fetch("/api/notes/7", { method: "PATCH" });
+    fireEvent.click(signOut());
+    expect(browserAsks()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Keep Editing" }));
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("is shown as ever on a page where Sign Out was never pressed", () => {
+    render(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    void fetch("/api/notes/7", { method: "PATCH" });
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("ends when the header is taken off the page during the wait and the form of its own has gone", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+    const { rerender } = withEditor();
+    pressSignOutFromTheBox();
+    rerender(
+      <>
+        <NotesBox />
+        <Later />
+      </>,
+    );
+    typeOn();
+    expect(browserAsks()).toBe(false);
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE + SIGN_OUT_RESUME_GRACE_MS));
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("ends when a page's flush throws", async () => {
+    vi.useFakeTimers();
+    const Thrower = () => (
+      useEffect(
+        () =>
+          onBeforeSignOut(() => {
+            throw new Error("the page's own fault");
+          }),
+        [],
+      ),
+      null
+    );
+    render(
+      <>
+        <Page />
+        <Later />
+        <Thrower />
+      </>,
+    );
+    fireEvent.click(signOut());
+    typeOn();
+    expect(browserAsks()).toBe(false);
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE + SIGN_OUT_RESUME_GRACE_MS));
+    expect(posted()).toHaveLength(1);
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("a second wait keeps it agreed when the first one's time is up", async () => {
+    vi.useFakeTimers();
+    withEditor();
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    await act(async () => vi.advanceTimersByTimeAsync(8000));
+    void fetch("/api/notes/7", { method: "PATCH" });
+    fireEvent.click(signOut());
+    typeOn();
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS - 8000 + 100)); // the first wait's end is in here
+    expect(browserAsks()).toBe(false);
+  });
+});
+
+// The agreement is for the leave that follows at once. One that did not
+// happen must not let a later edit go without a question.
+describe("a sign-out that did not go", () => {
+  const browserAsks = () => {
+    const leave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leave);
+    return leave.defaultPrevented;
+  };
+  function Dirty() {
+    useUnsavedGuard("dirty", true);
+    return null;
+  }
+  const cancel = (e: Event) => e.preventDefault(); // a hub's own listener
+  afterEach(() => document.removeEventListener("submit", cancel));
+
+  it("cancelled by a hub's listener after a wait: the button is itself again and the next leave is asked about", async () => {
+    document.addEventListener("submit", cancel);
+    const { rerender } = render(<Page />);
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
+    expect(signOut().getAttribute("aria-busy")).toBeNull();
+    rerender(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    expect(browserAsks()).toBe(true);
+    const beacon = vi.fn(() => true);
+    vi.stubGlobal("navigator", { ...navigator, sendBeacon: beacon });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(beacon).not.toHaveBeenCalled(); // nor is a sign-out sent as that page goes later
+  });
+
+  it("cancelled by a hub's listener after Sign Out Without Saving: the next leave is asked about", () => {
+    document.addEventListener("submit", cancel);
+    render(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    fireEvent.click(signOut());
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out Without Saving" }));
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("a page with nothing guarded when the post went, still here later: an editor opened then is guarded", async () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<Page />);
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    expect(posted()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS)); // the page stayed
+    rerender(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("Sign Out Without Saving with nothing to wait for, on a page that stayed: the agreement lapses", async () => {
+    vi.useFakeTimers();
+    function Editor() {
+      const [on, setOn] = useState(true);
+      useUnsavedGuard("editor", on);
+      return (
+        <button type="button" onClick={() => setOn((was) => !was)}>
+          Toggle
+        </button>
+      );
+    }
+    resetUnsavedGuard();
+    render(
+      <>
+        <SignOutForm />
+        <Editor />
+      </>,
+    );
+    fireEvent.click(signOut());
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out Without Saving" }));
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS));
+    expect(browserAsks()).toBe(true);
   });
 });

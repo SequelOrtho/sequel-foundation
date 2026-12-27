@@ -355,11 +355,16 @@ describe("trackSameOriginWrites", () => {
     resetSavesForTests();
   });
 
-  it("returns the very promise the page's fetch returned, called with the very arguments", () => {
+  it("calls the page's fetch with the very arguments, and hands back its answer", async () => {
     const undo = trackSameOriginWrites();
     const init = { method: "POST", body: "{}" };
     const returned = window.fetch("/api/things", init);
-    expect(returned).toBe(real.mock.results[0].value);
+    const response = new Response("ok");
+    answers[0].resolve(response);
+    expect(await returned).toBe(response); // the very answer, one step later
+    // A request that is not counted comes back as the very promise.
+    expect(window.fetch("/api/things")).toBe(real.mock.results[1].value);
+    expect(window.fetch("https://elsewhere.example/x", { method: "POST" })).toBe(real.mock.results[2].value);
     expect(real.mock.calls[0]).toHaveLength(2);
     expect(real.mock.calls[0][0]).toBe("/api/things");
     expect(real.mock.calls[0][1]).toBe(init);
@@ -597,15 +602,51 @@ describe("trackSameOriginWrites", () => {
     });
   });
 
-  // A known limit, held so that a change to it shows: watching a promise marks
-  // it handled, and whether the page handles it too cannot be seen.
-  it("a failed write nobody looks at is not reported as unhandled while it is counted", async () => {
-    trackSameOriginWrites();
-    void window.fetch("/api/things", { method: "POST" });
-    answers[0].reject(new TypeError("Failed to fetch"));
-    await new Promise((r) => setTimeout(r, 5));
-    expect(unhandled).not.toHaveBeenCalled();
-    expect(savesInFlight()).toBe(0);
+  // Watching a promise marks it handled. The page is handed a promise that
+  // follows the watched one, so its failure is still the page's own.
+  describe("a failed write under the wrapper", () => {
+    const fail = async (use: (returned: Promise<Response>) => unknown) => {
+      trackSameOriginWrites();
+      const returned = window.fetch("/api/things", { method: "POST" });
+      const reason = new DOMException("Aborted", "AbortError");
+      const outcome = use(returned);
+      answers[0].reject(reason);
+      await new Promise((r) => setTimeout(r, 5));
+      expect(savesInFlight()).toBe(0);
+      return { reason, outcome };
+    };
+
+    it("that the page never looks at is reported as unhandled, once, as with no wrapper", async () => {
+      const { reason } = await fail(() => {});
+      expect(unhandled).toHaveBeenCalledTimes(1);
+      expect(unhandled.mock.calls[0][0]).toBe(reason);
+    });
+
+    it("that the page catches is not reported, and the page gets the very reason", async () => {
+      const { reason, outcome } = await fail((returned) => returned.catch((error: unknown) => error));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(await outcome).toBe(reason);
+    });
+
+    it("that the page awaits in a try is not reported", async () => {
+      const { reason, outcome } = await fail(async (returned) => {
+        try {
+          await returned;
+        } catch (error) {
+          return error;
+        }
+      });
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(await outcome).toBe(reason);
+    });
+
+    it("counted by hand with trackSave is not reported: the caller keeps the promise it passed in", async () => {
+      const save = deferred();
+      trackSave(save.promise);
+      save.reject(new Error("refused"));
+      await new Promise((r) => setTimeout(r, 5));
+      expect(unhandled).not.toHaveBeenCalled();
+    });
   });
 
   it("the ignore list of a caller that has gone no longer applies", () => {

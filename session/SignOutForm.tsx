@@ -5,7 +5,7 @@ import { Button, buttonClasses } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
-import { allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
+import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, withdrawLeaveAgreement } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
 import { SIGN_OUT_PATH } from "./policy";
 import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
@@ -50,14 +50,24 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 //   - a save refused, failed or never answered: sent when the wait ends;
 //   - an error in a page's flush: caught, then as above;
 //   - the page closed, reloaded, sent elsewhere or put out of sight (another
-//     tab, a phone's home screen) while waiting: sent at that moment, in a
-//     request that outlives the page. The edit may be lost; the person is
-//     signed out;
+//     tab, a phone's home screen) while waiting, or in the moments after the
+//     post: sent at that moment, in a request that outlives the page. The
+//     edit may be lost; the person is signed out. The browser's "Leave
+//     site?" is not shown for a leave during the wait, whatever the page has
+//     become: the prompt would stop the page and the sign-out with it;
 //   - this form taken off the page while waiting: sent from a form of its own.
 // The one thing that still keeps a person signed in is the question about
 // unsaved changes, asked at the press and before anything is waited for, as
 // since v0.53.4. A page's flush is not called once that question has been
 // answered "without saving": the person chose to drop the edit.
+
+// What a press that waited still has up: its listeners and its agreement to leave.
+const stillUp = new Set<() => void>();
+
+/** Test-only: take down what earlier presses left up for the page's going. */
+export function endSignOutWaitsForTests(): void {
+  for (const over of Array.from(stillUp)) over();
+}
 
 export function SignOutForm({
   children,
@@ -99,17 +109,29 @@ export function SignOutForm({
 
   // The sign-out goes now. Through the form where it is still on the page, so
   // a hub's own submit listener hears it; otherwise from a form made for it.
-  const send = () => {
-    // The page may have become unsaved since the press (the person typed on, a
-    // save failed and its form took the edit back). The press was taken with
-    // nothing unsaved, or after "Sign Out Without Saving": the browser's own
-    // "Leave site?" must not stop the post now and leave the person signed in.
-    allowNextUnload();
+  // Says whether it went: a listener of the hub's may cancel the form's post.
+  const send = (): boolean => {
+    // The browser's "Leave site?" must not stop this post. After a wait the
+    // leave is agreed for as long as the wait's hold lasts (waitThenSend), even
+    // if the page has become unsaved since the press; with no wait, Sign Out
+    // Without Saving has just agreed to it.
+    let went = true;
     try {
       const form = formRef.current;
       if (form?.isConnected) {
-        form.requestSubmit();
-        return;
+        // Last to hear the submit: whether anything cancelled it.
+        const heard = (e: Event) => {
+          if (e.target === form) went = !e.defaultPrevented;
+        };
+        window.addEventListener("submit", heard);
+        try {
+          form.requestSubmit();
+        } finally {
+          window.removeEventListener("submit", heard);
+        }
+        // Cancelled: nothing is leaving, so the next leave is asked about as usual.
+        if (!went) withdrawLeaveAgreement();
+        return went;
       }
     } catch {
       // The form could not be submitted as it stands: the other way.
@@ -121,6 +143,14 @@ export function SignOutForm({
     own.hidden = true;
     document.body.appendChild(own);
     own.submit();
+    return true;
+  };
+
+  // The agreement to leave is for the leave that follows at once. A page still
+  // here later (the browser's Stop button; a page with no guarded editor, whose
+  // agreement nothing used up) has stayed, and its next edit is guarded again.
+  const sendThenForget = () => {
+    if (send()) setTimeout(withdrawLeaveAgreement, SIGN_OUT_RESUME_GRACE_MS);
   };
 
   // Holds the press until the page's saves are answered, or the limit. Every
@@ -129,10 +159,14 @@ export function SignOutForm({
     if (waiting.current) return;
     waiting.current = true;
     setBusy(true);
+    // The person has decided to go. Closing the tab during the wait must not
+    // meet "Leave site?" on a page that has become unsaved meanwhile: the
+    // prompt stops the page, and with it the sign-out, for as long as it is up.
+    const releaseLeave = holdLeaveAgreed();
     // The page going away is the only thing that can stop the code below.
     // Hidden counts too: a phone can end a page it has put away with no
     // other word. Sent once; the route takes a second sign-out as it takes
-    // the first, so the form's own post after it changes nothing.
+    // the first, so the form's own post beside it changes nothing.
     let gone = false;
     const onHide = () => {
       if (gone) return;
@@ -151,6 +185,19 @@ export function SignOutForm({
     };
     window.addEventListener("pagehide", onHide);
     document.addEventListener("visibilitychange", onHidden);
+    // Everything the wait set up is taken down when the page has gone, or has plainly stayed.
+    const over = () => {
+      stillUp.delete(over);
+      clearTimeout(later);
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHidden);
+      releaseLeave();
+      // A second press may be waiting by now: its own hold and its busy state stand.
+      if (!waiting.current) {
+        withdrawLeaveAgreement();
+        if (mounted.current) setBusy(false);
+      }
+    };
     try {
       const flushed = flush ? flushBeforeSignOut() : 0;
       if (mounted.current) setSaving(savesInFlight() > 0);
@@ -159,16 +206,22 @@ export function SignOutForm({
     } catch {
       // Nothing here may keep the person signed in.
     } finally {
-      window.removeEventListener("pagehide", onHide);
-      document.removeEventListener("visibilitychange", onHidden);
       waiting.current = false;
     }
-    send();
-    // Still busy while the page goes. A page that is still here after that
-    // has stayed (the browser's Stop button), and the button is itself again.
-    setTimeout(() => {
-      if (mounted.current && !waiting.current) setBusy(false);
-    }, SIGN_OUT_RESUME_GRACE_MS);
+    let later: ReturnType<typeof setTimeout> | undefined;
+    stillUp.add(over);
+    let went = false;
+    try {
+      went = send();
+    } finally {
+      // A post a hub's listener cancelled is no sign-out: nothing is going.
+      if (!went) over();
+      // Otherwise the listeners and the agreement stay until the page has gone:
+      // a tab closed in the instant after the post is still signed out (the post
+      // itself may not have left the browser yet). A page still here after
+      // that has stayed (the browser's Stop button), and is itself again.
+      else later = setTimeout(over, SIGN_OUT_RESUME_GRACE_MS);
+    }
   };
 
   return (
@@ -235,7 +288,7 @@ export function SignOutForm({
                 allowNextUnload();
                 // The edit on the page is dropped; a save already sent is still waited for.
                 if (savesInFlight() > 0) void waitThenSend(false);
-                else formRef.current?.requestSubmit();
+                else sendThenForget();
               }}
             >
               Sign Out Without Saving

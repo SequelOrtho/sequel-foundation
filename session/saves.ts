@@ -86,12 +86,12 @@ function registry(): Registry | null {
  * still leaves the count right; one that never settles stops counting after
  * SAVE_LAPSE_MS.
  *
- * One thing watching changes, and it cannot be helped: a failed save whose
- * promise the page never looks at (no `await`, no `then`, no `catch`) is no
- * longer reported by the browser as an unhandled rejection. Any way of
- * watching a promise marks it as handled, and whether the page handles it too
- * cannot be seen (an `await` leaves no trace), so reporting it here instead
- * would report every failed save the page did handle.
+ * One thing watching changes for a caller of this function: a failed save
+ * whose promise the page never looks at (no `await`, no `then`, no `catch`) is
+ * no longer reported by the browser as an unhandled rejection. Any way of
+ * watching a promise marks it as handled, and the caller keeps the promise it
+ * passed in, so nothing here can stand in for it. (The fetch wrapper below is
+ * the only holder of the promise it watches, and hands the page another.)
  */
 export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
   const reg = registry();
@@ -245,9 +245,12 @@ function pathOfOwnWrite(input: unknown, init: unknown): string | null {
  * "/api/export/7", not "/api/exports". "/" alone names nothing.
  *
  * The page's fetch is replaced by a function that calls the real one with
- * the same arguments and returns the very promise it returned: no request,
- * answer, stream or abort is changed, and nothing is read from either. A
- * request to another site is never looked at further than its address.
+ * the same arguments: no request, answer, stream or abort is changed, and
+ * nothing is read from either. For a request that is not counted the very
+ * promise is returned. For one that is, the page gets a promise that follows
+ * it one step later, with the same answer or the same reason, so that a
+ * failure the page ignores is still reported as unhandled. A request to
+ * another site is never looked at further than its address.
  *
  * Returns the function that undoes it. While any caller still wants it the
  * one wrapper stays; a second call adds no second wrapper. When the last
@@ -281,11 +284,19 @@ function putOn(wrap: FetchWrap): void {
   const wrapper = function (this: unknown, ...args: Parameters<typeof fetch>) {
     const answer = original.apply(this as typeof globalThis, args);
     try {
-      if (users.size > 0 && answer && typeof answer === "object" && !counted.has(answer)) {
+      if (users.size > 0 && answer instanceof Promise && !counted.has(answer)) {
         const path = pathOfOwnWrite(args[0], args[1]);
         if (path !== null && !isIgnored(path, users)) {
-          counted.add(answer);
           trackSave(answer);
+          // Watching a promise marks it handled, so a failed write the page
+          // never looks at would no longer be reported as unhandled. The page
+          // is handed a promise that follows this one (same answer, same
+          // reason) and that nobody here watches, so its failure is the
+          // page's to handle or to hear of, as with no count kept.
+          const passed = answer.then((response) => response);
+          counted.add(answer);
+          counted.add(passed);
+          return passed;
         }
       }
     } catch {

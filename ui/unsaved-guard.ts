@@ -30,11 +30,15 @@ const keptKeys = new Set<string>();
 let installed = false;
 // The page may leave without a question (allowNextUnload): the browser must not ask again.
 let leaveAgreed = false;
+// How many callers hold the leave agreed for a while (holdLeaveAgreed). Only
+// SignOutForm does, from a Sign Out press it has taken until that sign-out
+// has gone: at every other time this is 0 and changes nothing.
+let leaveHeld = 0;
 
 function beforeUnload(e: BeforeUnloadEvent) {
   const agreed = leaveAgreed;
   leaveAgreed = false; // one leave only: a page that is still here afterwards is guarded again
-  if (agreed || dirtyKeys.size === 0) return;
+  if (agreed || leaveHeld > 0 || dirtyKeys.size === 0) return;
   e.preventDefault();
   // Legacy browsers require returnValue to be set to trigger the prompt.
   e.returnValue = "";
@@ -93,9 +97,36 @@ export function allowNextUnload(): void {
   leaveAgreed = true;
 }
 
+/**
+ * The leave is agreed for as long as this is held, however often the browser
+ * asks: returns the function that ends it (once). For a Sign Out press that
+ * has been taken and is waiting for a save (v0.58.3): the person has decided
+ * to go, so closing the tab during the wait must not meet "Leave site?",
+ * which would stop the page and with it the sign-out. Not on the `ui` barrel.
+ */
+export function holdLeaveAgreed(): () => void {
+  leaveHeld += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    leaveHeld -= 1;
+  };
+}
+
+/**
+ * Takes back an agreement made with allowNextUnload that no unload used: the
+ * leave it was for did not happen (a listener cancelled the sign-out's post,
+ * or the page stayed), and the next one must be asked about as usual.
+ */
+export function withdrawLeaveAgreement(): void {
+  leaveAgreed = false;
+}
+
 /** Test-only: drop every registered key. */
 export function resetUnsavedGuard(): void {
   dirtyKeys.clear();
   keptKeys.clear();
   leaveAgreed = false;
+  leaveHeld = 0;
 }
