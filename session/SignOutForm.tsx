@@ -168,16 +168,21 @@ export function SignOutForm({
     // prompt stops the page, and with it the sign-out, for as long as it is up.
     const releaseLeave = holdLeaveAgreed();
     // The page going away is the only thing that can stop the code below.
-    // Hidden counts too: a phone can end a page it has put away with no
-    // other word. Sent once. If the page was only put out of sight and is
-    // still here when the wait ends, the form is NOT posted after it: the
-    // person is signed out already, and may have signed in again in another
-    // tab since, with a session the form's post would carry and end.
-    let gone = false;
-    let asItWent: { sent: boolean } | null = null;
-    const onHide = () => {
-      if (gone) return;
-      gone = true;
+    // Two ways of going, told apart because they need different things.
+    //
+    // Closed, reloaded or sent elsewhere (pagehide): a beacon, which outlives
+    // the page. Whether it arrives cannot be known from here.
+    //
+    // Put out of sight (another tab, a phone's home screen): the page may be
+    // ended with no other word, so the sign-out is sent at once; but the page
+    // may also still be here when the wait ends, so it is sent in a way whose
+    // answer can be read. Only an answer from the route counts as "signed
+    // out". With one, the form is NOT posted when the wait ends: the person
+    // may have signed in again in another tab since, with a session the
+    // form's post would carry and end. With none by then (lost, refused,
+    // still on its way), the form is posted as ever: a person who pressed
+    // Sign Out is not left signed in because a request was lost.
+    const marking = () => {
       leaving();
       // A page that comes straight back (a reload) asks at once whether it is still signed in.
       try {
@@ -185,10 +190,20 @@ export function SignOutForm({
       } catch {
         // No storage: the next refused call, or a return to the tab, says so.
       }
-      asItWent = sendAsThePageGoes(action);
+    };
+    let beaconed = false;
+    let whenHidden: { answered: boolean } | null = null;
+    const onHide = () => {
+      // Already answered: signed out. A second request could only end a newer sign-in.
+      if (beaconed || whenHidden?.answered) return;
+      beaconed = true;
+      if (!whenHidden) marking();
+      sendAsThePageGoes(action);
     };
     const onHidden = () => {
-      if (document.visibilityState === "hidden") onHide();
+      if (document.visibilityState !== "hidden" || whenHidden || beaconed) return;
+      marking();
+      whenHidden = sendAndHearBack(action);
     };
     window.addEventListener("pagehide", onHide);
     document.addEventListener("visibilitychange", onHidden);
@@ -217,19 +232,16 @@ export function SignOutForm({
     }
     let later: ReturnType<typeof setTimeout> | undefined;
     stillUp.add(over);
-    let went = false;
+    // Answered already, from when the page was put out of sight: no second
+    // sign-out; go where the form's answer would have led.
+    const signedOut = (whenHidden as { answered: boolean } | null)?.answered === true;
+    let stays = true;
     try {
-      if ((asItWent as { sent: boolean } | null)?.sent) {
-        // Signed out already, by the request sent when the page was put out of
-        // sight. No second sign-out: go where the form's answer would have led.
-        went = true;
-        window.location.assign(SIGNED_OUT_PATH);
-      } else {
-        went = send();
-      }
-    } finally {
+      if (signedOut) window.location.assign(SIGNED_OUT_PATH);
       // A post a hub's listener cancelled is no sign-out: nothing is going.
-      if (!went) over();
+      stays = !signedOut && !send();
+    } finally {
+      if (stays) over();
       // Otherwise the listeners and the agreement stay until the page has gone:
       // a tab closed in the instant after the post is still signed out (the post
       // itself may not have left the browser yet). A page still here after
@@ -324,26 +336,39 @@ export function SignOutForm({
 // ordinary held Sign Out posts twice, the form and then this. The second one
 // reaches the route with the session cookie gone and the signed-out time set,
 // and the route changes nothing for it (signOutRoute).
-// Says whether the request was taken for sending: `sent` turns false if the
-// second way fails later, and the form's own post is then still owed.
-function sendAsThePageGoes(action: string): { sent: boolean } {
-  const marked = `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
-  const outcome = { sent: false };
+function markedAddress(action: string): string {
+  return `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
+}
+
+function sendAsThePageGoes(action: string): void {
+  const marked = markedAddress(action);
   try {
-    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) {
-      outcome.sent = true;
-      return outcome;
-    }
+    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) return;
   } catch {
     // Try the other way.
   }
   try {
-    outcome.sent = true;
-    void fetch(marked, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {
-      outcome.sent = false;
-    });
+    void fetch(marked, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {});
   } catch {
-    outcome.sent = false; // nothing more a closing page can do
+    // Nothing more a closing page can do.
+  }
+}
+
+// For a page put out of sight: the same marked request, sent so that its
+// answer can be read. `answered` turns true only when the route has answered
+// (its redirect, not followed, or any ok answer). An error answer, a request
+// that fails and one still on its way all leave it false.
+function sendAndHearBack(action: string): { answered: boolean } {
+  const outcome = { answered: false };
+  try {
+    void fetch(markedAddress(action), { method: "POST", keepalive: true, credentials: "same-origin", redirect: "manual" }).then(
+      (res) => {
+        outcome.answered = res.ok || res.type === "opaqueredirect";
+      },
+      () => {},
+    );
+  } catch {
+    // Not sent: the form's post does it.
   }
   return outcome;
 }
