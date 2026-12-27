@@ -291,25 +291,27 @@ describe("typed on after the send, in a form that stays editable", () => {
 });
 
 describe("the recipe as ADOPTING.md prints it", () => {
-  /** The printed recipe and nothing more: no busy guard. `send` says how it is called. */
-  function Recipe({ send }: { send: "onSubmit" | "action" | "action, marked in onSubmit" }) {
+  /** The printed recipe. `overlap` leaves the busy guard out, for a form that may send again meanwhile. */
+  function Recipe({ by = "onSubmit", overlap = false }: { by?: "onSubmit" | "action"; overlap?: boolean }) {
     const [text, setText] = useState("");
+    const [busy, setBusy] = useState(false);
+    const valid = text !== "not valid";
     const now = JSON.stringify({ text });
     const [sent, setSent] = useState<string | null>(null);
     useUnsavedGuard("recipe", text !== "", { saving: sent !== null && now === sent });
     async function submit() {
-      if (send !== "action, marked in onSubmit") setSent(now);
+      if ((busy && !overlap) || !valid) return;
       try {
+        setSent(now);
+        setBusy(true);
         const res = await fetch("/api/entries", { method: "POST", body: now });
         if (res.ok) setText((t) => (t === text ? "" : t));
       } finally {
         setSent((s) => (s === now ? null : s));
+        setBusy(false);
       }
     }
-    const props =
-      send === "onSubmit"
-        ? { onSubmit: (e: FormEvent) => { e.preventDefault(); void submit(); } }
-        : { action: submit, onSubmit: send === "action" ? undefined : () => setSent(now) };
+    const props = by === "action" ? { action: submit } : { onSubmit: (e: FormEvent) => { e.preventDefault(); void submit(); } };
     return (
       <>
         <SignOutForm />
@@ -323,7 +325,7 @@ describe("the recipe as ADOPTING.md prints it", () => {
   const type = (value: string) => act(async () => void fireEvent.change(screen.getByLabelText("Entry"), { target: { value } }));
 
   it("two sends that overlap: the first answer does not take the second one's mark", async () => {
-    render(<Recipe send="onSubmit" />);
+    render(<Recipe overlap />);
     await type("first");
     await press("Send");
     await type("second");
@@ -340,21 +342,35 @@ describe("the recipe as ADOPTING.md prints it", () => {
     expect(entry()).toBe("second");
   });
 
-  it("as a form action the mark is held back until the action ends; marked in onSubmit it is seen, and cleared by the answer", async () => {
-    render(<Recipe send="action" />);
+  it("a check that stops the send leaves no mark: the ordinary words, for nothing was sent", async () => {
+    render(<Recipe />);
+    await type("not valid");
+    await press("Send");
+    expect(server).not.toHaveBeenCalled();
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+  });
+
+  it("nor does the busy guard: words typed after a send, and a second Send that is ignored", async () => {
+    render(<Recipe />);
+    await typeAndSend();
+    await type("typed and more");
+    await press("Send");
+    expect(server).toHaveBeenCalledTimes(1);
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+    await answer(0, 409);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(entry()).toBe("typed and more");
+  });
+
+  it("sent by a form action the mark is held back until the action ends: the ordinary words, and nothing lost", async () => {
+    render(<Recipe by="action" />);
     await typeAndSend();
     expect(server).toHaveBeenCalledTimes(1);
     await press("Sign Out");
-    expect(question()).toEqual(ORDINARY_OUT); // nothing lost, only the new words never show
-    await answer(0, 409);
-    cleanup();
-    render(<Recipe send="action, marked in onSubmit" />);
-    await typeAndSend();
-    expect(server).toHaveBeenCalledTimes(2);
-    await press("Sign Out");
-    expect(question()).toEqual(SAVING_OUT);
-    await answer(1, 409);
     expect(question()).toEqual(ORDINARY_OUT);
+    await answer(0, 409);
     expect(entry()).toBe("typed");
   });
 
@@ -369,9 +385,8 @@ describe("the recipe as ADOPTING.md prints it", () => {
     const adopting = readFileSync("ADOPTING.md", "utf8");
     for (const line of [
       "const [sent, setSent] = useState<string | null>(null);",
-      "  setSent(now);\n  try {",
+      "  if (busy || !valid) return; // every check that can stop the send, first\n  try {\n    setSent(now);\n",
       "setSent((s) => (s === now ? null : s));",
-      "<form action={submit} onSubmit={() => setSent(now)}>",
     ]) expect(adopting).toContain(line);
   });
 });

@@ -720,8 +720,9 @@ const [sent, setSent] = useState<string | null>(null); // what the request under
 useUnsavedGuard("entry-form", dirty, { saving: sent !== null && now === sent });
 
 async function submit() {
-  setSent(now);
+  if (busy || !valid) return; // every check that can stop the send, first
   try {
+    setSent(now);
     // send it; when the answer is "saved", clear the fields here, but keep words typed since the send
   } finally {
     setSent((s) => (s === now ? null : s)); // its own mark only: a later send may be under way
@@ -729,7 +730,8 @@ async function submit() {
 }
 ```
 
-- **Call it from `onSubmit` or a click, not as a form action.** In `<form action={submit}>` React holds back what the action sets until the action ends, so `sent` is never seen and the ordinary words show. With an action, set the mark in `onSubmit` beside it: `<form action={submit} onSubmit={() => setSent(now)}>`, and leave `setSent(now)` out of `submit`.
+- **Set the mark where the request is sent,** after every check that can return and inside the `try` whose `finally` clears it. Set any earlier, a check that stops the send leaves the mark on, and Sign Out says "still being saved" of words that are in no request.
+- **Not for a form sent by a React form action** (`<form action={…}>`): React holds the mark back until the action ends, so the new words never show. Nothing is lost; the ordinary words show. Send from an `onSubmit` or click handler to use it.
 - **A form with attachments says more about each file.** `JSON.stringify` writes every `File` as `{}`, so a file swapped after the send would still count as being saved. Put its `name`, `size` and `lastModified` in the object, or lock the file input during the send.
 
 **Not `saving: busy` alone, unless the fields are locked while the form sends** (a `<fieldset disabled={busy}>`, say). In a form that stays editable, words typed after the send are in no request: with a bare busy flag the question would say they are being saved, and Sign Out Anyway would lose them. The same goes for one guard that covers several drafts of which only one is sent.
