@@ -27,6 +27,12 @@ export const DISCARD_LINK_ATTR = "data-discard";
 const dirtyKeys = new Set<string>();
 // Dirty keys whose editor keeps its draft in the tab (useUnsavedGuard's `keepsDraft`).
 const keptKeys = new Set<string>();
+// Dirty keys whose edit has been sent and not yet answered (useUnsavedGuard's `saving`).
+const savingKeys = new Set<string>();
+// Keys of mounted editors that pass `saving` at all, dirty or not.
+const savingAwareKeys = new Set<string>();
+const listeners = new Set<() => void>();
+const changed = () => listeners.forEach((listener) => listener());
 let installed = false;
 // The page may leave without a question (allowNextUnload): the browser must not ask again.
 let leaveAgreed = false;
@@ -56,19 +62,52 @@ function ensureInstalled() {
  * Leaving still asks, as before. The one thing it changes: the signed-out screen
  * does not say the changes are lost on account of this editor
  * (losesUnsavedChanges). Default false: as before.
+ *
+ * `saving` (v0.58.4) is for an editor that stays dirty until its save is
+ * answered: true while what is on the page is exactly what was sent and has not
+ * been answered. A bare busy flag is right only where the fields are locked
+ * during the send. Where they stay editable, words typed after the send are in
+ * no request, so compare with what was sent:
+ *
+ *   const now = JSON.stringify(values);
+ *   const [sent, setSent] = useState<string | null>(null);
+ *   // after every check that can stop the send, first in its `try`: setSent(now)
+ *   // in that `finally`: setSent((s) => (s === now ? null : s))
+ *   useUnsavedGuard("entry-form", dirty, { saving: sent !== null && now === sent });
+ *
+ * (ADOPTING.md "Sign Out while a form is being sent" has the whole recipe.)
+ *
+ * Leaving still asks. The one thing it changes: while EVERY dirty key on the
+ * page is saving, Sign Out's question and the last-hour line's Sign In Again
+ * question say the changes are still being saved, not that they are lost. It is
+ * false again with the answer, whatever the answer is; clear `dirty` in the
+ * same update when it was saved.
+ * Not passed: as before.
  */
-export function useUnsavedGuard(key: string, dirty: boolean, { keepsDraft = false }: { keepsDraft?: boolean } = {}) {
+export function useUnsavedGuard(
+  key: string,
+  dirty: boolean,
+  { keepsDraft = false, saving }: { keepsDraft?: boolean; saving?: boolean } = {},
+) {
   useEffect(() => {
     ensureInstalled();
     if (dirty) dirtyKeys.add(key);
     else dirtyKeys.delete(key);
     if (dirty && keepsDraft) keptKeys.add(key);
     else keptKeys.delete(key);
+    if (dirty && saving) savingKeys.add(key);
+    else savingKeys.delete(key);
+    if (saving !== undefined) savingAwareKeys.add(key);
+    else savingAwareKeys.delete(key);
+    changed();
     return () => {
       dirtyKeys.delete(key);
       keptKeys.delete(key);
+      savingKeys.delete(key);
+      savingAwareKeys.delete(key);
+      changed();
     };
-  }, [key, dirty, keepsDraft]);
+  }, [key, dirty, keepsDraft, saving]);
 }
 
 /** Aggregate dirty state — for tests, and for callers wanting to gate a router push. */
@@ -84,6 +123,30 @@ export function hasUnsavedChanges(): boolean {
 export function losesUnsavedChanges(): boolean {
   for (const key of dirtyKeys) if (!keptKeys.has(key)) return true;
   return false;
+}
+
+/**
+ * What the page holds: nothing unsaved ("none"), unsaved edits that are all
+ * being sent ("saving"), or at least one that is not ("unsaved"). For the
+ * question before a sign-out; not on the `ui` barrel.
+ */
+export function unsavedState(): "none" | "unsaved" | "saving" {
+  if (dirtyKeys.size === 0) return "none";
+  for (const key of dirtyKeys) if (!savingKeys.has(key)) return "unsaved";
+  return "saving";
+}
+
+/** Whether an editor on the page passes `saving`, so that the question's words can change while it is up. */
+export function savingIsReported(): boolean {
+  return savingAwareKeys.size > 0;
+}
+
+/** Calls back when unsavedState or savingIsReported may have changed; returns the function that stops it. */
+export function onUnsavedChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /**
@@ -127,6 +190,8 @@ export function withdrawLeaveAgreement(): void {
 export function resetUnsavedGuard(): void {
   dirtyKeys.clear();
   keptKeys.clear();
+  savingKeys.clear();
+  savingAwareKeys.clear();
   leaveAgreed = false;
   leaveHeld = 0;
 }

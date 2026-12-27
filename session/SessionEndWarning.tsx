@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
 import { SIGN_OUT_RESUME_GRACE_MS } from "../ui/UnreadBadge";
 import { TOAST_STACK_CLASS, useToastDock } from "../ui/toast/dock";
 import { keepDockRoom } from "../ui/toast/dock-room";
 import { allowNextUnload, hasUnsavedChanges } from "../ui/unsaved-guard";
+import { UnsavedQuestion } from "./UnsavedQuestion";
 import { CALLBACK_URL_FIELD, SIGN_IN_START_PATH, safeCallbackUrl } from "./policy";
 import { currentEnd, endStage, isPutAway, notePageSeconds, onEndReading, putAway, sessionEndText, untilNextStage, type EndStage } from "./session-end";
 
@@ -18,7 +18,7 @@ import { currentEnd, endStage, isPutAway, notePageSeconds, onEndReading, putAway
 //
 // Sign In Again is a plain form post to the sign-in start route, so nothing is
 // signed out and the hub's other tabs keep what is typed in them. When the page
-// has unsaved edits it asks first, as SignOutForm does.
+// has unsaved edits it asks first, as SignOutForm does (./UnsavedQuestion.tsx).
 
 /** How often the time left is worked out again. A longer timer would stand still while the computer sleeps. */
 const LOOK_AGAIN_MS = 30_000;
@@ -102,6 +102,7 @@ function Line({ text, onNotNow }: { text: string; onNotNow: () => void }) {
   const cameFrom = useRef<HTMLElement | null>(null);
   const sentAt = useRef(0);
   const [asking, setAsking] = useState(false);
+  const stay = useCallback(() => setAsking(false), []);
 
   // Focus never falls off the page: a line that goes while the focus is in it
   // hands it back to where the person came from, or to the page's main part. So
@@ -169,29 +170,15 @@ function Line({ text, onNotNow }: { text: string; onNotNow: () => void }) {
           Not Now
         </Button>
       </div>
-      <Dialog
+      <UnsavedQuestion
+        about="sign-in"
         open={asking}
-        onClose={() => setAsking(false)}
-        title="Sign in again without saving?"
-        description="Your changes on this page have not been saved. If you sign in again now they are lost."
-        closeOnBackdrop={false}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setAsking(false)}>
-              Keep Editing
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setAsking(false);
-                allowNextUnload();
-                formRef.current?.requestSubmit();
-              }}
-            >
-              Sign In Without Saving
-            </Button>
-          </>
-        }
+        onStay={stay}
+        onGo={() => {
+          setAsking(false);
+          allowNextUnload();
+          formRef.current?.requestSubmit();
+        }}
       />
     </>
   );

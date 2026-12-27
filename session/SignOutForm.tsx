@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, buttonClasses } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { buttonClasses } from "../ui/Button";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, withdrawLeaveAgreement } from "../ui/unsaved-guard";
+import { UnsavedQuestion } from "./UnsavedQuestion";
 import { announceSignOut } from "./channel";
 import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
 import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
@@ -28,6 +28,10 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 // does not ask a second time. The click is held, not the submit, so a hub's own
 // listener for the form's submit (its waiting count, a saved draft) hears only
 // a sign-out that is really going.
+//
+// When every unsaved edit is being sent (useUnsavedGuard's `saving`, v0.58.4)
+// the question says so instead: Wait, or Sign Out Anyway. Only the words
+// differ (./UnsavedQuestion.tsx); both second buttons do the same thing.
 //
 // The other tabs are told at the submit and not later (on `pagehide`, say): a
 // background poll of theirs that is answered after the sign-out would re-issue
@@ -96,6 +100,7 @@ export function SignOutForm({
   const formRef = useRef<HTMLFormElement>(null);
   const sentAt = useRef(0);
   const [asking, setAsking] = useState(false);
+  const stay = useCallback(() => setAsking(false), []);
   const [busy, setBusy] = useState(false);
   // Whether a save was under way when the press was held: the words follow it.
   const [saving, setSaving] = useState(false);
@@ -277,33 +282,17 @@ export function SignOutForm({
         </span>
       </form>
       {/* Outside the form, so its buttons can never submit it. */}
-      <Dialog
+      <UnsavedQuestion
+        about="sign-out"
         open={asking}
-        onClose={() => setAsking(false)}
-        title="Sign out without saving?"
-        description="Your changes on this page have not been saved. If you sign out now they are lost."
-        closeOnBackdrop={false}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setAsking(false)}>
-              Keep Editing
-            </Button>
-            <Button
-              variant="danger"
-              // Marked like the form: a click here is the sign-out, not activity that wakes a hub's paused poll.
-              {...{ [SIGN_OUT_FORM_ATTR]: "" }}
-              onClick={() => {
-                setAsking(false);
-                allowNextUnload();
-                // The edit on the page is dropped; a save already sent is still waited for.
-                if (savesInFlight() > 0) void waitThenSend(false);
-                else sendThenForget();
-              }}
-            >
-              Sign Out Without Saving
-            </Button>
-          </>
-        }
+        onStay={stay}
+        onGo={() => {
+          setAsking(false);
+          allowNextUnload();
+          // An edit not sent is dropped; a save already sent is still waited for.
+          if (savesInFlight() > 0) void waitThenSend(false);
+          else sendThenForget();
+        }}
       />
     </>
   );
