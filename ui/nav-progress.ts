@@ -216,6 +216,16 @@ export function transitionStartsNavigation({ url, navigationType, currentHref }:
 }
 
 /**
+ * Ends a bar the navigation owns, and no other: for Back or Forward landing on
+ * the page still drawn while a slow page was pending (v0.58.3). Next drops the
+ * pending page, the route does not change, and nothing else would end the bar
+ * before the fail-safe. A bar a hub started beside its own fetch is left.
+ */
+export function endRouterNavProgress(): void {
+  if (snapshot.phase === "active" && startedByRouter) endNavProgress();
+}
+
+/**
  * Next's router-transition hook (Next 15.3 and later): called when the router
  * begins a navigation, and not when a handler cancelled the click. A hub exports
  * it from the file Next reads at its root, `instrumentation-client.ts`:
@@ -241,16 +251,6 @@ export function transitionStartsNavigation({ url, navigationType, currentHref }:
  * nothing about. Once a push or replace to another page has followed the
  * hub's start, the bar is that navigation's, and is ended like the hook's own.
  */
-/**
- * Ends a bar the navigation owns, and no other: for Back or Forward landing on
- * the page still drawn while a slow page was pending (v0.58.3). Next drops the
- * pending page, the route does not change, and nothing else would end the bar
- * before the fail-safe. A bar a hub started beside its own fetch is left.
- */
-export function endRouterNavProgress(): void {
-  if (snapshot.phase === "active" && startedByRouter) endNavProgress();
-}
-
 export function onRouterTransitionStart(url: string, navigationType: string): void {
   if (typeof window === "undefined") return;
   if (navigationType !== "push" && navigationType !== "replace") return;
