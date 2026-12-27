@@ -104,8 +104,9 @@ export function SessionWatch({
   // under way, so Sign Out can wait for them. False leaves the page's fetch
   // untouched; a hub then wraps its saves in `trackSave` itself.
   trackSaves?: boolean;
-  // Paths, or the start of paths, whose calls Sign Out does not wait for: a
-  // long call that is not a save (an AI draft, an export, a long poll).
+  // Paths whose calls Sign Out does not wait for: a long call that is not a
+  // save (an AI draft, an export, a long poll). An entry names whole path
+  // segments: "/api/export" covers "/api/export/7" and not "/api/exports".
   ignoreSavePaths?: readonly string[];
 }) {
   const [ended, setEnded] = useState(false);

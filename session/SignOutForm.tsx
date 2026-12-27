@@ -62,9 +62,11 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 // The form is always posted when the wait ends, so a sign-in made in another
 // tab within the wait is ended by it too: the browser has one session, and
 // the press was a press to sign out of it.
-// The one thing that still keeps a person signed in is the question about
-// unsaved changes, asked at the press and before anything is waited for, as
-// since v0.53.4. A page's flush is not called once that question has been
+// The question about unsaved changes still keeps a person signed in: it is
+// asked at the press and before anything is waited for, as since v0.53.4, and
+// they are told. Another way is a page-going request that is lost, above
+// (nothing says so); the rest are in DESIGN-CONVENTIONS §4, "What it does
+// not cover". A page's flush is not called once that question has been
 // answered "without saving": the person chose to drop the edit.
 
 // What a press that waited still has up: its listeners and its agreement to leave.
