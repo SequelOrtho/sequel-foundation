@@ -1,0 +1,342 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState, type FormEvent } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SIGN_OUT_SAVE_WAIT_MS, SessionWatch, SignOutForm, onBeforeSignOut } from "../session";
+import { resetSigningOutForTests } from "../session/channel";
+import { endSignOutWaitsForTests } from "../session/SignOutForm";
+import { SAVE_SETTLE_MS, resetSavesForTests } from "../session/saves";
+import { resetSessionEndForTests } from "../session/session-end";
+import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
+import { resetUnsavedGuard, unsavedState, useUnsavedGuard } from "../ui/unsaved-guard";
+
+// The question while a form is being sent (v0.58.4). The wrong version: a form
+// that is unsaved until its answer made Sign Out say "have not been saved" and
+// "they are lost" of an entry the server was saving at that moment.
+
+const ORDINARY_OUT = ["Sign out without saving?", "Your changes on this page have not been saved. If you sign out now they are lost.", "Keep Editing", "Sign Out Without Saving"];
+const SAVING_OUT = ["Your changes are still being saved", "Wait for the answer before you sign out. If you sign out now, check afterwards whether they were saved.", "Wait", "Sign Out Anyway"];
+const ORDINARY_IN = ["Sign in again without saving?", "Your changes on this page have not been saved. If you sign in again now they are lost.", "Keep Editing", "Sign In Without Saving"];
+const SAVING_IN = ["Your changes are still being saved", "Wait for the answer before you sign in again. If you sign in again now, check afterwards whether they were saved.", "Wait", "Sign In Anyway"];
+
+const posted: string[] = [];
+const answers: ((res: Response) => void)[] = [];
+const server = vi.fn((_input: unknown, _init?: unknown) => new Promise<Response>((resolve) => answers.push(resolve)));
+const onSubmit = (e: Event) => {
+  const action = (e.target as HTMLFormElement).getAttribute("action");
+  if (action) posted.push(action);
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-27T15:00:00Z"));
+  vi.stubGlobal("BroadcastChannel", undefined);
+  vi.stubGlobal("fetch", server);
+  localStorage.clear();
+  sessionStorage.clear();
+  resetSavesForTests();
+  resetUnsavedGuard();
+  resetSigningOutForTests();
+  resetUnreadBadgeForTests();
+  resetSessionEndForTests();
+  posted.length = 0;
+  answers.length = 0;
+  server.mockClear();
+  document.addEventListener("submit", onSubmit);
+});
+afterEach(async () => {
+  for (const answer of answers) answer(new Response("ok"));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(SIGN_OUT_SAVE_WAIT_MS + SIGN_OUT_RESUME_GRACE_MS)));
+  endSignOutWaitsForTests();
+  cleanup();
+  document.removeEventListener("submit", onSubmit);
+  resetSavesForTests();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** A form that stays unsaved until its answer, the way a hub's order form does. */
+function EntryForm({ pass = true }: { pass?: boolean }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useUnsavedGuard("entry", text !== "", pass ? { saving: busy } : undefined);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/entries", { method: "POST", body: JSON.stringify({ text }) });
+      if (res.ok) setText("");
+      else setError("This entry was refused.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={submit}>
+      <input aria-label="Entry" value={text} onChange={(e) => setText(e.target.value)} />
+      <button type="submit">{busy ? "Sending…" : "Send"}</button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+function Other({ start = "" }: { start?: string }) {
+  const [text, setText] = useState(start);
+  useUnsavedGuard("other", text !== "");
+  return <input aria-label="Other" value={text} onChange={(e) => setText(e.target.value)} />;
+}
+
+const LINE = 50 * 60; // seconds left: the last-hour line shows
+function Page({ pass, other, line, extra = true }: { pass?: boolean; other?: string; line?: boolean; extra?: boolean }) {
+  return (
+    <>
+      <SessionWatch sessionUrl={null} secondsLeft={line ? LINE : undefined} />
+      <SignOutForm />
+      {extra && <EntryForm pass={pass} />}
+      {other !== undefined && <Other start={other} />}
+    </>
+  );
+}
+
+const button = (name: string) => screen.getByRole("button", { name });
+/** The browser's order: the press takes the focus, then clicks. */
+async function press(name: string) {
+  await act(async () => {
+    const b = button(name);
+    b.focus();
+    fireEvent.click(b);
+  });
+}
+async function typeAndSend() {
+  fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "typed" } });
+  await press("Send");
+}
+const answer = (n: number, status: number) => act(async () => answers[n](new Response("{}", { status })));
+const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** The question as a person meets it: its name, its description, its two buttons. */
+function question(): (string | null | undefined)[] | null {
+  const dialog = screen.queryByRole("dialog");
+  if (!dialog) return null;
+  const by = (attr: string) => document.getElementById(dialog.getAttribute(attr)!)?.textContent;
+  const buttons = [...dialog.querySelectorAll("button")].map((b) => b.textContent).filter((t) => t !== "✕");
+  return [by("aria-labelledby"), by("aria-describedby"), ...buttons];
+}
+const browserAsks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+const entry = () => screen.getByLabelText<HTMLInputElement>("Entry").value;
+
+describe("Sign Out while the page's only unsaved form is being sent", () => {
+  it("says the changes are still being saved; nothing has been posted; closing the tab still warns", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(question()).toEqual(SAVING_OUT);
+    expect(posted).toEqual([]);
+    expect(browserAsks()).toBe(true);
+  });
+
+  it("before the send, and after a refusal, the ordinary words", async () => {
+    render(<Page />);
+    fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "typed" } });
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+    await press("Keep Editing");
+    await press("Send");
+    await answer(0, 409);
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+  });
+
+  it.each(["Wait", "Close"])("%s returns to the form and its answer, with nothing sent twice and nobody signed out", async (name) => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await press(name);
+    expect(question()).toBeNull();
+    expect(document.activeElement).toBe(button("Sign Out"));
+    await answer(0, 409);
+    expect(screen.getByRole("alert").textContent).toBe("This entry was refused.");
+    expect(entry()).toBe("typed");
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(server).toHaveBeenCalledTimes(1);
+    expect(posted).toEqual([]);
+  });
+
+  it("Sign Out Anyway waits for the answer, then signs out once; no flush is asked to send anything again", async () => {
+    const flush = vi.fn();
+    const off = onBeforeSignOut(flush);
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(button("Sign Out Anyway").closest(`[${SIGN_OUT_FORM_ATTR}]`)).not.toBeNull();
+    expect(button("Wait").closest(`[${SIGN_OUT_FORM_ATTR}]`)).toBeNull();
+    await press("Sign Out Anyway");
+    expect(question()).toBeNull();
+    expect(button("Signing Out…").getAttribute("aria-busy")).toBe("true");
+    await pass(3000);
+    expect(posted).toEqual([]);
+    await answer(0, 200);
+    await pass(SAVE_SETTLE_MS + 40);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    expect(server).toHaveBeenCalledTimes(1);
+    expect(flush).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("Sign Out Anyway with no answer goes at five seconds, not before", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await press("Sign Out Anyway");
+    await pass(SIGN_OUT_SAVE_WAIT_MS - 1);
+    expect(posted).toEqual([]);
+    expect(browserAsks()).toBe(false); // the person agreed to leave
+    await pass(1);
+    expect(posted).toEqual(["/auth/sign-out"]);
+  });
+});
+
+describe("the answer arrives while the question is up", () => {
+  it("refused: the question turns into the ordinary one, and its description is a live region", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    const live = screen.getByRole("dialog").querySelector('[role="status"]')!;
+    expect(live.textContent).toBe(SAVING_OUT[1]);
+    button("Wait").focus();
+    const focused = document.activeElement;
+    await answer(0, 409);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(live.isConnected && live.textContent).toBe(ORDINARY_OUT[1]); // the same element, so the change is read out
+    expect(document.activeElement).toBe(focused); // now "Keep Editing"
+    expect(posted).toEqual([]);
+  });
+
+  it("saved: the question closes, the focus is back on Sign Out, and nobody is signed out", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    expect(question()).toBeNull();
+    expect(document.activeElement).toBe(button("Sign Out"));
+    expect(entry()).toBe("");
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(posted).toEqual([]);
+    // Asked afresh the next time.
+    fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "next" } });
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(screen.getByRole("dialog").querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("the form leaves the page with its answer (a hub that goes to the new record): the question closes too", async () => {
+    const { rerender } = render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    rerender(<Page extra={false} />);
+    expect(question()).toBeNull();
+    expect(posted).toEqual([]);
+  });
+});
+
+describe("something else on the page is unsaved", () => {
+  it("and is not being sent: the ordinary words, until it is not unsaved any more", async () => {
+    render(<Page other="also typed" />);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+    await press("Keep Editing");
+    fireEvent.change(screen.getByLabelText("Other"), { target: { value: "" } });
+    await press("Sign Out");
+    expect(question()).toEqual(SAVING_OUT);
+  });
+
+  it("the sent form is saved while the other is not: the ordinary words stay up", async () => {
+    render(<Page other="also typed" />);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    expect(question()).toEqual(ORDINARY_OUT);
+  });
+
+  it("counts every editor: two being sent is still being saved, one sent and one not is unsaved", () => {
+    function Two({ a, b }: { a: [boolean, boolean]; b: [boolean, boolean] }) {
+      useUnsavedGuard("a", a[0], { saving: a[1] });
+      useUnsavedGuard("b", b[0], { saving: b[1], keepsDraft: true });
+      return null;
+    }
+    const { rerender, unmount } = render(<Two a={[true, true]} b={[true, true]} />);
+    expect(unsavedState()).toBe("saving");
+    rerender(<Two a={[true, true]} b={[true, false]} />);
+    expect(unsavedState()).toBe("unsaved");
+    rerender(<Two a={[true, true]} b={[false, true]} />); // saving with nothing unsaved counts for nothing
+    expect(unsavedState()).toBe("saving");
+    rerender(<Two a={[false, true]} b={[false, true]} />);
+    expect(unsavedState()).toBe("none");
+    rerender(<Two a={[true, true]} b={[false, false]} />);
+    unmount();
+    expect(unsavedState()).toBe("none");
+  });
+});
+
+describe("a form that does not pass `saving`", () => {
+  it("is asked about as before, and the question stays up when the page becomes saved under it", async () => {
+    render(<Page pass={false} />);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT);
+    await answer(0, 200);
+    expect(entry()).toBe("");
+    expect(question()).toEqual(ORDINARY_OUT);
+  });
+});
+
+describe("the last-hour line's Sign In Again", () => {
+  const open = async (props: Parameters<typeof Page>[0] = {}) => {
+    render(<Page line {...props} />);
+    await pass(0);
+    await typeAndSend();
+    await press("Sign In Again");
+  };
+
+  it("says the changes are still being saved; Wait posts nothing", async () => {
+    await open();
+    expect(question()).toEqual(SAVING_IN);
+    await press("Wait");
+    expect(question()).toBeNull();
+    expect(posted).toEqual([]);
+  });
+  it("Sign In Anyway goes at once, as Sign In Without Saving does, and the browser does not ask", async () => {
+    await open();
+    await press("Sign In Anyway");
+    expect(posted).toEqual(["/auth/signin/start"]);
+    expect(browserAsks()).toBe(false);
+  });
+  it("the ordinary words when something else is unsaved, when the form is refused, and for a form that passes nothing", async () => {
+    await open({ other: "also typed" });
+    expect(question()).toEqual(ORDINARY_IN);
+    cleanup();
+    await open();
+    await answer(1, 409);
+    expect(question()).toEqual(ORDINARY_IN);
+    cleanup();
+    await open({ pass: false });
+    expect(question()).toEqual(ORDINARY_IN);
+  });
+  it("closes when the changes are saved under it, and the line stays", async () => {
+    await open();
+    await answer(0, 200);
+    expect(question()).toBeNull();
+    expect(button("Sign In Again")).toBeTruthy();
+    expect(posted).toEqual([]);
+  });
+});
+
+it("DESIGN-CONVENTIONS §4 quotes the words", () => {
+  const conventions = readFileSync("docs/DESIGN-CONVENTIONS.md", "utf8");
+  for (const [title, description, stay, go] of [SAVING_OUT, SAVING_IN]) {
+    for (const quoted of [`"${title}"`, `"${description}"`, `**${stay}**`, `**${go}**`]) expect(conventions).toContain(quoted);
+  }
+});

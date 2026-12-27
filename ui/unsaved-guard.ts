@@ -27,6 +27,10 @@ export const DISCARD_LINK_ATTR = "data-discard";
 const dirtyKeys = new Set<string>();
 // Dirty keys whose editor keeps its draft in the tab (useUnsavedGuard's `keepsDraft`).
 const keptKeys = new Set<string>();
+// Dirty keys whose edit has been sent and not yet answered (useUnsavedGuard's `saving`).
+const savingKeys = new Set<string>();
+const listeners = new Set<() => void>();
+const changed = () => listeners.forEach((listener) => listener());
 let installed = false;
 // The page may leave without a question (allowNextUnload): the browser must not ask again.
 let leaveAgreed = false;
@@ -56,19 +60,36 @@ function ensureInstalled() {
  * Leaving still asks, as before. The one thing it changes: the signed-out screen
  * does not say the changes are lost on account of this editor
  * (losesUnsavedChanges). Default false: as before.
+ *
+ * `saving` (v0.58.4) is for an editor that stays dirty until its save is
+ * answered: true from the send to the answer. Leaving still asks. The one thing
+ * it changes: while EVERY dirty key on the page is saving, Sign Out's question
+ * and the last-hour line's Sign In Again question say the changes are still
+ * being saved, not that they are lost. Set it back to false with the answer,
+ * whatever the answer is, and clear `dirty` in the same update when it was
+ * saved. Default false: as before.
  */
-export function useUnsavedGuard(key: string, dirty: boolean, { keepsDraft = false }: { keepsDraft?: boolean } = {}) {
+export function useUnsavedGuard(
+  key: string,
+  dirty: boolean,
+  { keepsDraft = false, saving = false }: { keepsDraft?: boolean; saving?: boolean } = {},
+) {
   useEffect(() => {
     ensureInstalled();
     if (dirty) dirtyKeys.add(key);
     else dirtyKeys.delete(key);
     if (dirty && keepsDraft) keptKeys.add(key);
     else keptKeys.delete(key);
+    if (dirty && saving) savingKeys.add(key);
+    else savingKeys.delete(key);
+    changed();
     return () => {
       dirtyKeys.delete(key);
       keptKeys.delete(key);
+      savingKeys.delete(key);
+      changed();
     };
-  }, [key, dirty, keepsDraft]);
+  }, [key, dirty, keepsDraft, saving]);
 }
 
 /** Aggregate dirty state — for tests, and for callers wanting to gate a router push. */
@@ -84,6 +105,25 @@ export function hasUnsavedChanges(): boolean {
 export function losesUnsavedChanges(): boolean {
   for (const key of dirtyKeys) if (!keptKeys.has(key)) return true;
   return false;
+}
+
+/**
+ * What the page holds: nothing unsaved ("none"), unsaved edits that are all
+ * being sent ("saving"), or at least one that is not ("unsaved"). For the
+ * question before a sign-out; not on the `ui` barrel.
+ */
+export function unsavedState(): "none" | "unsaved" | "saving" {
+  if (dirtyKeys.size === 0) return "none";
+  for (const key of dirtyKeys) if (!savingKeys.has(key)) return "unsaved";
+  return "saving";
+}
+
+/** Calls back when unsavedState may have changed; returns the function that stops it. */
+export function onUnsavedChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /**
@@ -127,6 +167,7 @@ export function withdrawLeaveAgreement(): void {
 export function resetUnsavedGuard(): void {
   dirtyKeys.clear();
   keptKeys.clear();
+  savingKeys.clear();
   leaveAgreed = false;
   leaveHeld = 0;
 }
