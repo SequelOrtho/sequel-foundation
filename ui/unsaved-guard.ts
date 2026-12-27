@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 // Global "unsaved changes" guard. Any surface with dirty local draft state calls
 // useUnsavedGuard(key, dirty); while at least one key is dirty, a single
@@ -31,6 +31,8 @@ const keptKeys = new Set<string>();
 const savingKeys = new Set<string>();
 // Keys of mounted editors that pass `saving` at all, dirty or not.
 const savingAwareKeys = new Set<string>();
+// Editors taken off the page while their edit was being sent: nobody can say how it was answered.
+const leftUnanswered = new Set<object>();
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 let installed = false;
@@ -77,11 +79,14 @@ function ensureInstalled() {
  *
  * (ADOPTING.md "Sign Out while a form is being sent" has the whole recipe.)
  *
- * Leaving still asks. The one thing it changes: while EVERY dirty key on the
+ * Leaving still asks. What it changes: while EVERY dirty key on the
  * page is saving, Sign Out's question and the last-hour line's Sign In Again
  * question say the changes are still being saved, not that they are lost. It is
  * false again with the answer, whatever the answer is; clear `dirty` in the
- * same update when it was saved.
+ * same update when it was saved, and ONLY then: since v0.58.5 an editor that
+ * goes from saving to not dirty has said "saved", and a Sign Out that was held
+ * by that question goes ahead. An editor that puts the old values back when it
+ * is refused must not pass `saving`.
  * Not passed: as before.
  */
 export function useUnsavedGuard(
@@ -89,8 +94,10 @@ export function useUnsavedGuard(
   dirty: boolean,
   { keepsDraft = false, saving }: { keepsDraft?: boolean; saving?: boolean } = {},
 ) {
+  const [editor] = useState(() => ({}));
   useEffect(() => {
     ensureInstalled();
+    leftUnanswered.delete(editor); // still here: the clean-up before this was only the last values going
     if (dirty) dirtyKeys.add(key);
     else dirtyKeys.delete(key);
     if (dirty && keepsDraft) keptKeys.add(key);
@@ -101,13 +108,14 @@ export function useUnsavedGuard(
     else savingAwareKeys.delete(key);
     changed();
     return () => {
+      if (dirty && saving) leftUnanswered.add(editor);
       dirtyKeys.delete(key);
       keptKeys.delete(key);
       savingKeys.delete(key);
       savingAwareKeys.delete(key);
       changed();
     };
-  }, [key, dirty, keepsDraft, saving]);
+  }, [editor, key, dirty, keepsDraft, saving]);
 }
 
 /** Aggregate dirty state — for tests, and for callers wanting to gate a router push. */
@@ -139,6 +147,19 @@ export function unsavedState(): "none" | "unsaved" | "saving" {
 /** Whether an editor on the page passes `saving`, so that the question's words can change while it is up. */
 export function savingIsReported(): boolean {
   return savingAwareKeys.size > 0;
+}
+
+/**
+ * Whether an editor left the page while its edit was being sent, since
+ * forgetLeftUnanswered: its key is gone, and that is not the word "saved".
+ */
+export function someLeftUnanswered(): boolean {
+  return leftUnanswered.size > 0;
+}
+
+/** Counts from now: the question calls it when it opens. */
+export function forgetLeftUnanswered(): void {
+  leftUnanswered.clear();
 }
 
 /** Calls back when unsavedState or savingIsReported may have changed; returns the function that stops it. */
@@ -192,6 +213,7 @@ export function resetUnsavedGuard(): void {
   keptKeys.clear();
   savingKeys.clear();
   savingAwareKeys.clear();
+  leftUnanswered.clear();
   leaveAgreed = false;
   leaveHeld = 0;
 }

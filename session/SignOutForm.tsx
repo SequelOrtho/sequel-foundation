@@ -30,8 +30,10 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 // a sign-out that is really going.
 //
 // When every unsaved edit is being sent (useUnsavedGuard's `saving`, v0.58.4)
-// the question says so instead: Wait, or Sign Out Anyway. Only the words
-// differ (./UnsavedQuestion.tsx); both second buttons do the same thing.
+// the question says so instead: Wait, or Sign Out Anyway. Both second buttons
+// do the same thing. If they are all saved while that question is up, the Sign
+// Out goes ahead without another press (v0.58.5, the owner's ruling, quoted in
+// ./UnsavedQuestion.tsx).
 //
 // The other tabs are told at the submit and not later (on `pagehide`, say): a
 // background poll of theirs that is answered after the sign-out would re-issue
@@ -172,7 +174,8 @@ export function SignOutForm({
 
   // Holds the press until the page's saves are answered, or the limit. Every
   // way out of it ends in the sign-out being sent.
-  const waitThenSend = async (flush: boolean) => {
+  // `held`: the page's quiet time is kept even with no save under way.
+  const waitThenSend = async (flush: boolean, held = false) => {
     if (waiting.current) return;
     waiting.current = true;
     setBusy(true);
@@ -215,7 +218,7 @@ export function SignOutForm({
       const flushed = flush ? flushBeforeSignOut() : 0;
       if (mounted.current) setSaving(savesInFlight() > 0);
       // After a flush the page is given a moment to begin its save, even with none begun yet.
-      await waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: flushed > 0 });
+      await waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: held || flushed > 0 });
     } catch {
       // Nothing here may keep the person signed in.
     } finally {
@@ -292,6 +295,13 @@ export function SignOutForm({
           // An edit not sent is dropped; a save already sent is still waited for.
           if (savesInFlight() > 0) void waitThenSend(false);
           else sendThenForget();
+        }}
+        onSaved={() => {
+          setAsking(false);
+          // As a press with nothing unsaved. Always held for the quiet time: this is the very
+          // moment the page reads the answer, and a save it sends next has not begun yet.
+          restoreSaveCounting();
+          void waitThenSend(true, true);
         }}
       />
     </>

@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.58.4"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.58.5"
 ```
 
 ```ts
@@ -739,10 +739,12 @@ async function submit() {
 While every unsaved edit on the page is being sent, Sign Out then asks "Your changes are still being saved", with **Wait** and **Sign Out Anyway**, and the last-hour line's Sign In Again asks the same with **Sign In Anyway**. If anything else on the page is unsaved, the ordinary question shows.
 
 - `saving` is false again with the answer, whatever the answer was (the `finally`).
-- When the answer is "saved", clear `dirty` in the same update that clears `saving`; in between, the question would say the changes have not been saved.
+- When the answer is "saved", clear `dirty` in the same update that clears `saving`; in between, the question would say the changes have not been saved, and the Sign Out would not go ahead by itself.
+- **Clear `dirty` while `saving` is true only for "saved"** (v0.58.5). That is how the question knows the save landed, and it signs the person out. A form that puts the old values back when it is refused must not pass `saving`: its refusal would be taken for a save.
+- **A form that closes itself when it is saved** clears its fields first and is taken off the page in a later update. Taken away while `saving` is still true, it has not said how it was answered: the question closes and the person stays signed in.
 - Keep `dirty` true while sending. A form that passes `dirty && !busy` is not asked about at all while it sends: Sign Out waits for the save and then goes, and an edit refused in that moment is gone with nobody told.
-- `saving` changes words only. How long Sign Out waits still goes by the requests the page has under way ("Sign Out waits for a save" above).
-- **If the save is answered "saved" while the question is up,** and nothing else is unsaved, the question closes and the person stays signed in. This is an engineering choice, not the owner's decision; it is on the owner's list, with the alternative of finishing the Sign Out that was pressed.
+- `saving` changes the words, and what a saved answer does under the question (next). How long Sign Out waits still goes by the requests the page has under way ("Sign Out waits for a save" above).
+- **If the save is answered "saved" while the question is up,** and nothing else is unsaved, the Sign Out that was pressed goes ahead without another press (v0.58.5; the owner's ruling, quoted in DESIGN-CONVENTIONS §4). Refused, or with anything else unsaved, the question turns into the ordinary one and nobody is signed out; after **Wait**, a later answer signs nobody out. The last-hour line's Sign In Again does not go by itself: its question closes and the person presses again. A hub test that lets a save land under the question and expects the person to be still signed in changes at this pin.
 - **`useDraftSave` does not pass `saving`, on purpose:** its existing callers keep the words they have. A form that wants the new words holds its draft itself, with `useSaveRunner` and a `useUnsavedGuard` of its own wired as above, in place of `useDraftSave` (a second guard beside it changes nothing, because the first still counts as unsaved).
 
 A form that passes nothing is asked about as before.
@@ -904,7 +906,7 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.58.4`), so foundation changes never reach your app until you choose to take them.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.58.5`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links

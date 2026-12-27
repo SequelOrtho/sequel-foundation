@@ -62,13 +62,13 @@ afterEach(async () => {
  * "none" a form that passes nothing.
  */
 type Wiring = "compare" | "busy" | "none";
-function EntryForm({ wiring = "compare" }: { wiring?: Wiring }) {
+function EntryForm({ wiring = "compare", guard = "entry" }: { wiring?: Wiring; guard?: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState<string | null>(null);
   const saving = wiring === "busy" ? busy : sent !== null && text === sent;
-  useUnsavedGuard("entry", text !== "", wiring === "none" ? undefined : { saving });
+  useUnsavedGuard(guard, text !== "", wiring === "none" ? undefined : { saving });
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -223,22 +223,145 @@ describe("the answer arrives while the question is up", () => {
     expect(posted).toEqual([]);
   });
 
-  it("saved: the question closes, the focus is back on Sign Out, and nobody is signed out", async () => {
+  // The owner's ruling, 2026-12-27 (session/UnsavedQuestion.tsx): the save finishes the Sign Out.
+  it("saved: the question closes and the Sign Out that was pressed goes, once, with no other press", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await pass(SIGN_OUT_SAVE_WAIT_MS * 3); // however long the save takes, nothing goes before its answer
+    expect(question()).toEqual(SAVING_OUT);
+    expect(posted).toEqual([]);
+    await answer(0, 200);
+    expect(question()).toBeNull();
+    expect(entry()).toBe("");
+    const leaving = button("Signing Out…");
+    expect(document.activeElement).toBe(leaving);
+    expect(leaving.getAttribute("aria-busy")).toBe("true");
+    await press("Signing Out…"); // a second press adds nothing
+    await pass(SAVE_SETTLE_MS - 1);
+    expect(posted).toEqual([]);
+    await pass(1);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    await pass(SIGN_OUT_SAVE_WAIT_MS + SIGN_OUT_RESUME_GRACE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    expect(server).toHaveBeenCalledTimes(1);
+  });
+
+  it("saved, and the page then sends its next save: that one is waited for, and what a page holds is sent first", async () => {
+    const flush = vi.fn();
+    const off = onBeforeSignOut(flush);
     render(<Page />);
     await typeAndSend();
     await press("Sign Out");
     await answer(0, 200);
-    expect(question()).toBeNull();
-    expect(document.activeElement).toBe(button("Sign Out"));
-    expect(entry()).toBe("");
-    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(flush).toHaveBeenCalledTimes(1); // as at any press with nothing unsaved
+    await pass(SAVE_SETTLE_MS - 50);
+    void window.fetch("/api/next", { method: "POST" });
+    await pass(2000);
     expect(posted).toEqual([]);
-    // Asked afresh the next time.
+    await answer(1, 200);
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    off();
+  });
+
+  it("two forms being sent: the first answer changes nothing, the second finishes it", async () => {
+    render(<><Page /><section aria-label="second"><EntryForm guard="second" /></section></>);
+    const [a, b] = screen.getAllByLabelText("Entry");
+    for (const input of [a, b]) {
+      await act(async () => void fireEvent.change(input, { target: { value: "typed" } }));
+      await act(async () => void fireEvent.submit(input.closest("form")!));
+    }
+    await press("Sign Out");
+    await answer(0, 200);
+    await pass(1000);
+    expect(question()).toEqual(SAVING_OUT);
+    expect(posted).toEqual([]);
+    await answer(1, 200);
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+  });
+
+  it("two forms being sent, one refused: the ordinary question, whichever is answered first", async () => {
+    for (const statuses of [[409, 200], [200, 409]]) {
+      answers.length = 0;
+      render(<><Page /><EntryForm guard="second" /></>);
+      for (const input of screen.getAllByLabelText("Entry")) {
+        await act(async () => void fireEvent.change(input, { target: { value: "typed" } }));
+        await act(async () => void fireEvent.submit(input.closest("form")!));
+      }
+      await press("Sign Out");
+      await answer(0, statuses[0]);
+      await answer(1, statuses[1]);
+      await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+      expect(question()).toEqual(ORDINARY_OUT);
+      expect(posted).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it("the request fails: the ordinary question, nobody signed out", async () => {
+    server.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new TypeError("Failed to fetch")), 1000)));
+    function Catching() {
+      const [text, setText] = useState("");
+      const [sent, setSent] = useState<string | null>(null);
+      useUnsavedGuard("catching", text !== "", { saving: sent !== null && text === sent });
+      const send = async () => {
+        try {
+          setSent(text);
+          await fetch("/api/entries", { method: "POST" });
+          setText("");
+        } catch {
+          // the page would say so here
+        } finally {
+          setSent(null);
+        }
+      };
+      return (
+        <>
+          <input aria-label="Entry" value={text} onChange={(e) => setText(e.target.value)} />
+          <button onClick={send}>Send</button>
+        </>
+      );
+    }
+    render(<><Page extra={false} /><Catching /></>);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(question()).toEqual(SAVING_OUT);
+    await pass(1000 + SIGN_OUT_SAVE_WAIT_MS);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(posted).toEqual([]);
+  });
+
+  it.each(["Wait", "Close"])("%s, then saved: the person chose to stay, and nothing signs them out later", async (name) => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await press(name);
+    await answer(0, 200);
+    expect(entry()).toBe("");
+    await pass(SIGN_OUT_SAVE_WAIT_MS + SIGN_OUT_RESUME_GRACE_MS);
+    expect(posted).toEqual([]);
+    expect(button("Sign Out").getAttribute("aria-busy")).toBeNull();
+    // Asked afresh the next time, and an answer to an earlier send closes nothing.
     fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "next" } });
     await press("Sign Out");
     expect(question()).toEqual(ORDINARY_OUT);
   });
 
+  it("refused, and the page then drops the edit by itself: the question closes, and that is not a save", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 409);
+    expect(question()).toEqual(ORDINARY_OUT);
+    await act(async () => void fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "" } }));
+    expect(question()).toBeNull();
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(posted).toEqual([]);
+  });
+
+  // Gone while still being sent: how it was answered is not known, so nobody is signed out by it.
   it("the form leaves the page with its answer (a hub that goes to the new record): the question closes too", async () => {
     const { rerender } = render(<Page />);
     await typeAndSend();
@@ -246,6 +369,21 @@ describe("the answer arrives while the question is up", () => {
     rerender(<Page extra={false} />);
     expect(question()).toBeNull();
     expect(posted).toEqual([]);
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(posted).toEqual([]);
+  });
+
+  it("a form that left like that before the question opened does not hold the next one back", async () => {
+    const { rerender } = render(<Page />);
+    await typeAndSend();
+    rerender(<Page extra={false} />);
+    await answer(0, 200);
+    rerender(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(1, 200);
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
   });
 });
 
@@ -261,6 +399,20 @@ describe("typed on after the send, in a form that stays editable", () => {
     await answer(0, 200); // the first words are saved; the later ones still are not
     expect(question()).toEqual(ORDINARY_OUT);
     expect(entry()).toBe("typed and more");
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(posted).toEqual([]);
+  });
+
+  it("typed on under the question (a page that fills a field by itself): saved, but not all of it, so nobody is signed out", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    expect(question()).toEqual(SAVING_OUT);
+    await typeOn("typed and more");
+    await answer(0, 200);
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(posted).toEqual([]);
   });
 
   it("wired as documented: put back to what was sent, it is being saved again; the last-hour line goes by the same rule", async () => {
@@ -474,6 +626,8 @@ describe("a form that does not pass `saving`", () => {
     await answer(0, 200);
     expect(entry()).toBe("");
     expect(question()).toEqual(ORDINARY_OUT);
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
+    expect(posted).toEqual([]);
   });
 });
 
@@ -509,11 +663,13 @@ describe("the last-hour line's Sign In Again", () => {
     await open({ wiring: "none" });
     expect(question()).toEqual(ORDINARY_IN);
   });
+  // Not covered by the owner's ruling, which is about Sign Out (SessionEndWarning.tsx says why it differs).
   it("closes when the changes are saved under it, and the line stays", async () => {
     await open();
     await answer(0, 200);
     expect(question()).toBeNull();
     expect(button("Sign In Again")).toBeTruthy();
+    await pass(SIGN_OUT_SAVE_WAIT_MS + 1000);
     expect(posted).toEqual([]);
   });
 });

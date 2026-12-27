@@ -174,6 +174,10 @@ function Line({ text, onNotNow }: { text: string; onNotNow: () => void }) {
         about="sign-in"
         open={asking}
         onStay={stay}
+        // No `onSaved` (decided here; the owner's ruling is about Sign Out): with the changes saved the
+        // question closes, the line is still there, and the person presses again. This form waits for no
+        // save, so going at that moment could cut off one the page sends next; and it starts a new seven
+        // days, which must not happen by itself at a computer someone may have left.
         onGo={() => {
           setAsking(false);
           allowNextUnload();
