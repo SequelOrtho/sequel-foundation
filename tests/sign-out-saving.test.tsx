@@ -81,7 +81,7 @@ function EntryForm({ wiring = "compare" }: { wiring?: Wiring }) {
       else setError("This entry was refused.");
     } finally {
       setBusy(false);
-      setSent(null);
+      setSent((s) => (s === text ? null : s));
     }
   }
   return (
@@ -287,6 +287,92 @@ describe("typed on after the send, in a form that stays editable", () => {
     const adopting = readFileSync("ADOPTING.md", "utf8");
     expect(adopting).toContain("**Not `saving: busy` alone, unless the fields are locked while the form sends**");
     expect(adopting).toContain("{ saving: sent !== null && now === sent }"); // the wiring the tests above use
+  });
+});
+
+describe("the recipe as ADOPTING.md prints it", () => {
+  /** The printed recipe and nothing more: no busy guard. `send` says how it is called. */
+  function Recipe({ send }: { send: "onSubmit" | "action" | "action, marked in onSubmit" }) {
+    const [text, setText] = useState("");
+    const now = JSON.stringify({ text });
+    const [sent, setSent] = useState<string | null>(null);
+    useUnsavedGuard("recipe", text !== "", { saving: sent !== null && now === sent });
+    async function submit() {
+      if (send !== "action, marked in onSubmit") setSent(now);
+      try {
+        const res = await fetch("/api/entries", { method: "POST", body: now });
+        if (res.ok) setText((t) => (t === text ? "" : t));
+      } finally {
+        setSent((s) => (s === now ? null : s));
+      }
+    }
+    const props =
+      send === "onSubmit"
+        ? { onSubmit: (e: FormEvent) => { e.preventDefault(); void submit(); } }
+        : { action: submit, onSubmit: send === "action" ? undefined : () => setSent(now) };
+    return (
+      <>
+        <SignOutForm />
+        <form {...props}>
+          <input aria-label="Entry" value={text} onChange={(e) => setText(e.target.value)} />
+          <button type="submit">Send</button>
+        </form>
+      </>
+    );
+  }
+  const type = (value: string) => act(async () => void fireEvent.change(screen.getByLabelText("Entry"), { target: { value } }));
+
+  it("two sends that overlap: the first answer does not take the second one's mark", async () => {
+    render(<Recipe send="onSubmit" />);
+    await type("first");
+    await press("Send");
+    await type("second");
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT); // not sent yet
+    await press("Keep Editing");
+    await press("Send");
+    expect(server).toHaveBeenCalledTimes(2);
+    await answer(0, 200);
+    await press("Sign Out");
+    expect(question()).toEqual(SAVING_OUT);
+    await answer(1, 409);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(entry()).toBe("second");
+  });
+
+  it("as a form action the mark is held back until the action ends; marked in onSubmit it is seen, and cleared by the answer", async () => {
+    render(<Recipe send="action" />);
+    await typeAndSend();
+    expect(server).toHaveBeenCalledTimes(1);
+    await press("Sign Out");
+    expect(question()).toEqual(ORDINARY_OUT); // nothing lost, only the new words never show
+    await answer(0, 409);
+    cleanup();
+    render(<Recipe send="action, marked in onSubmit" />);
+    await typeAndSend();
+    expect(server).toHaveBeenCalledTimes(2);
+    await press("Sign Out");
+    expect(question()).toEqual(SAVING_OUT);
+    await answer(1, 409);
+    expect(question()).toEqual(ORDINARY_OUT);
+    expect(entry()).toBe("typed");
+  });
+
+  it("a File is {} to JSON.stringify; its name, size and lastModified tell two apart", () => {
+    const [a, b] = ["one", "three"].map((words) => new File([words], `${words}.txt`, { lastModified: 1 }));
+    expect(JSON.stringify({ a })).toBe('{"a":{}}');
+    const said = (f: File) => JSON.stringify([f.name, f.size, f.lastModified]);
+    expect(said(a)).not.toBe(said(b));
+  });
+
+  it("is what the page says", () => {
+    const adopting = readFileSync("ADOPTING.md", "utf8");
+    for (const line of [
+      "const [sent, setSent] = useState<string | null>(null);",
+      "  setSent(now);\n  try {",
+      "setSent((s) => (s === now ? null : s));",
+      "<form action={submit} onSubmit={() => setSent(now)}>",
+    ]) expect(adopting).toContain(line);
   });
 });
 

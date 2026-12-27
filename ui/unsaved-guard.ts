@@ -70,11 +70,14 @@ function ensureInstalled() {
  * no request, so compare with what was sent:
  *
  *   const now = JSON.stringify(values);
- *   const [sent, setSent] = useState<string | null>(null); // setSent(now) at the send, setSent(null) in `finally`
+ *   const [sent, setSent] = useState<string | null>(null);
+ *   // at the send: setSent(now); in its `finally`: setSent((s) => (s === now ? null : s))
  *   useUnsavedGuard("entry-form", dirty, { saving: sent !== null && now === sent });
  *
- * Leaving still asks. The one thing
- * it changes: while EVERY dirty key on the page is saving, Sign Out's question
+ * (ADOPTING.md "Sign Out while a form is being sent" has the whole recipe, form
+ * actions and attachments included.)
+ *
+ * Leaving still asks. The one thing it changes: while EVERY dirty key on the page is saving, Sign Out's question
  * and the last-hour line's Sign In Again question say the changes are still
  * being saved, not that they are lost. It is false again with the answer,
  * whatever the answer is; clear `dirty` in the same update when it was saved.

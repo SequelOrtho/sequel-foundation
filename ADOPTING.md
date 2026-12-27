@@ -724,10 +724,13 @@ async function submit() {
   try {
     // send it; when the answer is "saved", clear the fields here, but keep words typed since the send
   } finally {
-    setSent(null);
+    setSent((s) => (s === now ? null : s)); // its own mark only: a later send may be under way
   }
 }
 ```
+
+- **Call it from `onSubmit` or a click, not as a form action.** In `<form action={submit}>` React holds back what the action sets until the action ends, so `sent` is never seen and the ordinary words show. With an action, set the mark in `onSubmit` beside it: `<form action={submit} onSubmit={() => setSent(now)}>`, and leave `setSent(now)` out of `submit`.
+- **A form with attachments says more about each file.** `JSON.stringify` writes every `File` as `{}`, so a file swapped after the send would still count as being saved. Put its `name`, `size` and `lastModified` in the object, or lock the file input during the send.
 
 **Not `saving: busy` alone, unless the fields are locked while the form sends** (a `<fieldset disabled={busy}>`, say). In a form that stays editable, words typed after the send are in no request: with a bare busy flag the question would say they are being saved, and Sign Out Anyway would lose them. The same goes for one guard that covers several drafts of which only one is sent.
 
@@ -737,7 +740,6 @@ While every unsaved edit on the page is being sent, Sign Out then asks "Your cha
 - When the answer is "saved", clear `dirty` in the same update that clears `saving`; in between, the question would say the changes have not been saved.
 - Keep `dirty` true while sending. A form that passes `dirty && !busy` is not asked about at all while it sends: Sign Out waits for the save and then goes, and an edit refused in that moment is gone with nobody told.
 - `saving` changes words only. How long Sign Out waits still goes by the requests the page has under way ("Sign Out waits for a save" above).
-
 - **If the save is answered "saved" while the question is up,** and nothing else is unsaved, the question closes and the person stays signed in. This is an engineering choice, not the owner's decision; it is on the owner's list, with the alternative of finishing the Sign Out that was pressed.
 - **`useDraftSave` does not pass `saving`, on purpose:** its existing callers keep the words they have. A form that wants the new words holds its draft itself, with `useSaveRunner` and a `useUnsavedGuard` of its own wired as above, in place of `useDraftSave` (a second guard beside it changes nothing, because the first still counts as unsaved).
 
