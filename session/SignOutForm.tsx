@@ -7,7 +7,7 @@ import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "
 import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, withdrawLeaveAgreement } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
-import { SIGNED_OUT_PATH, SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
+import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
 import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
@@ -49,13 +49,19 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 // and whatever goes wrong while waiting (decided here, not an owner ruling):
 //   - a save refused, failed or never answered: sent when the wait ends;
 //   - an error in a page's flush: caught, then as above;
-//   - the page closed, reloaded, sent elsewhere or put out of sight (another
-//     tab, a phone's home screen) while waiting, or in the moments after the
-//     post: sent at that moment, in a request that outlives the page. The
-//     edit may be lost; the person is signed out. The browser's "Leave
-//     site?" is not shown for a leave during the wait, whatever the page has
-//     become: the prompt would stop the page and the sign-out with it;
+//   - the page closed, reloaded or sent elsewhere while waiting, or in the
+//     moments after the post: sent at that moment, in a request that
+//     outlives the page. That request is only handed to the browser: if it
+//     is lost, the person is still signed in and nothing says so. The
+//     browser's "Leave site?" is not shown for a leave during the wait,
+//     whatever the page has become: the prompt would stop the page and the
+//     sign-out with it;
+//   - the page only put out of sight (another tab, a phone's home screen):
+//     nothing is sent early; the form is posted when the wait ends;
 //   - this form taken off the page while waiting: sent from a form of its own.
+// The form is always posted when the wait ends, so a sign-in made in another
+// tab within the wait is ended by it too: the browser has one session, and
+// the press was a press to sign out of it.
 // The one thing that still keeps a person signed in is the question about
 // unsaved changes, asked at the press and before anything is waited for, as
 // since v0.53.4. A page's flush is not called once that question has been
@@ -167,22 +173,15 @@ export function SignOutForm({
     // meet "Leave site?" on a page that has become unsaved meanwhile: the
     // prompt stops the page, and with it the sign-out, for as long as it is up.
     const releaseLeave = holdLeaveAgreed();
-    // The page going away is the only thing that can stop the code below.
-    // Two ways of going, told apart because they need different things.
-    //
-    // Closed, reloaded or sent elsewhere (pagehide): a beacon, which outlives
-    // the page. Whether it arrives cannot be known from here.
-    //
-    // Put out of sight (another tab, a phone's home screen): the page may be
-    // ended with no other word, so the sign-out is sent at once; but the page
-    // may also still be here when the wait ends, so it is sent in a way whose
-    // answer can be read. Only an answer from the route counts as "signed
-    // out". With one, the form is NOT posted when the wait ends: the person
-    // may have signed in again in another tab since, with a session the
-    // form's post would carry and end. With none by then (lost, refused,
-    // still on its way), the form is posted as ever: a person who pressed
-    // Sign Out is not left signed in because a request was lost.
-    const marking = () => {
+    // The page going away (closed, reloaded, sent elsewhere) is the only thing
+    // that can stop the code below: the sign-out is then sent in a request
+    // that outlives the page. Whether it arrives cannot be known from here.
+    // Sent once. A page that is only put out of sight sends nothing early:
+    // it is still here when the wait ends, and posts the form as ever.
+    let gone = false;
+    const onHide = () => {
+      if (gone) return;
+      gone = true;
       leaving();
       // A page that comes straight back (a reload) asks at once whether it is still signed in.
       try {
@@ -190,29 +189,14 @@ export function SignOutForm({
       } catch {
         // No storage: the next refused call, or a return to the tab, says so.
       }
-    };
-    let beaconed = false;
-    let whenHidden: { answered: boolean } | null = null;
-    const onHide = () => {
-      // Already answered: signed out. A second request could only end a newer sign-in.
-      if (beaconed || whenHidden?.answered) return;
-      beaconed = true;
-      if (!whenHidden) marking();
       sendAsThePageGoes(action);
     };
-    const onHidden = () => {
-      if (document.visibilityState !== "hidden" || whenHidden || beaconed) return;
-      marking();
-      whenHidden = sendAndHearBack(action);
-    };
     window.addEventListener("pagehide", onHide);
-    document.addEventListener("visibilitychange", onHidden);
     // Everything the wait set up is taken down when the page has gone, or has plainly stayed.
     const over = () => {
       stillUp.delete(over);
       clearTimeout(later);
       window.removeEventListener("pagehide", onHide);
-      document.removeEventListener("visibilitychange", onHidden);
       releaseLeave();
       // A second press may be waiting by now: its own hold and its busy state stand.
       if (!waiting.current) {
@@ -232,14 +216,11 @@ export function SignOutForm({
     }
     let later: ReturnType<typeof setTimeout> | undefined;
     stillUp.add(over);
-    // Answered already, from when the page was put out of sight: no second
-    // sign-out; go where the form's answer would have led.
-    const signedOut = (whenHidden as { answered: boolean } | null)?.answered === true;
+    // The form is always posted when the wait ends, whatever happened meanwhile.
     let stays = true;
     try {
-      if (signedOut) window.location.assign(SIGNED_OUT_PATH);
       // A post a hub's listener cancelled is no sign-out: nothing is going.
-      stays = !signedOut && !send();
+      stays = !send();
     } finally {
       if (stays) over();
       // Otherwise the listeners and the agreement stay until the page has gone:
@@ -336,12 +317,8 @@ export function SignOutForm({
 // ordinary held Sign Out posts twice, the form and then this. The second one
 // reaches the route with the session cookie gone and the signed-out time set,
 // and the route changes nothing for it (signOutRoute).
-function markedAddress(action: string): string {
-  return `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
-}
-
 function sendAsThePageGoes(action: string): void {
-  const marked = markedAddress(action);
+  const marked = `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
   try {
     if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) return;
   } catch {
@@ -352,23 +329,4 @@ function sendAsThePageGoes(action: string): void {
   } catch {
     // Nothing more a closing page can do.
   }
-}
-
-// For a page put out of sight: the same marked request, sent so that its
-// answer can be read. `answered` turns true only when the route has answered
-// (its redirect, not followed, or any ok answer). An error answer, a request
-// that fails and one still on its way all leave it false.
-function sendAndHearBack(action: string): { answered: boolean } {
-  const outcome = { answered: false };
-  try {
-    void fetch(markedAddress(action), { method: "POST", keepalive: true, credentials: "same-origin", redirect: "manual" }).then(
-      (res) => {
-        outcome.answered = res.ok || res.type === "opaqueredirect";
-      },
-      () => {},
-    );
-  } catch {
-    // Not sent: the form's post does it.
-  }
-  return outcome;
 }

@@ -397,142 +397,78 @@ describe("the wait cannot keep a person signed in", () => {
     expect(otherTab).toHaveBeenCalledTimes(1);
   });
 
+  // A page that is only put out of sight sends nothing early and is treated as
+  // any other: the form is posted when the wait ends. (An earlier head sent
+  // the sign-out at once and then skipped the form; each way of knowing that
+  // the early request had worked turned out to have a case where it had not.)
   describe("put out of sight during the wait", () => {
-    const assign = vi.fn();
     const beacon = vi.fn(() => true);
     const hide = (state: "hidden" | "visible") => {
       vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
       document.dispatchEvent(new Event("visibilitychange"));
     };
-    /** The route's answer as the page sees it with the redirect not followed. */
-    const routeAnswered = { ok: false, type: "opaqueredirect", status: 0 } as unknown as Response;
-    const marked = ["/auth/sign-out?page-went=1", { method: "POST", keepalive: true, credentials: "same-origin", redirect: "manual" }];
     const finishWait = async () => {
       await act(async () => answers[0].resolve(new Response("ok"))); // the save
       await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
     };
     beforeEach(() => {
-      assign.mockClear();
       beacon.mockClear();
-      vi.stubGlobal("location", { ...window.location, origin: window.location.origin, href: window.location.href, assign });
       vi.stubGlobal("navigator", { ...navigator, sendBeacon: beacon });
     });
 
-    it("sends the sign-out at once, in a request whose answer can be read, and once", () => {
+    it("sends nothing as it is hidden, and tells no other tab yet", () => {
       render(<Page />);
       pressSignOutFromTheBox();
+      hide("hidden");
       hide("visible");
-      expect(server).toHaveBeenCalledTimes(1); // the save only: back in sight is not a going
       hide("hidden");
-      expect(server.mock.calls[1]).toEqual(marked);
-      hide("hidden");
-      expect(server).toHaveBeenCalledTimes(2);
-      expect(beacon).not.toHaveBeenCalled(); // a beacon's answer cannot be read
+      expect(beacon).not.toHaveBeenCalled();
+      expect(server).toHaveBeenCalledTimes(1); // the save only
+      expect(otherTab).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["hidden, and still hidden", () => hide("hidden")],
+      ["hidden, then shown again", () => (hide("hidden"), hide("visible"))],
+      ["never hidden", () => {}],
+    ])("%s when the wait ends: the form is posted, once", async (_name, during) => {
+      render(<Page />);
+      pressSignOutFromTheBox();
+      during();
+      await finishWait();
+      expect(posted()).toHaveLength(1);
       expect(otherTab).toHaveBeenCalledTimes(1);
     });
 
-    // The person is signed out and may have signed in again in another tab
-    // since: the form's post would carry that new session and end it.
-    it("answered by the route: no form is posted when the wait ends, and the page goes to the signed-out page", async () => {
-      render(<Page />);
-      pressSignOutFromTheBox();
-      hide("hidden");
-      await act(async () => answers[1].resolve(routeAnswered));
-      hide("visible"); // shown again before the wait ends
-      await finishWait();
-      expect(posted()).toEqual([]);
-      expect(assign.mock.calls).toEqual([["/auth/signin?signedOut=1"]]);
-    });
-
-    it("answered ok counts too, and so at the wait's limit", async () => {
+    it("hidden, and the save never answered: the form is posted at the limit", async () => {
       vi.useFakeTimers();
       render(<Page />);
       pressSignOutFromTheBox();
       hide("hidden");
-      await act(async () => answers[1].resolve(new Response(null, { status: 200 })));
-      await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_SAVE_WAIT_MS));
+      await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_SAVE_WAIT_MS - 1));
       expect(posted()).toEqual([]);
-      expect(assign).toHaveBeenCalledTimes(1);
-    });
-
-    it("answered, and the header then taken off the page: no form of its own is posted", async () => {
-      const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
-      const { rerender } = render(<Page />);
-      pressSignOutFromTheBox();
-      hide("hidden");
-      await act(async () => answers[1].resolve(routeAnswered));
-      rerender(<NotesBox />);
-      await finishWait();
-      expect(submit).not.toHaveBeenCalled();
-      expect(assign).toHaveBeenCalledTimes(1);
-    });
-
-    it("answered, and the tab then closed: nothing more is sent", async () => {
-      render(<Page />);
-      pressSignOutFromTheBox();
-      hide("hidden");
-      await act(async () => answers[1].resolve(routeAnswered));
-      window.dispatchEvent(new Event("pagehide"));
-      expect(beacon).not.toHaveBeenCalled();
-    });
-
-    // A request that was only queued is not a sign-out. The person pressed Sign
-    // Out: when no answer has come by the end of the wait, the form is posted.
-    it.each([
-      ["no answer by the end of the wait", () => {}],
-      ["an error answer", () => answers[1].resolve(new Response("no", { status: 503 }))],
-      ["a request that fails", () => answers[1].reject(new TypeError("Failed to fetch"))],
-      ["an answer that is neither ok nor the route's redirect", () => answers[1].resolve(new Response(null, { status: 404 }))],
-    ])("%s: the form's post goes, and the page is not sent anywhere by script", async (_name, outcome) => {
-      render(<Page />);
-      pressSignOutFromTheBox();
-      hide("hidden");
-      await act(async () => outcome());
-      await finishWait();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(posted()).toHaveLength(1);
-      expect(assign).not.toHaveBeenCalled();
     });
 
-    it("a fetch that throws: the form's post goes", async () => {
-      render(<Page />);
-      pressSignOutFromTheBox();
-      server.mockImplementationOnce(() => {
-        throw new TypeError("no network");
-      });
-      hide("hidden");
-      await finishWait();
-      expect(posted()).toHaveLength(1);
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it("not yet answered, and the tab then closed: the beacon goes as well", async () => {
+    it("hidden, then the tab closed during the wait: the sign-out goes as the page goes, once", () => {
       render(<Page />);
       pressSignOutFromTheBox();
       hide("hidden");
       window.dispatchEvent(new Event("pagehide"));
       window.dispatchEvent(new Event("pagehide"));
       expect(beacon.mock.calls).toEqual([["/auth/sign-out?page-went=1"]]);
-      expect(otherTab).toHaveBeenCalledTimes(1); // the other tabs were told once, when it was hidden
+      expect(otherTab).toHaveBeenCalledTimes(1);
     });
 
-    it("an answer that comes after the wait has ended changes nothing more", async () => {
-      render(<Page />);
+    it("the header taken off a hidden page: the form of its own is still posted", async () => {
+      const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+      const { rerender } = render(<Page />);
       pressSignOutFromTheBox();
       hide("hidden");
+      rerender(<NotesBox />);
       await finishWait();
-      expect(posted()).toHaveLength(1);
-      await act(async () => answers[1].resolve(routeAnswered));
-      expect(assign).not.toHaveBeenCalled();
-      expect(posted()).toHaveLength(1);
-    });
-
-    it("never put out of sight: the form is posted as ever", async () => {
-      render(<Page />);
-      pressSignOutFromTheBox();
-      await finishWait();
-      expect(posted()).toHaveLength(1);
-      expect(assign).not.toHaveBeenCalled();
-      expect(server).toHaveBeenCalledTimes(1);
+      expect(submit).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -963,6 +899,22 @@ describe("the browser's leave prompt during the wait", () => {
     await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
     expect(posted()).toHaveLength(1);
     expect(browserAsks()).toBe(false); // nor in the moments after the post
+  });
+
+  it("holds through the post: not shown for the ten seconds after it, and shown from then on", async () => {
+    vi.useFakeTimers();
+    withEditor();
+    pressSignOutFromTheBox();
+    typeOn();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    expect(posted()).toHaveLength(1);
+    expect(browserAsks()).toBe(false); // the instant after the post
+    // The post went a little before now (when the page had stayed quiet long enough).
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS - 100));
+    expect(browserAsks()).toBe(false);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(browserAsks()).toBe(true);
   });
 
   it("is shown again on a page that stayed, once it is itself again", async () => {
