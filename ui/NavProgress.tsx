@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import {
   clickStartsNavigation,
   endNavProgress,
+  endRouterNavProgress,
   samePage,
   startNavProgress,
   useNavProgress,
@@ -85,6 +86,9 @@ function NavProgressBinding() {
       // another way ("a%20b", "a+b") is the page already shown.
       const moved = !samePage(window.location.href, routeRef.current, window.location.href);
       if (moved) startNavProgress();
+      // Back to the page still drawn (after a hash link, say) while a slow
+      // page was pending: that page is dropped, and its bar ends here.
+      else endRouterNavProgress();
     };
     document.addEventListener("click", onClick);
     window.addEventListener("popstate", onPop);

@@ -259,6 +259,24 @@ describe("back and forward", () => {
     act(() => {});
   });
 
+  // A slow <Link> press, then Back to the page still drawn (after a hash link):
+  // Next drops the pending page, so nothing else would end the bar (v0.58.3).
+  it("landing on the page still drawn ends a bar the navigation owns, and leaves a hub's own", () => {
+    vi.useFakeTimers();
+    render(<NavProgress />);
+    onRouterTransitionStart("/projects/12", "push");
+    vi.advanceTimersByTime(500);
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(phase()).toBe("done");
+    vi.advanceTimersByTime(400);
+    expect(phase()).toBe("idle");
+
+    startNavProgress();
+    act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(phase()).toBe("active");
+    vi.useRealTimers();
+  });
+
   it.each(["/list?q=a%20b", "/list?q=a+b", "/list/?q=a%20b", "/list?q=a%20b#notes"])(
     "starts nothing coming back to the page drawn, however the address spells it: %s",
     (address) => {

@@ -71,6 +71,8 @@ export const SIGN_IN_START_PATH = "/auth/signin/start";
 export const CALLBACK_URL_FIELD = "callbackUrl";
 export const SIGN_OUT_PATH = "/auth/sign-out";
 export const SIGNED_OUT_PATH = "/auth/signin?signedOut=1";
+/** On the sign-out address when the sign-out was sent as the page went (SignOutForm, v0.58.3): `?page-went=1`. */
+export const SIGN_OUT_AS_PAGE_WENT_PARAM = "page-went";
 
 // BroadcastChannel name SignOutForm posts to and SessionWatch listens on, so a
 // sign-out in one tab tells the hub's other open tabs at once.
@@ -311,6 +313,14 @@ export type SignOutRouteOptions = {
   onError?: (error: unknown) => void;
 };
 
+function isSentAsPageWent(req: Request): boolean {
+  try {
+    return new URL(req.url).searchParams.has(SIGN_OUT_AS_PAGE_WENT_PARAM);
+  } catch {
+    return false;
+  }
+}
+
 // The page to return to, as posted by SessionWatch's Sign In Again and by the
 // sign-in button, sanitised like every callbackUrl. A form is the browser's word.
 async function formCallbackUrl(req: Request, fallback = ""): Promise<string> {
@@ -338,6 +348,27 @@ function withCallback(location: string, back: string): string {
 // after any deletions, whether or not endSession threw. On its own it changes
 // nothing; a hub whose jwt callback is wrapped in holdSignOut refuses any
 // session that did not sign in with it (limits: endedBySignOut). The time is the request's arrival.
+//
+// A sign-out sent as the page went (v0.58.3). SignOutForm sends one in a
+// request that outlives the page when a tab is closed while a press is being
+// held, marked with SIGN_OUT_AS_PAGE_WENT_PARAM. The same listener is still up
+// when the form's own post replaces the page, so an ordinary held Sign Out
+// posts twice: the form, then the marked one, which arrives a moment later
+// with the session cookie already gone and the signed-out time already set.
+// That second one must change nothing. If its answer were slow and somebody
+// signed in meanwhile, its cookie deletion and its newer signed-out time would
+// end their session without anybody pressing Sign Out. So a marked sign-out
+// with no session cookie and a signed-out time already set is answered with no
+// cookie changed and endSession not called. Every other request is as before:
+//
+//   session cookie | signed-out time | unmarked (a press) | marked (page went)
+//   yes            | no or yes       | acts               | acts
+//   no             | no              | acts               | acts
+//   no             | yes             | acts               | changes nothing
+//
+// Only the marked request is let through: a person's press always acts, so a
+// hub whose own session cookie is not named to this route (`sessionCookie`)
+// can still sign out a second time within the marker's month.
 export function signOutRoute(options: SignOutRouteOptions): {
   GET: () => Response;
   POST: (req: Request) => Promise<Response>;
@@ -352,7 +383,16 @@ export function signOutRoute(options: SignOutRouteOptions): {
         return new Response(null, { status: 303, headers: { location: "/", "cache-control": NO_STORE } });
       }
       const now = Date.now();
-      const signedOutAt = signOutStamp(now, signedOutAtFrom(req.headers.get("cookie"), now));
+      const earlier = signedOutAtFrom(req.headers.get("cookie"), now);
+      if (
+        earlier !== null &&
+        isSentAsPageWent(req) &&
+        sessionCookieNames(req.headers.get("cookie"), options.sessionCookie).length === 0
+      ) {
+        // The form's own post got here first: this browser is signed out already.
+        return new Response(null, { status: 303, headers: { location: redirectTo, "cache-control": NO_STORE } });
+      }
+      const signedOutAt = signOutStamp(now, earlier);
       const headers = new Headers({
         location: withCallback(redirectTo, await formCallbackUrl(req)),
         "cache-control": NO_STORE,

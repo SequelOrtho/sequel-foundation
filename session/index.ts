@@ -13,3 +13,8 @@ export { ForgetSignedInState } from "./ForgetSignedInState";
 export { DEFAULT_WARN_BEFORE_SECONDS, LAST_ACTIVE_KEY, SIGNED_OUT_SCREEN_TEXT, SIGNED_OUT_UNSAVED_TEXT, expiryWarningText, formatCountdown } from "./expiry";
 // For a browser call that looks only at a refused answer's status (v0.58.0).
 export { REFUSAL_BODY_WAIT_MS, settleRefusal } from "./refused-call";
+// Sign Out waits for a save under way (v0.58.3). SessionWatch counts the page's
+// own writes; these are for a save that does not go through fetch, and for a
+// page that holds an edit it has not sent yet.
+export { SIGN_OUT_SAVE_WAIT_MS, SAVE_LAPSE_MS, trackSave, savesInFlight, onBeforeSignOut, waitForSaves, trackSameOriginWrites } from "./saves";
+export type { SaveWaitResult } from "./saves";

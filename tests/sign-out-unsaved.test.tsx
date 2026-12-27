@@ -36,7 +36,8 @@ let stopOtherTab: () => void;
 
 function onSubmit(e: Event) {
   submitted((e.target as HTMLFormElement).getAttribute("action"));
-  e.preventDefault(); // jsdom can't navigate
+  // Not cancelled: a cancelled post is no sign-out, and the form says so (v0.58.3).
+  // jsdom cannot navigate; it notes that and goes on.
 }
 
 beforeEach(() => {

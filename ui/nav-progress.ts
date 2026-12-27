@@ -241,15 +241,26 @@ export function transitionStartsNavigation({ url, navigationType, currentHref }:
  * nothing about. Once a push or replace to another page has followed the
  * hub's start, the bar is that navigation's, and is ended like the hook's own.
  */
+/**
+ * Ends a bar the navigation owns, and no other: for Back or Forward landing on
+ * the page still drawn while a slow page was pending (v0.58.3). Next drops the
+ * pending page, the route does not change, and nothing else would end the bar
+ * before the fail-safe. A bar a hub started beside its own fetch is left.
+ */
+export function endRouterNavProgress(): void {
+  if (snapshot.phase === "active" && startedByRouter) endNavProgress();
+}
+
 export function onRouterTransitionStart(url: string, navigationType: string): void {
   if (typeof window === "undefined") return;
   if (navigationType !== "push" && navigationType !== "replace") return;
   const leaves = transitionStartsNavigation({ url, navigationType, currentHref: window.location.href });
   if (snapshot.phase === "active") {
     if (!leaves && startedByRouter) endNavProgress();
-    // The bar now follows this navigation, whoever started it: a hub's fetch
-    // has ended and its push is under way. Not restarted, only marked, so a
-    // later transition that leaves nowhere can end it.
+    // A push or replace to another page has followed the bar's start, so the
+    // bar is counted as that navigation's, whoever started it (whether a hub's
+    // own fetch has ended cannot be known here). Not restarted, only marked,
+    // so a later transition that leaves nowhere can end it.
     if (leaves) startedByRouter = true;
     return;
   }
