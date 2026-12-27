@@ -10,7 +10,7 @@ import { SAVE_SETTLE_MS, SIGNED_OUT_AS_PAGE_WENT_KEY, resetSavesForTests } from 
 /** Long enough for the wait to see the page stay quiet after its last answer. */
 const SETTLE = SAVE_SETTLE_MS + 40;
 import { SIGN_OUT_RESUME_GRACE_MS, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
-import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
+import { holdLeaveAgreed, resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 
 // Sign Out waits for a save under way (v0.58.3). The wrong version posted the
 // form at the press: a box that saves as it is left had sent its save a moment
@@ -393,7 +393,7 @@ describe("the wait cannot keep a person signed in", () => {
     render(<Page />);
     pressSignOutFromTheBox();
     window.dispatchEvent(new Event("pagehide"));
-    expect(beacon).toHaveBeenCalledWith("/auth/sign-out");
+    expect(beacon).toHaveBeenCalledWith("/auth/sign-out?page-went=1"); // marked, so the route can tell it from a press
     expect(otherTab).toHaveBeenCalledTimes(1);
   });
 
@@ -427,7 +427,7 @@ describe("the wait cannot keep a person signed in", () => {
     pressSignOutFromTheBox();
     server.mockClear();
     window.dispatchEvent(new Event("pagehide"));
-    expect(server).toHaveBeenCalledWith("/auth/sign-out", { method: "POST", keepalive: true, credentials: "same-origin" });
+    expect(server).toHaveBeenCalledWith("/auth/sign-out?page-went=1", { method: "POST", keepalive: true, credentials: "same-origin" });
   });
 
   it("sends nothing as the page goes when no press was held, or once a page that stayed is itself again", async () => {
@@ -460,6 +460,24 @@ describe("the wait cannot keep a person signed in", () => {
     window.dispatchEvent(new Event("pagehide"));
     window.dispatchEvent(new Event("pagehide"));
     expect(beacon).toHaveBeenCalledTimes(1);
+  });
+
+  it("an ordinary held Sign Out posts the form once, and sends the marked one once as its own page goes", async () => {
+    const beacon = vi.fn(() => true);
+    vi.stubGlobal("navigator", { ...navigator, sendBeacon: beacon });
+    render(
+      <>
+        <SessionWatch sessionUrl={null} />
+        <SignOutForm action="/auth/sign-out?from=menu" />
+        <NotesBox />
+      </>,
+    );
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
+    window.dispatchEvent(new Event("pagehide")); // the signed-out page replaces this one
+    expect(log.filter((line) => line.startsWith("sign-out posted"))).toEqual(["sign-out posted to /auth/sign-out?from=menu"]);
+    expect(beacon.mock.calls).toEqual([["/auth/sign-out?from=menu&page-went=1"]]);
   });
 
   it("signs out from a form of its own when the header is taken off the page during the wait", async () => {
@@ -964,6 +982,40 @@ describe("a sign-out that did not go", () => {
     expect(beacon).not.toHaveBeenCalled(); // nor is a sign-out sent as that page goes later
   });
 
+  it("cancelled by a hub's listener: the next press on an unsaved page asks its question at once", async () => {
+    document.addEventListener("submit", cancel);
+    const { rerender } = render(<Page />);
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
+    rerender(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    fireEvent.click(signOut()); // well inside the ten seconds a sign-out is taken to be on its way
+    expect(screen.getByRole("dialog", { name: "Sign out without saving?" })).toBeTruthy();
+  });
+
+  it("Sign Out Without Saving, then a wait, on a page that stayed: the agreement nothing used is taken back", async () => {
+    vi.useFakeTimers();
+    render(
+      <>
+        <Page />
+        <Dirty />
+      </>,
+    );
+    void fetch("/api/notes/7", { method: "PATCH" });
+    fireEvent.click(signOut());
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out Without Saving" }));
+    await act(async () => answers[0].resolve(new Response("ok")));
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    expect(posted()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS)); // the page stayed
+    expect(browserAsks()).toBe(true);
+  });
+
   it("cancelled by a hub's listener after Sign Out Without Saving: the next leave is asked about", () => {
     document.addEventListener("submit", cancel);
     render(
@@ -1015,6 +1067,34 @@ describe("a sign-out that did not go", () => {
     fireEvent.click(signOut());
     fireEvent.click(screen.getByRole("button", { name: "Sign Out Without Saving" }));
     await act(async () => vi.advanceTimersByTimeAsync(SIGN_OUT_RESUME_GRACE_MS));
+    expect(browserAsks()).toBe(true);
+  });
+});
+
+describe("holdLeaveAgreed", () => {
+  const browserAsks = () => {
+    const leave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leave);
+    return leave.defaultPrevented;
+  };
+  function Dirty() {
+    useUnsavedGuard("dirty", true);
+    return null;
+  }
+
+  it("is counted: released twice by one holder, another holder's agreement still stands", () => {
+    render(<Dirty />);
+    expect(browserAsks()).toBe(true);
+    const first = holdLeaveAgreed();
+    const second = holdLeaveAgreed();
+    first();
+    first(); // a second release by the same holder is nothing
+    expect(browserAsks()).toBe(false);
+    second();
+    expect(browserAsks()).toBe(true);
+    const third = holdLeaveAgreed(); // and the count has not gone below nothing
+    expect(browserAsks()).toBe(false);
+    third();
     expect(browserAsks()).toBe(true);
   });
 });

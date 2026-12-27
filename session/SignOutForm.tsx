@@ -7,7 +7,7 @@ import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "
 import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, withdrawLeaveAgreement } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
-import { SIGN_OUT_PATH } from "./policy";
+import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
 import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
@@ -129,8 +129,12 @@ export function SignOutForm({
         } finally {
           window.removeEventListener("submit", heard);
         }
-        // Cancelled: nothing is leaving, so the next leave is asked about as usual.
-        if (!went) withdrawLeaveAgreement();
+        // Cancelled: nothing is leaving, so the next leave is asked about as usual,
+        // and so is the next press (it is not "still on its way").
+        if (!went) {
+          withdrawLeaveAgreement();
+          sentAt.current = 0;
+        }
         return went;
       }
     } catch {
@@ -301,15 +305,24 @@ export function SignOutForm({
 }
 
 // A request that outlives the page: the person pressed Sign Out and then
-// closed the tab, or left, before the wait was over.
+// closed the tab, or left, before the sign-out had gone. It is marked, so the
+// route can tell it from a press.
+//
+// It also goes when the page that leaves is the sign-out's own (the form's
+// post was answered and the signed-out page is replacing this one): from here
+// that cannot be told from a tab closed with the post still in the air. So an
+// ordinary held Sign Out posts twice, the form and then this. The second one
+// reaches the route with the session cookie gone and the signed-out time set,
+// and the route changes nothing for it (signOutRoute).
 function sendAsThePageGoes(action: string): void {
+  const marked = `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
   try {
-    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(action)) return;
+    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) return;
   } catch {
     // Try the other way.
   }
   try {
-    void fetch(action, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {});
+    void fetch(marked, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {});
   } catch {
     // Nothing more a closing page can do.
   }

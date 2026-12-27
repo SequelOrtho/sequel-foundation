@@ -11,7 +11,8 @@
 //   - `trackSameOriginWrites()` (SessionWatch calls it): every request the page
 //     sends to its own site with fetch that is not a read is counted from the
 //     call until its answer begins. Nothing about the request or the answer is
-//     changed: the page gets back the very promise fetch returned.
+//     changed. (A counted request comes back as a promise that follows
+//     fetch's own one step later, with the same answer or reason.)
 //   - `trackSave(promise)`: for a save that does not go through fetch.
 //   - `onBeforeSignOut(flush)`: for an edit the page holds and has not sent
 //     yet. The press calls it, and what it sends is waited for like the rest.
