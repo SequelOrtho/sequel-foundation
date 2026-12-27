@@ -7,7 +7,7 @@ import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "
 import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, withdrawLeaveAgreement } from "../ui/unsaved-guard";
 import { announceSignOut } from "./channel";
-import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
+import { SIGNED_OUT_PATH, SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
 import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
@@ -169,9 +169,12 @@ export function SignOutForm({
     const releaseLeave = holdLeaveAgreed();
     // The page going away is the only thing that can stop the code below.
     // Hidden counts too: a phone can end a page it has put away with no
-    // other word. Sent once; the route takes a second sign-out as it takes
-    // the first, so the form's own post beside it changes nothing.
+    // other word. Sent once. If the page was only put out of sight and is
+    // still here when the wait ends, the form is NOT posted after it: the
+    // person is signed out already, and may have signed in again in another
+    // tab since, with a session the form's post would carry and end.
     let gone = false;
+    let asItWent: { sent: boolean } | null = null;
     const onHide = () => {
       if (gone) return;
       gone = true;
@@ -182,7 +185,7 @@ export function SignOutForm({
       } catch {
         // No storage: the next refused call, or a return to the tab, says so.
       }
-      sendAsThePageGoes(action);
+      asItWent = sendAsThePageGoes(action);
     };
     const onHidden = () => {
       if (document.visibilityState === "hidden") onHide();
@@ -216,7 +219,14 @@ export function SignOutForm({
     stillUp.add(over);
     let went = false;
     try {
-      went = send();
+      if ((asItWent as { sent: boolean } | null)?.sent) {
+        // Signed out already, by the request sent when the page was put out of
+        // sight. No second sign-out: go where the form's answer would have led.
+        went = true;
+        window.location.assign(SIGNED_OUT_PATH);
+      } else {
+        went = send();
+      }
     } finally {
       // A post a hub's listener cancelled is no sign-out: nothing is going.
       if (!went) over();
@@ -314,16 +324,26 @@ export function SignOutForm({
 // ordinary held Sign Out posts twice, the form and then this. The second one
 // reaches the route with the session cookie gone and the signed-out time set,
 // and the route changes nothing for it (signOutRoute).
-function sendAsThePageGoes(action: string): void {
+// Says whether the request was taken for sending: `sent` turns false if the
+// second way fails later, and the form's own post is then still owed.
+function sendAsThePageGoes(action: string): { sent: boolean } {
   const marked = `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
+  const outcome = { sent: false };
   try {
-    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) return;
+    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) {
+      outcome.sent = true;
+      return outcome;
+    }
   } catch {
     // Try the other way.
   }
   try {
-    void fetch(marked, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {});
+    outcome.sent = true;
+    void fetch(marked, { method: "POST", keepalive: true, credentials: "same-origin" }).catch(() => {
+      outcome.sent = false;
+    });
   } catch {
-    // Nothing more a closing page can do.
+    outcome.sent = false; // nothing more a closing page can do
   }
+  return outcome;
 }
