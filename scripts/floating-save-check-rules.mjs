@@ -5,6 +5,37 @@
 /** A measured distance under the row that is inside its rule: a number, and not past the row's top edge. Null (not measured) is never clear. */
 export const clear = (v) => typeof v === "number" && v <= 0;
 
+/** Whether a box read from the page is drawn: it is there and has a height. An element that is on the page but not drawn (display: none) has none. */
+export const drawn = (rect) => Boolean(rect) && typeof rect.top === "number" && typeof rect.bottom === "number" && rect.bottom - rect.top > 0;
+
+/** How far a box reaches under the row's top edge, in tenths of a px (negative: clear by that much); null when the box is not drawn, which is "not measured". */
+export const under = (rect, barTop) => (drawn(rect) && typeof barTop === "number" ? Math.round((rect.bottom - barTop) * 10) / 10 : null);
+
+/**
+ * What the page's raw boxes mean. `raw` is what the check reads in the page:
+ * `barTop`, the focused control's box (`control`), one box per id its
+ * aria-describedby names (`described`: null where the id finds nothing),
+ * the caret's line (`caret`) and the box of `<id>-error` (`error`) with
+ * whether the control names it (`errorNamed`).
+ *
+ * `messageUnder` is null, never a number, unless the control names at least
+ * one message and EVERY message it names is drawn. `errorDrawn` is true only
+ * for an error that is named and drawn.
+ */
+export function measured(raw) {
+  const described = raw.described ?? [];
+  const all = described.length > 0 && described.every(drawn);
+  return {
+    ...raw,
+    controlUnder: under(raw.control, raw.barTop),
+    controlTop: drawn(raw.control) ? raw.control.top : null,
+    messageUnder: all ? Math.max(...described.map((d) => under(d, raw.barTop))) : null,
+    caretUnder: under(raw.caret, raw.barTop),
+    caretTop: drawn(raw.caret) ? raw.caret.top : null,
+    errorDrawn: raw.errorNamed === true && drawn(raw.error),
+  };
+}
+
 /**
  * The Tab walk's count, from what was read at each stop: `controlUnder`, the
  * ids the control's aria-describedby names (`describedIds`) and
