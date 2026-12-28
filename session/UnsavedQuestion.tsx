@@ -4,7 +4,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { SIGN_OUT_FORM_ATTR } from "../ui/UnreadBadge";
-import { forgetLeftUnanswered, onUnsavedChange, savingIsReported, someLeftUnanswered, unsavedState } from "../ui/unsaved-guard";
+import { onUnsavedChange, onlySavedSince, savingIsReported, unsavedState, watchForSaves } from "../ui/unsaved-guard";
 
 // The question Sign Out (SignOutForm) and the last-hour line's Sign In Again
 // (SessionEndWarning) ask before unsaved edits are left. One component, so the
@@ -28,9 +28,14 @@ import { forgetLeftUnanswered, onUnsavedChange, savingIsReported, someLeftUnansw
 //   - Sign In Again passes no `onSaved`: its question closes and the person
 //     presses again (SessionEndWarning says why);
 //   - "saved" is an editor that says so: one that was being sent and is then not
-//     dirty. Where that is not known the question only closes, as Wait would
-//     have done, and nobody is signed out: an editor that left the page while
-//     its edit was being sent, or an edit that was refused and then dropped.
+//     dirty. Once anything else has been seen while the question is up, it never
+//     signs anyone out by itself: with nothing unsaved left it only closes, as
+//     Wait would have done. That is an edit refused, failed, typed since the
+//     send or not sent when the question opened, whatever becomes of it later;
+//     an editor that left the page, or changed its key, before its answer; and
+//     a saved answer with something to read (useUnsavedGuard's `toRead`);
+//   - how the Sign Out then goes (the hold, the flush, the wait), and what
+//     stops it (the signed-out screen; another save refused): SignOutForm.
 //
 // The description is a live region from the moment the question opens on a page
 // where an editor passes `saving`, so a change of words either way is a change
@@ -76,37 +81,34 @@ export function UnsavedQuestion({
 }: {
   about: keyof typeof ORDINARY;
   open: boolean;
-  /** Keep Editing, Wait, the close button, Escape; and nothing is unsaved any more, for a reason not known to be a save. */
+  /** Keep Editing, Wait, the close button, Escape; and nothing is unsaved any more, but not only because it was saved. */
   onStay: () => void;
   onGo: () => void;
-  /** Everything it said was still being saved has been saved, and nothing else is unsaved. Not passed: `onStay`. */
+  /** Everything unsaved since it opened was being sent and has been saved. Not passed: `onStay`. */
   onSaved?: () => void;
 }) {
   const state = useSyncExternalStore(onUnsavedChange, unsavedState, () => "none" as const);
-  // Null until this asking has said "still being saved": only then does an answer close it.
-  // Then what the page last held, so a save that landed is told from an edit refused and dropped.
-  const [last, setLast] = useState<"saving" | "unsaved" | null>(null);
+  // Whether this asking has said "still being saved": only then does an answer close it.
+  const [saidSaving, setSaidSaving] = useState(false);
   const reported = useSyncExternalStore(onUnsavedChange, savingIsReported, () => false);
   // Kept for as long as this asking is up, also when the editor that reported leaves the page.
   const [live, setLive] = useState(false);
   const saysSaving = open && state === "saving";
-  if (saysSaving && last !== "saving") setLast("saving");
-  if (open && state === "unsaved" && last === "saving") setLast("unsaved");
-  if (!open && last) setLast(null);
+  if (saysSaving && !saidSaving) setSaidSaving(true);
+  if (!open && saidSaving) setSaidSaving(false);
   if (open && reported && !live) setLive(true);
   if (!open && live) setLive(false);
 
   useLayoutEffect(() => {
-    if (open) forgetLeftUnanswered();
+    if (open) watchForSaves();
   }, [open]);
 
-  const answered = open && last !== null && state === "none";
-  const landed = answered && last === "saving";
+  const answered = open && saidSaving && state === "none";
   useLayoutEffect(() => {
     if (!answered) return;
-    if (landed && !someLeftUnanswered()) onSaved();
+    if (onlySavedSince()) onSaved();
     else onStay();
-  }, [answered, landed, onSaved, onStay]);
+  }, [answered, onSaved, onStay]);
 
   // An answered question closes before it is painted again: no word of it changes on the way.
   const words = (saysSaving || answered ? BEING_SAVED : ORDINARY)[about];

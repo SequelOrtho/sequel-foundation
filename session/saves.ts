@@ -21,7 +21,7 @@
 // nothing is counted and nothing is kept, so one person's request can never
 // wait on another's.
 
-/** The longest Sign Out waits for saves, counted from the press. */
+/** The longest Sign Out waits for saves, counted from the press (or from the answer that finished a Sign Out under its question). */
 export const SIGN_OUT_SAVE_WAIT_MS = 5000;
 
 /**
@@ -67,6 +67,9 @@ type Registry = {
   /** Each save still counted: when it began, and a promise that resolves when it is answered. */
   saves: Map<object, { began: number; gone: Promise<void>; done: () => void }>;
   flushes: Set<Flush>;
+  /** How many saves were refused or failed, and who asked to hear of it. Optional: another copy of this module may have made the registry. */
+  failed?: number;
+  onFailed?: Set<() => void>;
   fetchWrap: FetchWrap | null;
 };
 
@@ -108,11 +111,53 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
   reg.saves.set(entry, { began: Date.now(), gone, done });
   try {
     // Both arms handled here, so this adds no unhandled rejection of its own.
-    save.then(done, done);
+    save.then(
+      (answer) => {
+        done();
+        if (isRefusal(answer)) saveFailed(reg);
+      },
+      () => {
+        done();
+        saveFailed(reg);
+      },
+    );
   } catch {
     done();
   }
   return save;
+}
+
+// A Response that refuses, or a save's own `{ ok: false }`. Not `ok` alone for a
+// Response: one that redirects (a server action that saved and moves on) is not ok either.
+function isRefusal(answer: unknown): boolean {
+  if (!answer || typeof answer !== "object") return false;
+  const { ok, status } = answer as { ok?: unknown; status?: unknown };
+  return typeof status === "number" ? status >= 400 : ok === false;
+}
+
+function saveFailed(reg: Registry): void {
+  reg.failed = (reg.failed ?? 0) + 1;
+  for (const listener of Array.from(reg.onFailed ?? [])) listener();
+}
+
+/**
+ * How many counted saves this page has had refused or failed, a flush that
+ * threw included. Only an answer that says so is known: one that refuses in
+ * the body of a 200 is not.
+ */
+export function savesFailed(): number {
+  return registry()?.failed ?? 0;
+}
+
+/** Calls back when savesFailed goes up; returns the function that stops it. */
+export function onSaveFailed(listener: () => void): () => void {
+  const reg = registry();
+  if (!reg) return () => {};
+  const listeners = (reg.onFailed ??= new Set());
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 /** How many saves are under way now. */
@@ -167,6 +212,7 @@ export function flushBeforeSignOut(): number {
       if (isThenable(sent)) trackSave(sent);
     } catch {
       // The page's own fault; the person still pressed Sign Out.
+      saveFailed(reg);
     }
   }
   return flushes.length;
@@ -246,8 +292,8 @@ function pathOfOwnWrite(input: unknown, init: unknown): string | null {
  * "/api/export/7", not "/api/exports". "/" alone names nothing.
  *
  * The page's fetch is replaced by a function that calls the real one with
- * the same arguments: no request, answer, stream or abort is changed, and
- * nothing is read from either. For a request that is not counted the very
+ * the same arguments: no request, answer, stream or abort is changed, and of
+ * an answer only its status is read. For a request that is not counted the very
  * promise is returned. For one that is, the page gets a promise that follows
  * it one step later, with the same answer or the same reason, so that a
  * failure the page ignores is still reported as unhandled. A request to
@@ -347,6 +393,8 @@ export function resetSavesForTests(): void {
   if (!reg) return;
   for (const { done } of Array.from(reg.saves.values())) done();
   reg.flushes.clear();
+  reg.failed = 0;
+  reg.onFailed?.clear();
   if (reg.fetchWrap) {
     if (window.fetch === reg.fetchWrap.wrapper) window.fetch = reg.fetchWrap.original;
     reg.fetchWrap.users.clear();
