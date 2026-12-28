@@ -33,7 +33,9 @@ export {
 } from "./floating-save";
 // Tab-close guard for any surface holding unsaved draft state. useDraftSave
 // wires it automatically; call it directly for hand-rolled dirty state.
-export { useUnsavedGuard, hasUnsavedChanges, losesUnsavedChanges } from "./unsaved-guard";
+// allowNextUnload (v0.58.7) is for a hub's own session-ended screen only: its
+// comment in unsaved-guard.ts says when to call it.
+export { useUnsavedGuard, hasUnsavedChanges, losesUnsavedChanges, allowNextUnload } from "./unsaved-guard";
 // The in-app half of that guard: a link inside the app, or the browser's Back
 // button, asks before unsaved edits are left (DESIGN-CONVENTIONS §3).
 export { UnsavedLeaveGuard, inAppLeaveHref, samePageFragment } from "./UnsavedLeaveGuard";
