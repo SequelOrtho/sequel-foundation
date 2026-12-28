@@ -197,8 +197,18 @@ export function onUnsavedChange(listener: () => void): () => void {
  * The person has answered an in-app question and agreed to lose the edits
  * (SignOutForm's "Sign Out Without Saving"), or the session is over and they
  * can't be saved (SessionWatch's Sign In Again): the browser's own prompt is
- * skipped for the next unload, once. Not on the `ui` barrel: an editor that
- * leaves by itself saves first, or clears its dirty flag.
+ * skipped for the next unload, once.
+ *
+ * On the `ui` barrel since v0.58.7 (an engineering choice, not an owner
+ * ruling; until then it was kept off it, with the words "an editor that leaves
+ * by itself saves first, or clears its dirty flag"). That still holds for an
+ * editor. The export is for a hub that draws a session-ended screen of its
+ * own over a form registered with useUnsavedGuard: there is no session left
+ * to save with, and without this call the browser asks "Leave site?" about
+ * edits that cannot be saved. Call it only in the handler of the press that
+ * unloads the page (a full page load, not a move the router makes): the
+ * agreement is used up by the next unload whenever that comes, and the name
+ * that takes an unused one back (withdrawLeaveAgreement) is not on the barrel.
  */
 export function allowNextUnload(): void {
   leaveAgreed = true;

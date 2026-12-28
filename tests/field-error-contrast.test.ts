@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ENTITY_KEYS, type EntityKey } from "../brand/entities";
 import { brandColors, type ThemeName } from "../brand/palette";
+import { ASK_ERROR_CLASS } from "../assistant/panel-copy";
 import { ExpiryBody } from "../session/SessionWatch";
 import { AdaptiveSelect } from "../ui/AdaptiveSelect";
 import { Field, FieldError, RequiredLegend, RequiredMark } from "../ui/Field";
@@ -75,7 +76,12 @@ const SAVE_ERROR_LINES: Drawn[] = [
   ...drawn("SectionSaveBar's refused-save line, floating", createElement(SectionSaveBar, { dirty: true, runner: refused, float: true }), isErrorLine, 1),
 ];
 const FAILURE_LINES: Drawn[] = drawn("the idle dialog's failure line", createElement(ExpiryBody, { until: Date.now() + 60_000, failed: true }), isFailureLine, 1);
-const ALL: Drawn[] = [...ERROR_LINES, ...ASTERISKS, ...SAVE_ERROR_LINES, ...FAILURE_LINES];
+// Ask the Hub's error line (v0.58.7; until then the raw pair text-red-700
+// dark:text-red-300). The panel shows it only after a refused request, so it
+// is not drawn here: the class is the constant the panel puts on the line,
+// and tests/assistant-panel.test.tsx holds that the rendered line carries it.
+const ASK_ERROR_LINES: Drawn[] = [{ name: "Ask the Hub's error line", classes: ASK_ERROR_CLASS.split(/\s+/).filter(Boolean) }];
+const ALL: Drawn[] = [...ERROR_LINES, ...ASTERISKS, ...SAVE_ERROR_LINES, ...FAILURE_LINES, ...ASK_ERROR_LINES];
 
 // ── Which rule paints, from the compiled stylesheet ────────────────────────
 const setsColour = (r: { props: string[] }) => r.props.includes("color");
@@ -249,7 +255,7 @@ describe("what the foundation draws its error words and asterisks in", () => {
       // The dark-mode contrast rescue and every other unlayered rule of
       // brand/theme.css beat a utility wherever they match. None may name a
       // class this element carries, its tag, or the attributes it is found by.
-      const tag = FAILURE_LINES.some((d) => d.name === name) ? "p" : "span";
+      const tag = [...FAILURE_LINES, ...ASK_ERROR_LINES].some((d) => d.name === name) ? "p" : "span";
       const escaped = (token: string) => token.replace(/[^\w-]/g, "\\$&");
       const names = (selector: string, token: string) => selector.includes(`.${escaped(token)}`) && !/[\w-]/.test(selector[selector.indexOf(`.${escaped(token)}`) + escaped(token).length + 1] ?? "");
       const others = (await sheet(classes)).filter((r) => r.decls.some((d) => /^color\s*:/.test(d)) && r.selector !== `.${INK}`);

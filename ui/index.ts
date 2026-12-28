@@ -4,6 +4,8 @@ export { Button, buttonClasses, BUTTON_DISABLED_CLASS, BUTTON_BUSY_CLASS } from 
 export type { ButtonProps, ButtonVariant, ButtonSize } from "./Button";
 export { Callout } from "./Callout";
 export type { CalloutTone } from "./Callout";
+// How long <Callout announce> waits before it puts the words in again (v0.58.7): a test of a hub's result message advances its timers by it.
+export { CALLOUT_ANNOUNCE_DELAY_MS } from "./CalloutAnnounce";
 // Required-field convention (DESIGN-CONVENTIONS §3): Field + RequiredMark +
 // RequiredLegend + FieldError, and checkRequired for the save-time check.
 export { Field, RequiredMark, RequiredLegend, FieldError, fieldErrorId, fieldHintId, REQUIRED_LEGEND_TEXT, ALL_REQUIRED_LEGEND_TEXT } from "./Field";
@@ -33,7 +35,9 @@ export {
 } from "./floating-save";
 // Tab-close guard for any surface holding unsaved draft state. useDraftSave
 // wires it automatically; call it directly for hand-rolled dirty state.
-export { useUnsavedGuard, hasUnsavedChanges, losesUnsavedChanges } from "./unsaved-guard";
+// allowNextUnload (v0.58.7) is for a hub's own session-ended screen only: its
+// comment in unsaved-guard.ts says when to call it.
+export { useUnsavedGuard, hasUnsavedChanges, losesUnsavedChanges, allowNextUnload } from "./unsaved-guard";
 // The in-app half of that guard: a link inside the app, or the browser's Back
 // button, asks before unsaved edits are left (DESIGN-CONVENTIONS §3).
 export { UnsavedLeaveGuard, inAppLeaveHref, samePageFragment } from "./UnsavedLeaveGuard";

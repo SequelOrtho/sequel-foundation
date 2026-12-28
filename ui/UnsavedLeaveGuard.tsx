@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DISCARD_LINK_ATTR } from "./unsaved-guard";
@@ -165,7 +165,11 @@ export function UnsavedLeaveGuard({
   }, []);
   useImperativeHandle(ref, () => ({ release }), [release]);
 
-  useEffect(() => {
+  // A layout effect, so the listener is on in the same commit that shows the
+  // form unsaved and idle (v0.58.7). As a passive effect it went on a task
+  // later: a link pressed the moment a failed save ended, with the Save button
+  // already idle on screen, reached the router and the edits were lost unasked.
+  useLayoutEffect(() => {
     if (!dirty || busy) return;
     const onClick = (e: MouseEvent) => {
       const fragment = samePageFragment(e, window.location);

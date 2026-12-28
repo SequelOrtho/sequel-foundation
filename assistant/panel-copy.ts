@@ -122,3 +122,9 @@ export function readStoredConversation(initial: StoredConversation, value: unkno
  *  Below lg the label is screen-reader text, so the header keeps one row. */
 export const ASK_BUTTON_CLASS =
   "inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-button px-2.5 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-brand-button-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 lg:px-3 dark:text-zinc-900";
+
+/** The panel's error line: the theme's red for words (`--ryg-red-text`), the
+ *  ink FieldError uses, with no dark twin (v0.58.7; until then the raw pair
+ *  text-red-700 dark:text-red-300). Not on the `assistant` barrel: a test
+ *  reads it. */
+export const ASK_ERROR_CLASS = "pb-2 text-ryg-red-text";
