@@ -4,6 +4,8 @@ export { Button, buttonClasses, BUTTON_DISABLED_CLASS, BUTTON_BUSY_CLASS } from 
 export type { ButtonProps, ButtonVariant, ButtonSize } from "./Button";
 export { Callout } from "./Callout";
 export type { CalloutTone } from "./Callout";
+// How long <Callout announce> waits before it puts the words in again (v0.58.7): a test of a hub's result message advances its timers by it.
+export { CALLOUT_ANNOUNCE_DELAY_MS } from "./CalloutAnnounce";
 // Required-field convention (DESIGN-CONVENTIONS §3): Field + RequiredMark +
 // RequiredLegend + FieldError, and checkRequired for the save-time check.
 export { Field, RequiredMark, RequiredLegend, FieldError, fieldErrorId, fieldHintId, REQUIRED_LEGEND_TEXT, ALL_REQUIRED_LEGEND_TEXT } from "./Field";
