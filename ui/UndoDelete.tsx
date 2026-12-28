@@ -29,6 +29,21 @@ export async function postUndo(ticket: Pick<UndoTicket, "id">, path: string = UN
   throw new Error(typeof body?.error === "string" ? body.error : "Undo failed — please try again.");
 }
 
+/** What the toast says when the restore's request got no answer (v0.58.7): the
+ *  connection dropped, so the restore may have arrived and only its answer been
+ *  lost. Never the browser's own words ("Failed to fetch", "Load failed"), and
+ *  never "failed". */
+export const UNDO_NOT_CONFIRMED_MESSAGE =
+  "The undo wasn't confirmed. Check your connection, then reload the page to see whether it was restored.";
+
+/** What to tell the person when a restore threw. A TypeError is what `fetch`
+ *  rejects with in every browser when it gets no answer, from the default
+ *  restore and from a hub's own alike; every other Error says its own message. */
+function undoFailureMessage(err: unknown): string {
+  if (err instanceof TypeError) return UNDO_NOT_CONFIRMED_MESSAGE;
+  return err instanceof Error ? err.message : "Undo failed — please try again.";
+}
+
 export type UndoOfferOptions = {
   /** Toast wording; defaults to "<label> deleted". */
   message?: string;
@@ -86,7 +101,7 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
   try {
     await (opts.restore ?? postUndo)(ticket);
   } catch (err) {
-    toastError(err instanceof Error ? err.message : "Undo failed — please try again.");
+    toastError(undoFailureMessage(err));
     if (undoTicketExpired(ticket)) clear(ticket.id);
     else if (entry?.ticket.id === ticket.id) {
       entry = { ...entry, busy: false };

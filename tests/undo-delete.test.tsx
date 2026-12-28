@@ -133,6 +133,39 @@ describe("offerUndo + the docked UndoStrip", () => {
     expect(screen.getByRole("button", { name: "Undo Delete" })).toBeTruthy();
   });
 
+  // v0.58.7. The wrong version showed the browser's own words for a dropped
+  // connection, which also read as a failure when the restore may have arrived.
+  it.each([
+    ["the default restore", undefined],
+    ["a hub's own restore that calls fetch", (t: UndoTicket) => fetch("/api/own-undo", { method: "POST", body: t.id }).then(() => undefined)],
+  ])("says the undo wasn't confirmed, never the browser's words, when the connection drops (%s)", async (_name, restore) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    render(<ToastViewport />);
+    offerAndWaitOutToast(ticketIn(30 * 60_000), restore ? { restore } : undefined);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    expect(getToasts().map((t) => [t.tone, t.message])).toEqual([
+      ["danger", "The undo wasn't confirmed. Check your connection, then reload the page to see whether it was restored."],
+    ]);
+    expect(document.body.textContent).not.toContain("Failed to fetch");
+    // The strip stays, and its button can be pressed again.
+    const again = screen.getByRole("button", { name: "Undo Delete" }) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    expect(again.getAttribute("aria-busy")).not.toBe("true");
+  });
+
+  it("still says the fallback sentence when a restore throws something that is not an Error", async () => {
+    const restore = vi.fn().mockRejectedValue("nope");
+    const ticket = ticketIn(30 * 60_000);
+    act(() => offerUndo(ticket, { restore }));
+    await act(async () => {
+      await undoDelete(ticket);
+    });
+    expect(getToasts().filter((t) => t.tone === "danger").map((t) => t.message)).toEqual(["Undo failed — please try again."]);
+  });
+
   it("hides the strip when the window closes, and Dismiss hides it at once", () => {
     vi.useFakeTimers();
     render(<ToastViewport />);
