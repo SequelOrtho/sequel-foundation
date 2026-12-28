@@ -12,6 +12,7 @@ import { renderAnswer, type Inline } from "./render";
 import { ASSISTANT_DEFAULT_NAME, assistantPrivacyNote } from "./withheld";
 import {
   ASK_BUTTON_CLASS,
+  ASK_ERROR_CLASS,
   conversationKey,
   EMPTY_CONVERSATION,
   readStoredConversation,
@@ -465,7 +466,7 @@ export function AskHubPanel({
               {!busy && last && !last.answer && !error && (
                 <p className="pb-2 text-brand-muted">No answer came back for that one. Ask again, or try another way.</p>
               )}
-              {error && <p className="pb-2 text-red-700 dark:text-red-300">{error}</p>}
+              {error && <p className={ASK_ERROR_CLASS}>{error}</p>}
               {!busy && last?.answer && <p className="sr-only">Answer ready.</p>}
             </div>
 

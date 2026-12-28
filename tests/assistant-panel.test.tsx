@@ -6,6 +6,7 @@ import { LlmStreamError } from "../llm/stream-client";
 import { AskHubPanel, type AskHubStepAnswer } from "../assistant/AskHubPanel";
 import {
   ASK_BUTTON_CLASS,
+  ASK_ERROR_CLASS,
   EMPTY_CONVERSATION,
   readStoredConversation,
   redactionNotice,
@@ -200,6 +201,22 @@ describe("AskHubPanel", () => {
     expect(await screen.findByText(/busy for you/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  // v0.58.7. Until then the line was the raw pair text-red-700
+  // dark:text-red-300; tests/field-error-contrast.test.ts measures the class.
+  it("draws its error line in the red for words, with no dark twin", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "Ask the Hub is busy for you right now." }), { status: 429 }));
+    render(<Panel starters={[]} />);
+    open();
+    askTyped("hi");
+    const line = await screen.findByText(/busy for you/);
+    expect(line.tagName).toBe("P");
+    expect(line.className).toBe(ASK_ERROR_CLASS);
+    const classes = line.className.split(/\s+/);
+    expect(classes).toContain("text-ryg-red-text");
+    expect(classes.filter((c) => /(^|:)text-/.test(c))).toEqual(["text-ryg-red-text"]);
+    expect(classes.some((c) => c.startsWith("dark:"))).toBe(false);
   });
 
   it("never shows a browser's raw error text", async () => {
