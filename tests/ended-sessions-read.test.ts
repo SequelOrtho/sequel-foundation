@@ -176,10 +176,15 @@ describe.skipIf(!URL)("the list's own pool (real Postgres)", () => {
   let admin: pg.Client;
   let pools: pg.Pool[] = [];
   const makePool = () => {
-    const pool = new pg.Pool({ connectionString: URL, options: `-c search_path=${SCHEMA}`, ...ENDED_SESSIONS_READ_POOL });
+    const pool = new pg.Pool({ connectionString: URL, options: `-c search_path=${SCHEMA}`, application_name: POOL_NAME, ...ENDED_SESSIONS_READ_POOL });
     pools.push(pool);
     return pool;
   };
+  /** The name this describe's pool gives its connections, so that they can be told from the test's own on the server. */
+  const POOL_NAME = "ended-sessions-read-test-pool";
+  /** The state of each connection of that pool the database still has, for this database. */
+  const poolOnServer = async () =>
+    (await admin.query(`SELECT state FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1`, [POOL_NAME])).rows.map((row) => row.state as string);
   let list: ReturnType<typeof endedSessionsRead>;
   let errors: ReturnType<typeof vi.spyOn>;
   const lines = () => errors.mock.calls.map((call: unknown[]) => call.join(" "));
@@ -304,8 +309,14 @@ describe.skipIf(!URL)("the list's own pool (real Postgres)", () => {
       // The reads nobody waits for any more are ended by the database and the driver, the two that waited for a connection too.
       await wait(began + ENDED_SESSIONS_READ_LIMIT_MS + 1_500 - Date.now());
       expect(await stillThere()).toBe(0);
-      expect(pools[0].totalCount).toBe(0); // every connection whose read was stopped is dropped, not kept
       expect(pools[0].waitingCount).toBe(0);
+      // Every connection whose read was stopped is dropped. A read that waited for a connection either stops
+      // waiting at ten and a half seconds or is handed one just then, which it gives back unasked; which of
+      // the two is a matter of milliseconds. So the pool may keep at most those two, and each is idle with
+      // no transaction open, in the pool and on the database.
+      expect(pools[0].totalCount).toBeLessThanOrEqual(2);
+      expect(pools[0].idleCount).toBe(pools[0].totalCount);
+      expect(await poolOnServer()).toEqual(Array.from({ length: pools[0].totalCount }, () => "idle"));
       await free();
       request = {};
       expect(await jwt({ token })).toBeNull(); // the list answers again: the ended session is refused
