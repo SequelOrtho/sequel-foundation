@@ -170,7 +170,8 @@ export type EndedSessionsCheck = {
    * earlier read, and in the asking's own async context. Never when the list
    * answered. For a hub that must not carry on in one place (a route that makes
    * something meant to outlive the session): note it here, and refuse there.
-   * What it throws is logged and changes nothing.
+   * What it throws, or rejects with when it is async, is logged and changes
+   * nothing; it is not waited for.
    */
   onUnread?: () => void;
 };
@@ -216,10 +217,13 @@ export function endedSessionsReader({ store, addresses, perRequest, onUnread }: 
   return async (token) => {
     const { ended, unread } = await judge(token);
     if (unread && onUnread) {
+      const failed = (error: unknown) => console.error(`[session] a hub's onUnread failed (${errorKind(error)}); the person carries on`);
       try {
-        onUnread();
+        // An async one that rejects is heard too: unheard, it would stop the process.
+        const told: unknown = (onUnread as () => unknown)();
+        if (typeof (told as PromiseLike<unknown> | null)?.then === "function") Promise.resolve(told).catch(failed);
       } catch (error) {
-        console.error(`[session] a hub's onUnread failed (${errorKind(error)}); the person carries on`);
+        failed(error);
       }
     }
     return ended;

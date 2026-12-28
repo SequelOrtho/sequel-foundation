@@ -11,21 +11,33 @@
 // does not stop the read. A read asked through the hub's one pool stays on it
 // until the database answers, and a pool's worth of those leaves every other
 // question of the hub waiting for a connection. Here an unanswered read holds
-// one of these connections and nothing else, and not for long:
-//  - the database stops the question half a second after the limit, counted from
-//    when it starts on it (`SET LOCAL statement_timeout`, inside the read's own
-//    transaction: a pooler in between passes that on, where a setting given at
-//    connection may be refused). Without it a read waiting on a locked table
-//    stays in the database after its connection is dropped;
-//  - the driver drops a connection whose question is a second past the limit
-//    (`query_timeout`), so one the database never answers on is not kept;
+// one of these connections and nothing else, and its time is counted from when
+// the read was asked, the wait for a connection included:
+//  - the database stops the question half a second after the read's own limit
+//    (`SET LOCAL statement_timeout`, inside the read's own transaction, set to
+//    what is left of the limit plus half a second: a pooler in between passes
+//    that on, where a setting given at connection may be refused). Without it a
+//    read waiting on a locked table stays in the database after its connection
+//    is dropped;
+//  - a read that gets its connection only after its limit has passed asks
+//    nothing: it gives the connection back and fails as EndedSessionsReadTimeout.
+//    So with more reads than connections, none starts on the database for nobody;
+//  - the driver drops a connection whose question is a second past the read's
+//    own limit (a `query_timeout` on each question, of what is left plus a
+//    second; the pool's own is the most it can be), so one the database never
+//    answers on is not kept;
 //  - the wait for a connection ends half a second after the limit.
-// All three are later than the limit, so the check's own EndedSessionsReadTimeout
-// is what a silent list is logged as.
+// All are later than the limit, so the check's own EndedSessionsReadTimeout is
+// what a silent list is logged as.
+//
+// On a platform that freezes the server once it has answered, the driver's drop
+// and the wait's end are timers of the server's and may not run until it runs
+// again. Only the database's stop of the question is certain there; the
+// connection is then closed when the server next runs.
 //
 // For a table as Prisma makes it from the model in ADOPTING.md: "EndedSession",
 // with "key" and "endedAt" (a time without a zone, in UTC).
-import { ENDED_SESSIONS_READ_LIMIT_MS, type EndedSession } from "./ended-sessions";
+import { ENDED_SESSIONS_READ_LIMIT_MS, EndedSessionsReadTimeout, type EndedSession } from "./ended-sessions";
 
 /** The settings of the list's own pool. As many connections as a hub's own pool has by default. */
 export const ENDED_SESSIONS_READ_POOL = {
@@ -38,7 +50,7 @@ export const ENDED_SESSIONS_READ_POOL = {
 type Listener = (...args: never[]) => void;
 /** The part of a `pg` connection this uses. */
 type ListConnection = {
-  query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+  query(question: string | { text: string; values?: unknown[]; query_timeout?: number }): Promise<{ rows: unknown[] }>;
   release(error?: Error | boolean): void;
   on(event: "error", listener: Listener): unknown;
 };
@@ -50,16 +62,20 @@ export type EndedSessionsPool = {
   end(): Promise<unknown>;
 };
 
-// One round trip for both, and nothing in it but a number of this file's own.
-const BEGIN = `BEGIN; SET LOCAL statement_timeout = ${ENDED_SESSIONS_READ_LIMIT_MS + 500}`;
+/** How long after a read's own limit the database stops its question, and the driver gives up on it. */
+const STOP_AFTER_LIMIT_MS = 500;
+const DROP_AFTER_LIMIT_MS = 1_000;
+// One round trip for both, and nothing in it but a number worked out here.
+const begin = (leftMs: number) => `BEGIN; SET LOCAL statement_timeout = ${Math.ceil(leftMs) + STOP_AFTER_LIMIT_MS}`;
 // Exact keys, never a pattern match. The column holds UTC without a zone: said
 // so here, or the driver would read it in the machine's own zone.
 const FIND = `SELECT "key", "endedAt" AT TIME ZONE 'UTC' AS "endedAt" FROM "EndedSession" WHERE "key" = ANY($1::text[])`;
 
 /**
  * `find` for a hub's EndedSessionStore, over the pool `makePool` makes at the
- * first read. It lets an error through, keeps no answer and has no limit of its
- * own to wait by: the check decides. `close` ends the pool (a test that takes
+ * first read. It lets an error through and keeps no answer. The check decides
+ * how long to wait; a read whose connection comes after that fails as
+ * EndedSessionsReadTimeout without asking. `close` ends the pool (a test that takes
  * its database away); the next read makes a new one.
  */
 export function endedSessionsRead(makePool: () => EndedSessionsPool) {
@@ -78,10 +94,18 @@ export function endedSessionsRead(makePool: () => EndedSessionsPool) {
   };
   return {
     find: async (keys: readonly string[]): Promise<Pick<EndedSession, "key" | "endedAt">[]> => {
+      const asked = Date.now();
       const connection = await connections().connect();
+      // What is left of this read's limit after the wait for a connection. A clock set back counts as no wait, never as more time.
+      const left = ENDED_SESSIONS_READ_LIMIT_MS - Math.max(0, Date.now() - asked);
+      if (!(left > 0)) {
+        connection.release(); // nobody waits for this read any more: nothing is asked
+        throw new EndedSessionsReadTimeout();
+      }
       try {
-        await connection.query(BEGIN);
-        const answer = await connection.query(FIND, [[...keys]]);
+        const query_timeout = Math.ceil(left) + DROP_AFTER_LIMIT_MS;
+        await connection.query({ text: begin(left), query_timeout });
+        const answer = await connection.query({ text: FIND, values: [[...keys]], query_timeout });
         // The rows are the answer; the connection goes back once the transaction is closed, or is dropped if that fails.
         connection.query("COMMIT").then(
           () => connection.release(),

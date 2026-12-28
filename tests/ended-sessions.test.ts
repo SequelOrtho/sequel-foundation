@@ -598,6 +598,21 @@ describe("telling the hub that the list was not read", () => {
     expect(lines()[0]).toMatch(/^\[session\] ended sessions could not be read \(Down\); not checked, people carry on/); // the count of earlier tests' lines may follow
     expect(lines()[1]).toBe("[session] a hub's onUnread failed (HubError); the person carries on");
   });
+  it("an async onUnread that rejects is heard: the session is answered, one line, and nothing is unhandled", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const onUnread = vi.fn(async () => Promise.reject(Object.assign(new Error("pat@example.test"), { name: "HubError" }))) as unknown as () => void;
+      const { jwt } = hub({ ...memory(), find: async () => Promise.reject(Object.assign(new Error("down"), { name: "Down" })) }, { onUnread });
+      const session = token();
+      expect(await jwt({ token: session })).toEqual(session);
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(lines().filter((line: string) => line.includes("onUnread failed"))).toEqual(["[session] a hub's onUnread failed (HubError); the person carries on"]);
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
 });
 
 describe("the ended flag on the sign-in page's address", () => {

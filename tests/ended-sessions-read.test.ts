@@ -5,10 +5,11 @@
 // pattern match, and a read given back to the pool inside its transaction.
 // The real-database half needs UNDO_PG_URL (CI sets it; skipped locally without).
 import pg from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ENDED_SESSIONS_READ_LIMIT_MS,
   ENDED_SESSIONS_READ_POOL,
+  EndedSessionsReadTimeout,
   endedSessionsRead,
   holdSignOut,
   type EndedSessionStore,
@@ -16,6 +17,10 @@ import {
 } from "../session/policy";
 
 const URL = process.env.UNDO_PG_URL;
+const URL_ = globalThis.URL; // the name URL is this file's database address
+/** The reads of the list the database is still working on or holding open: this database's only, so two runs on one server leave each other alone. */
+const STILL_THERE = `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle' AND query LIKE '%FROM "EndedSession" WHERE%'`;
+const END_THE_READS = `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE '%FROM "EndedSession" WHERE%'`;
 const SCHEMA = "ended_sessions_read_test";
 const ENDED_AT = "2026-12-25 15:00:00";
 
@@ -30,9 +35,13 @@ describe("the list's own pool", () => {
   function standIn(answer: (text: string) => Promise<{ rows: unknown[] }>) {
     const done: string[] = [];
     const heard: string[] = [];
+    /** The driver's own limit, as given with each question that has one. */
+    const limits: number[] = [];
     const connection = {
-      query: async (text: string, values?: unknown[]) => {
+      query: async (question: string | { text: string; values?: unknown[]; query_timeout?: number }) => {
+        const { text, values, query_timeout } = typeof question === "string" ? { text: question, values: undefined, query_timeout: undefined } : question;
         done.push(values ? `${text} ${JSON.stringify(values)}` : text);
+        if (query_timeout !== undefined) limits.push(query_timeout);
         return answer(text);
       },
       release: (error?: Error | boolean) => void done.push(error ? "dropped" : "given back"),
@@ -53,13 +62,15 @@ describe("the list's own pool", () => {
         end: async () => void done.push("ended"),
       };
     });
-    return { made, done, heard };
+    return { made, done, heard, limits };
   }
   const turn = () => new Promise((resolve) => setImmediate(resolve));
 
   it("makes the pool at the first read only, listens for lost connections, and asks by exact key inside a transaction with its own stop", async () => {
     const rows = [{ key: "session:a", endedAt: new Date(0) }];
-    const { made, done, heard } = standIn(async (text) => ({ rows: text.startsWith("SELECT") ? rows : [] }));
+    vi.useFakeTimers({ toFake: ["Date"] }); // no time passes while it waits for its connection, so the numbers are whole
+    onTestFinished(() => void vi.useRealTimers());
+    const { made, done, heard, limits } = standIn(async (text) => ({ rows: text.startsWith("SELECT") ? rows : [] }));
     const list = endedSessionsRead(made);
     expect(made).not.toHaveBeenCalled();
     expect(await list.find(["session:a", "person:pat@example.test"])).toEqual(rows);
@@ -71,6 +82,7 @@ describe("the list's own pool", () => {
       "given back",
     ]);
     expect(heard).toEqual(["pool:error", "pool:connect", "connection:error"]);
+    expect(limits).toEqual([11_000, 11_000]); // the driver's stop, on both questions, a second past the limit
     await list.find(["session:a"]);
     expect(made).toHaveBeenCalledTimes(1);
     await turn();
@@ -91,6 +103,29 @@ describe("the list's own pool", () => {
     await turn();
     expect(noCommit.done.at(-1)).toBe("dropped");
   });
+  it("a read whose connection comes only after its ten seconds asks nothing, gives the connection back and fails by the limit's name; one that waited is given what is left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const [waited, statement] of [[4_000, "BEGIN; SET LOCAL statement_timeout = 6500"], [9_999, "BEGIN; SET LOCAL statement_timeout = 501"], [-60_000, "BEGIN; SET LOCAL statement_timeout = 10500"]] as const) {
+        const { made, done, limits } = standIn(async () => ({ rows: [] }));
+        const pool = made();
+        const list = endedSessionsRead(() => ({ ...pool, connect: async () => (vi.setSystemTime(Date.now() + waited), pool.connect()) }));
+        await list.find(["session:a"]);
+        expect(done[0], String(waited)).toBe(statement); // a clock set back never gives more than the whole limit
+        const left = ENDED_SESSIONS_READ_LIMIT_MS - Math.max(0, waited);
+        expect(limits, String(waited)).toEqual([left + 1_000, left + 1_000]); // and the driver gives up a second after what is left
+      }
+      for (const waited of [10_000, 10_400]) {
+        const { made, done } = standIn(async () => ({ rows: [] }));
+        const pool = made();
+        const list = endedSessionsRead(() => ({ ...pool, connect: async () => (vi.setSystemTime(Date.now() + waited), pool.connect()) }));
+        await expect(list.find(["session:a"])).rejects.toBeInstanceOf(EndedSessionsReadTimeout);
+        expect(done).toEqual(["given back"]); // no question sent
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe.skipIf(!URL)("the list's own pool (real Postgres)", () => {
@@ -107,7 +142,7 @@ describe.skipIf(!URL)("the list's own pool (real Postgres)", () => {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   /** How many reads of the list the database is still working on or holding open. */
   const stillThere = async () =>
-    Number((await admin.query(`SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state <> 'idle' AND query LIKE '%FROM "EndedSession" WHERE%'`)).rows[0].count);
+    Number((await admin.query(STILL_THERE)).rows[0].count);
   /** Holds the table so that no read is answered, until the returned function is called. */
   const lock = async () => {
     const holder = new pg.Client({ connectionString: URL });
@@ -184,7 +219,7 @@ describe.skipIf(!URL)("the list's own pool (real Postgres)", () => {
         () => "failed",
       );
       for (let tries = 0; tries < 50 && !(await stillThere()); tries++) await wait(20);
-      await admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query LIKE '%FROM "EndedSession" WHERE%'`);
+      await admin.query(END_THE_READS);
       expect(await asked).toBe("failed");
       await free();
       await wait(50);
@@ -234,6 +269,84 @@ describe.skipIf(!URL)("the list's own pool (real Postgres)", () => {
     },
     30_000,
   );
+});
+
+describe.skipIf(!URL)("the list's own pool, reads arriving a little apart (real Postgres)", () => {
+  it.each([12, 20])(
+    "a locked list and %i reads, 100 ms apart: a second and a half after the last one carried on, nothing is left in the database or the pool",
+    async (count) => {
+      const admin = new pg.Client({ connectionString: URL });
+      await admin.connect();
+      const schema = `${SCHEMA}_apart`;
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE; CREATE SCHEMA ${schema}; CREATE TABLE ${schema}."EndedSession" ("key" TEXT PRIMARY KEY, "endedAt" TIMESTAMP(3) NOT NULL, "reason" TEXT NOT NULL)`);
+      const pool = new pg.Pool({ connectionString: URL, options: `-c search_path=${schema}`, ...ENDED_SESSIONS_READ_POOL });
+      const list = endedSessionsRead(() => pool);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const holder = new pg.Client({ connectionString: URL });
+      await holder.connect();
+      try {
+        const jwt = holdSignOut(
+          { readCookie: () => undefined, endedSessions: { store: { end: async () => {}, find: list.find }, addresses: () => [], perRequest: () => ({}) } },
+          ({ token }: { token: Record<string, unknown> }) => token,
+        );
+        await holder.query(`BEGIN; LOCK TABLE ${schema}."EndedSession" IN ACCESS EXCLUSIVE MODE`);
+        const reads: Promise<unknown>[] = [];
+        for (let i = 0; i < count; i++) {
+          reads.push(jwt({ token: { sid: `apart-${i}`, signedInAt: Date.now() - 60_000 } }));
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect((await Promise.all(reads)).every((answer) => answer !== null)).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        const left = await admin.query(STILL_THERE);
+        expect(Number(left.rows[0].count)).toBe(0);
+        expect([pool.totalCount, pool.waitingCount]).toEqual([0, 0]);
+      } finally {
+        await holder.query("ROLLBACK").catch(() => {});
+        await holder.end();
+        await list.close();
+        await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        await admin.end();
+        vi.restoreAllMocks();
+      }
+    },
+    30_000,
+  );
+});
+
+describe.skipIf(!URL)("this file's own questions of pg_stat_activity (real Postgres)", () => {
+  it("see and end only this database's reads: a matching read held open in another database on the server is not counted and survives", async () => {
+    const admin = new pg.Client({ connectionString: URL });
+    await admin.connect();
+    const other = `ended_read_other_${process.pid}_${Date.now()}`;
+    await admin.query(`CREATE DATABASE ${other}`);
+    const elsewhere = new URL_(URL!);
+    elsewhere.pathname = `/${other}`;
+    const holder = new pg.Client({ connectionString: elsewhere.href });
+    const reader = new pg.Client({ connectionString: elsewhere.href });
+    reader.on("error", () => {}); // if it were ended, the assertions below say so
+    try {
+      await holder.connect();
+      await reader.connect();
+      await holder.query(`CREATE TABLE "EndedSession" ("key" TEXT PRIMARY KEY, "endedAt" TIMESTAMP(3) NOT NULL)`);
+      await holder.query(`BEGIN; LOCK TABLE "EndedSession" IN ACCESS EXCLUSIVE MODE`);
+      const held = reader.query(`SELECT "key" FROM "EndedSession" WHERE "key" = 'session:a'`).then(
+        () => "answered",
+        () => "ended",
+      );
+      const everywhere = `SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state <> 'idle' AND query LIKE '%FROM "EndedSession" WHERE%'`;
+      for (let tries = 0; tries < 100 && (await admin.query(everywhere)).rows[0].count === "0"; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(Number((await admin.query(everywhere)).rows[0].count)).toBeGreaterThanOrEqual(1); // it is there, on the server
+      expect((await admin.query(STILL_THERE)).rows[0].count).toBe("0");
+      expect((await admin.query(END_THE_READS)).rows).toEqual([]);
+      await holder.query("ROLLBACK");
+      expect(await held).toBe("answered");
+    } finally {
+      await holder.end().catch(() => {});
+      await reader.end().catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS ${other} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
 });
 
 describe("the list's own pool, in CI", () => {
