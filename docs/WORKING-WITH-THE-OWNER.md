@@ -72,7 +72,8 @@ Owner (Mike, 2026-12-28). He was shown a list of items, each with a recommendati
 **What the coordinating session holds back regardless. This is the sessions' working rule, not his
 words.** These are still brought to him first, with a recommendation or without one: production
 settings and switches, secrets, production data, anything that cannot be taken back, new text sent
-to real staff, and any paid run.
+to real staff, any paid run, and a recommendation that would reverse or contradict something he
+ruled earlier (he is asked to confirm it, with his earlier words beside the new answer).
 
 **How it relates to the two lists above.** It widens "decide": a choice on the first list (access,
 data kept and the rest) that has a recommendation, and that the working rule does not hold back, is
