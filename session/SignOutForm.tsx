@@ -9,7 +9,7 @@ import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, onUnsavedChange, o
 import { UnsavedQuestion } from "./UnsavedQuestion";
 import { announceSignOut } from "./channel";
 import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
-import { SIGNED_OUT_AS_PAGE_WENT_KEY, SAVE_SETTLE_MS, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, onSaveNews, restoreSaveCounting, savesFailed, savesInFlight, savesUnanswered, signOutMustWait, waitForSaves } from "./saves";
+import { SIGNED_OUT_AS_PAGE_WENT_KEY, SAVE_SETTLE_MS, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, onSaveNews, restoreSaveCounting, savesFailed, savesInFlight, savesRefusedSignedOut, savesUnanswered, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
 // HTML form POST to the hub's /auth/sign-out route, never a Server Action, so it
@@ -62,6 +62,12 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SAVE_SETTLE_MS, SIGN_OUT_SAVE_WAIT_MS, flu
 //   - what counts is savesFailed(): an answer of 400 or more, a request with no
 //     answer (dropped, timed out, aborted by the page), a tracked save that
 //     says `{ ok: false }`, a flush that throws or rejects;
+//   - not once one of them is answered 401: the session has ended, so nobody is
+//     "still signed in" and the page must not stay up. Posted, as before, also
+//     when something else failed too (a flush that throws on its own 401);
+//   - not what fails after the page has begun to leave (a reload, a link): a
+//     page may abort its own save then, and the next page can take longer to
+//     come than the wait. What was refused before that still counts;
 //   - it is decided when the wait ENDS, not at the refusal: the page has its
 //     quiet time to show its own words, and the request that goes with a
 //     closing page (below) stands for the whole wait, whatever was refused;
@@ -217,6 +223,14 @@ export function SignOutForm({
     const standsDown = () => !posted && finishing && (work?.lost() || signedOutScreenShows());
     // Read before the flush below: one that throws has failed by the time it returns.
     const failedAtPress = savesFailed();
+    const signedOutAtPress = savesRefusedSignedOut();
+    // What had failed when the page began to leave, if it has.
+    let failedAtLeave: number | null = null;
+    const onLeaveBegins = () => {
+      failedAtLeave ??= savesFailed();
+    };
+    // Capturing, to be called before a listener of the page's own that aborts its save.
+    window.addEventListener("beforeunload", onLeaveBegins, true);
     waiting.current = true;
     setBusy(true);
     // The person has decided to go. Closing the tab during the wait must not
@@ -265,6 +279,7 @@ export function SignOutForm({
       // Nothing here may keep the person signed in.
     } finally {
       work?.stop();
+      window.removeEventListener("beforeunload", onLeaveBegins, true);
       waiting.current = false;
     }
     let later: ReturnType<typeof setTimeout> | undefined;
@@ -273,7 +288,14 @@ export function SignOutForm({
     // wait is over: `onHide` never asks it, so a page closed during the wait still sends
     // its sign-out, also when the page aborts its own save as it goes. A page that has
     // gone and been put back by the browser has sent its sign-out: it is finished.
-    const refused = flush && !finishing && !gone && mounted.current && savesFailed() !== failedAtPress && !signedOutScreenShows();
+    const refused =
+      flush &&
+      !finishing &&
+      !gone &&
+      mounted.current &&
+      (failedAtLeave ?? savesFailed()) !== failedAtPress &&
+      savesRefusedSignedOut() === signedOutAtPress &&
+      !signedOutScreenShows();
     let stays = true;
     try {
       // A post a hub's listener cancelled is no sign-out: nothing is going.
@@ -382,8 +404,9 @@ export function SignOutForm({
 // What a person who pressed Sign Out is told when it was called off (v0.58.6).
 // The same in every hub, because some pages say nothing of a refused save, or
 // say it in a toast that is gone in seconds. The words are true of everything
-// that is counted: a lost answer may have been saved, so it does not say
-// "refused" alone, nor that the changes are lost.
+// that opens it: a 401 does not (the session is over), and a lost answer may
+// have been saved, so it does not say "refused" alone, nor that the changes are
+// lost.
 //
 // Not a third state of UnsavedQuestion: that one follows the unsaved guard and
 // can finish a Sign Out by itself, and after a refusal neither may happen.
@@ -395,6 +418,8 @@ function CalledOff({ open, onStay, onGo }: { open: boolean; onStay: () => void; 
       title="You are still signed in"
       description="The hub refused or did not confirm a save on this page, so Sign Out stopped. Check the page, then sign out again."
       closeOnBackdrop={false}
+      // It opens up to five seconds after the press: a second Enter must not close it unread.
+      focusTitle
       footer={
         <>
           <Button variant="ghost" onClick={onStay}>

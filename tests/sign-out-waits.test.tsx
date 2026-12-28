@@ -187,7 +187,6 @@ describe("a save under way when Sign Out is pressed", () => {
 
   it.each([
     ["refused for its own reason", () => answers[0].resolve(new Response("no", { status: 403 })), "save answered 403"],
-    ["refused as signed out", () => answers[0].resolve(new Response("no", { status: 401 })), "save answered 401"],
     ["failed on the server", () => answers[0].resolve(new Response("no", { status: 500 })), "save answered 500"],
     ["lost on the way", () => answers[0].reject(new TypeError("Failed to fetch")), "save failed"],
   ])("does not sign out when the save is %s, and says so (v0.58.6)", async (_name, answer, line) => {
@@ -198,6 +197,15 @@ describe("a save under way when Sign Out is pressed", () => {
     expect(log).toEqual(["save sent", line]);
     expect(otherTab).not.toHaveBeenCalled();
     expect(calledOffShows()).toBe(true);
+  });
+
+  it("signs out all the same when the save is refused as signed out", async () => {
+    render(<Page />);
+    pressSignOutFromTheBox();
+    await act(async () => answers[0].resolve(new Response("no", { status: 401 })));
+    await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
+    expect(log).toEqual(["save sent", "save answered 401", "sign-out posted to /auth/sign-out"]);
+    expect(calledOffShows()).toBe(false);
   });
 
   it("signs out when the limit is reached and the save was never answered, and not before", async () => {

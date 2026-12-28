@@ -22,6 +22,7 @@ export function Dialog({
   children,
   footer,
   closeOnBackdrop = true,
+  focusTitle = false,
   className = "",
 }: {
   open: boolean;
@@ -32,10 +33,17 @@ export function Dialog({
   /** Buttons, right-aligned under the body. */
   footer?: ReactNode;
   closeOnBackdrop?: boolean;
+  /**
+   * Open with the focus on the title, not on the first button (✕). For a dialog
+   * that opens by itself some time after a press: an Enter meant for the page
+   * would otherwise close it before it is read (v0.58.6).
+   */
+  focusTitle?: boolean;
   /** Extra classes on the panel — e.g. max-w-2xl for a wide dialog. */
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const id = useId();
   // Where the last press started: a click whose press began inside the panel
   // (a text selection dragged out over the backdrop) is not a backdrop click.
@@ -50,12 +58,13 @@ export function Dialog({
     } else {
       el.setAttribute("open", ""); // test environments without <dialog> support
     }
+    if (focusTitle) titleRef.current?.focus();
     return () => {
       if (typeof el.close === "function" && el.open) el.close();
       else el.removeAttribute("open");
       if (opener && opener.isConnected) opener.focus();
     };
-  }, [open]);
+  }, [open, focusTitle]);
 
   if (!open) return null;
   return (
@@ -91,7 +100,12 @@ export function Dialog({
     >
       <div className="p-6">
         <div className="flex items-start justify-between gap-4">
-          <h2 id={`${id}-title`} className="text-lg font-semibold text-brand-navy dark:text-zinc-100">
+          <h2
+            ref={titleRef}
+            id={`${id}-title`}
+            tabIndex={focusTitle ? -1 : undefined}
+            className={`text-lg font-semibold text-brand-navy dark:text-zinc-100${focusTitle ? " focus:outline-none" : ""}`}
+          >
             {title}
           </h2>
           <button

@@ -70,11 +70,13 @@ type Registry = {
   /** Each save still counted: when it began, and a promise that resolves when it is answered. */
   saves: Map<object, { began: number; gone: Promise<void>; done: () => void }>;
   flushes: Set<Flush>;
-  // Optional, these three: another copy of this module may have made the registry.
+  // Optional, these four: another copy of this module may have made the registry.
   /** Every save not answered yet, also one that has stopped counting in `saves`. */
   unanswered?: Set<object>;
   /** How many saves were refused or failed. */
   failed?: number;
+  /** How many of those were answered 401: the session had ended. */
+  refusedSignedOut?: number;
   /** Told when a save begins, and when one is refused or fails. */
   onNews?: Set<() => void>;
   fetchWrap: FetchWrap | null;
@@ -130,7 +132,9 @@ function count(reg: Registry, save: PromiseLike<unknown>): void {
       (answer) => {
         unanswered.delete(entry);
         done();
-        if (isRefusal(answer)) saveFailed(reg);
+        if (!isRefusal(answer)) return;
+        if ((answer as { status?: unknown }).status === 401) reg.refusedSignedOut = (reg.refusedSignedOut ?? 0) + 1;
+        saveFailed(reg);
       },
       () => {
         unanswered.delete(entry);
@@ -169,6 +173,14 @@ function tellNews(reg: Registry): void {
  */
 export function savesFailed(): number {
   return registry()?.failed ?? 0;
+}
+
+/**
+ * How many of savesFailed were answered 401. The family's 401 says there is no
+ * session (one who may not do it is answered 403), so nobody is signed in.
+ */
+export function savesRefusedSignedOut(): number {
+  return registry()?.refusedSignedOut ?? 0;
 }
 
 /** Calls back when a save begins, and when savesFailed goes up; returns the function that stops it. */
@@ -428,6 +440,7 @@ export function resetSavesForTests(): void {
   for (const { done } of Array.from(reg.saves.values())) done();
   reg.flushes.clear();
   reg.failed = 0;
+  reg.refusedSignedOut = 0;
   reg.onNews?.clear();
   reg.unanswered?.clear();
   if (reg.fetchWrap) {

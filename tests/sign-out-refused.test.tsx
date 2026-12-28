@@ -148,7 +148,7 @@ async function calledOff() {
 }
 
 describe("a save refused or failed while a pressed Sign Out waits for it", () => {
-  it.each([400, 401, 403, 404, 409, 422, 429, 500, 503])("answered %s: called off, once the page has had its quiet time", async (status) => {
+  it.each([400, 403, 404, 409, 422, 429, 500, 503])("answered %s: called off, once the page has had its quiet time", async (status) => {
     writeRememberedRaw("list", '"mine"');
     document.title = "Notes";
     render(<Page><UnreadBadge count={3} /><NotesBox /></Page>);
@@ -242,6 +242,56 @@ describe("a save refused or failed while a pressed Sign Out waits for it", () =>
     await press("Sign Out");
     await answer(0, 409);
     await answer(1, 200);
+    await pass(SAVE_SETTLE_MS);
+    await calledOff();
+  });
+});
+
+// The session has ended: "You are still signed in" would be false, and the page would stay up for the next person.
+describe("a save answered 401 in the wait: signed out as before, with no dialog", () => {
+  async function postedWithNoDialog() {
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    expect(otherTab).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  }
+
+  it("a box that saves as it is left", async () => {
+    render(<Page><NotesBox /></Page>);
+    await leaveTheBoxAndPress();
+    await answer(0, 401);
+    await postedWithNoDialog();
+  });
+
+  it("a flush that throws on its own 401, which counts as a second failure", async () => {
+    undo.push(onBeforeSignOut(async () => {
+      const res = await window.fetch("/api/workbench", { method: "PUT" });
+      if (!res.ok) throw new Error("not saved");
+    }));
+    render(<Page />);
+    await press("Sign Out");
+    await answer(0, 401);
+    expect(savesFailed()).toBe(2);
+    await postedWithNoDialog();
+  });
+
+  it.each([[409, 401], [401, 409]])("two saves, answered %s and then %s", async (first, second) => {
+    render(<Page />);
+    await save();
+    await save();
+    await press("Sign Out");
+    await answer(0, first);
+    await answer(1, second);
+    await postedWithNoDialog();
+  });
+
+  it("one answered 401 before the press does not excuse a later refusal", async () => {
+    render(<Page />);
+    await save();
+    await answer(0, 401);
+    await save();
+    await press("Sign Out");
+    await answer(1, 409);
     await pass(SAVE_SETTLE_MS);
     await calledOff();
   });
@@ -363,6 +413,30 @@ describe("the dialog's two ways", () => {
     expect([posted, beacon.mock.calls]).toEqual([[], []]);
   });
 
+  it("a click beside it leaves it open", async () => {
+    render(<Page><NotesBox /></Page>);
+    await leaveTheBoxAndPress();
+    await answer(0, 409);
+    await pass(SAVE_SETTLE_MS);
+    const el = screen.getByRole("dialog");
+    await act(async () => {
+      fireEvent.pointerDown(el);
+      fireEvent.click(el);
+    });
+    expect(dialog()).toEqual(CALLED_OFF);
+  });
+
+  it("opens with the focus on its title: an Enter pressed again as it opens is on no button", async () => {
+    render(<Page><NotesBox /></Page>);
+    await leaveTheBoxAndPress();
+    await answer(0, 409);
+    await pass(SAVE_SETTLE_MS);
+    const title = screen.getByRole("heading", { name: CALLED_OFF[0] });
+    expect(document.activeElement).toBe(title);
+    expect(title.closest("button, a")).toBeNull();
+    expect(title.tabIndex).toBe(-1);
+  });
+
   it("the focus goes back to the refused field when the page had put it there", async () => {
     render(<Page><NotesBox refocus /></Page>);
     await leaveTheBoxAndPress();
@@ -441,6 +515,62 @@ describe("the page goes", () => {
     expect(beacon.mock.calls).toEqual([[MARKED]]);
   });
 
+  // The next page can take longer to come than the wait, so there may be no pagehide in it at all.
+  describe("begins to go in the wait, and the next page is slow to come", () => {
+    const begins = () => act(async () => void window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+
+    it("and the page aborts its save as the leave begins, heard before or after Sign Out's listener: signed out as before", async () => {
+      const heard: [EventListener, boolean][] = [];
+      const add = window.addEventListener.bind(window);
+      vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown, options?: unknown) => {
+        if (type === "beforeunload") heard.push([listener as EventListener, options === true]);
+        add(type, listener as EventListener, options as AddEventListenerOptions);
+      });
+      window.addEventListener("beforeunload", () => answers[0].reject(new DOMException("aborted", "AbortError")), { once: true });
+      render(<Page><NotesBox /></Page>);
+      await leaveTheBoxAndPress();
+      // As a browser does it: capturing listeners first, and what is waiting runs between two of them.
+      const inOrder = [...heard.filter(([, capture]) => capture), ...heard.filter(([, capture]) => !capture)];
+      expect(inOrder.length).toBeGreaterThan(1);
+      for (const [listener] of inOrder) await act(async () => listener(new Event("beforeunload")));
+      expect(savesFailed()).toBe(1);
+      await pass(SAVE_SETTLE_MS);
+      expect(posted).toEqual(["/auth/sign-out"]);
+      expect(dialog()).toBeNull();
+      await leavePage();
+      expect(beacon.mock.calls).toEqual([[MARKED]]); // the second of the pair, as after any held post
+    });
+
+    it.each(["is lost", "is refused"])("and the save %s after that: signed out as before", async (way) => {
+      render(<Page><NotesBox /></Page>);
+      await leaveTheBoxAndPress();
+      await begins();
+      await (way === "is lost" ? lose(0) : answer(0, 409));
+      await pass(SAVE_SETTLE_MS);
+      expect(posted).toEqual(["/auth/sign-out"]);
+      expect(dialog()).toBeNull();
+    });
+
+    it("a refusal from before that still calls it off", async () => {
+      render(<Page><NotesBox /></Page>);
+      await leaveTheBoxAndPress();
+      await answer(0, 409);
+      await begins();
+      await pass(SAVE_SETTLE_MS);
+      await calledOff();
+    });
+
+    it("the next press starts afresh", async () => {
+      render(<Page />);
+      await save();
+      await begins(); // before any press: a download, say
+      await press("Sign Out");
+      await answer(0, 409);
+      await pass(SAVE_SETTLE_MS);
+      await calledOff();
+    });
+  });
+
   it("a refusal that arrives after it has gone does not stop the post on a page the browser puts back", async () => {
     render(<Page><NotesBox /></Page>);
     await leaveTheBoxAndPress();
@@ -456,8 +586,8 @@ describe("the page goes", () => {
     await save();
     await press("Sign Out");
     await type("Title", "words");
-    expect(browserAsks()).toBe(false); // the press is held
     await answer(0, 409);
+    expect(browserAsks()).toBe(false); // the press is held
     await pass(SAVE_SETTLE_MS);
     expect(dialog()).toEqual(CALLED_OFF);
     expect(browserAsks()).toBe(true);
@@ -473,7 +603,7 @@ describe("nobody to tell: posted, as before, with no dialog", () => {
     await press("Sign Out");
     await act(async () => new FakeChannel([...FakeChannel.all][0].name).postMessage({ type: "signed-out" }));
     expect(document.querySelector("dialog[data-conceal]")).not.toBeNull();
-    await answer(0, 401);
+    await answer(0, 409);
     await pass(SAVE_SETTLE_MS);
     expect(posted).toEqual(["/auth/sign-out"]);
     expect(document.body.textContent).not.toContain(CALLED_OFF[0]);
