@@ -77,7 +77,8 @@ costs money (a paid run, service, plan or licence). A recommendation that would 
 contradict something he ruled earlier is brought to him first as well: he is asked to confirm it,
 with his earlier words beside the new answer. "Told before" means the session stops and waits for
 his answer; telling him and going ahead is not enough, and it never replaces the waiting the "Never
-decided" list asks for.
+decided" list asks for. (This reading of "told before" is the author's; it was not part of what was
+put to him.)
 
 **How it relates to the two lists above.** It widens "decide": a choice on the first list (access,
 data kept and the rest) that has a recommendation, and that the working rule does not hold back, is
