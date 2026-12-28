@@ -11,6 +11,9 @@ continue the cycle of questions every deploy?" Shown the two rules below, he ans
 both rules.", and then asked how to apply them "as a rule for all future deployments of all hubs".
 The wording of the rules is the author's; his agreement is to the rules as written here.
 
+**His standing rule of 2026-12-28** widens what a session decides. His words, what he was shown and
+how the sessions read them are under rule 2, "The standing rule of 2026-12-28".
+
 ## 1. Pre-build pass
 
 Before building from a batch of the owner's answers, however small:
@@ -51,6 +54,34 @@ were agreed): production settings and switches, secrets and tokens, production d
 anything sent to real staff, and a merge or deploy he has not authorised. Those wait for his word.
 
 When it is unclear which side a choice falls on, it is his.
+
+### The standing rule of 2026-12-28
+
+Owner (Mike, 2026-12-28). He was shown a list of items, each with a recommendation, and answered
+"2-7 agree". Then he wrote, verbatim (the two spaces after the first full stop are his):
+
+> "And I want to accept all recommendations from you going forward on all items.  Only bring things to me when you do not have a recommendation."
+
+**The session's reading, not his words:**
+
+- A choice that has a recommendation is built to it and reported as *decided*. It is recorded as
+  "the session's recommendation, accepted under the owner's standing rule of 2026-12-28", never as
+  his ruling on that item.
+- A choice with no recommendation still goes to him.
+
+**What the coordinating session holds back regardless. This is the sessions' working rule, not his
+words.** These are still brought to him first, with a recommendation or without one: production
+settings and switches, secrets, production data, anything that cannot be taken back, new text sent
+to real staff, and any paid run.
+
+**How it relates to the two lists above.** It widens "decide": a choice on the first list (access,
+data kept and the rest) that has a recommendation, and that the working rule does not hold back, is
+now built and reported and no longer waits for an answer. The "Never 'decided'" list stands as
+written, a merge or deploy he has not authorised included.
+
+No hub was edited for this. A hub's own "Working with the owner" section is a short copy that points
+here; it changes only when that hub next syncs from this file, and until then this file is the one
+to follow.
 
 ## The hand-off list
 
