@@ -552,4 +552,5 @@ DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8: the rule an
 - **Scroll-padding acts only when the browser scrolls,** so while held the bar scrolls the page itself, at three moments only.
 - **An observer is a scroll listener too.** The IntersectionObserver reports a scroll, and the page fought one. A move needs a cause that is not the person's scrolling.
 - **A press runs from its first down to its click; on touch `pointerup` comes before `mousedown`.** A page moved in between loses the click.
+- **A focusin is not always a focus that moved:** the window getting its focus back sends one to the same element.
 - **Not fixed:** focus on a button inside the held row can move the page (item 8(h)).

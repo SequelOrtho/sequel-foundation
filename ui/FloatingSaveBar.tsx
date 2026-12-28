@@ -184,20 +184,28 @@ export function FloatingSaveBar({
   //   2. the row, or the box it follows, changes size while the row is held, or
   //      changes size and the row becomes held within two frames (the row grew;
   //      a message appeared);
-  //   3. the focus moves while the row is held, to a control the browser has
-  //      left clear of the row whose message is under it. (A control that is
-  //      itself under the row then took the focus without being scrolled, by
-  //      a script's `focus({ preventScroll: true })` or a press on it: it is
-  //      left where it is, as the browser left it.)
+  //   3. the focus moves, while the row is held, to a control the browser has
+  //      left clear of the row whose message is under it. (A focusin sent
+  //      again to the element that already has the focus, as when the window
+  //      gets its focus back, is not a move. A control that is itself under
+  //      the row took the focus without being scrolled, by a script's
+  //      `focus({ preventScroll: true })` or a press on it: it is left where
+  //      it is, unless the form or the row changes size during or after that
+  //      press, which is moment 2.)
   // Never because the page was scrolled: a row that becomes held because the
   // person scrolled (it had been seen in its place) moves nothing, and there
-  // is no scroll, selection or input listener. Never during a press: a move
-  // that comes due while one is in flight waits until the press has settled
-  // (`floatingSavePressWait`), is dropped if the press turned into a scroll,
-  // and is dropped if the row is no longer held by then. (Declared before the
+  // is no scroll, wheel, selection or input listener. Not during a press: a
+  // move that comes due while one is in flight waits until the press has
+  // settled (`floatingSavePressWait`), is dropped if the press turned into a
+  // scroll, and is dropped if the row is no longer held by then. A press
+  // counts as ended, though the button may still be down, once it has been
+  // held for over ten seconds or a key that is not a modifier or a repeat is
+  // pressed (the one keydown listener; it is what lets a press whose end was
+  // never heard lapse). (Declared before the
   // effect that follows the bar's height, so the ResizeObserver made last is
   // still that one.)
   const heldNow = useRef(false);
+  const lastFocus = useRef<EventTarget | null>(null); // what last took the focus while the row was held; kept across a window blur
   const startedFloating = useRef(false); // set when the row starts to float; taken by the observer's first word
   const sizeChanged = useRef(0); // a count; non-zero for two frames after the row or its box changed size
   const moveWhenHeld = useRef(false);
@@ -278,7 +286,14 @@ export function FloatingSaveBar({
       moveWhenHeld.current = false;
       ask.current("all");
     }
-    const moved = () => ask.current("messages");
+    // What has the focus as the row becomes held is known, so a focusin sent again to the same element (the window
+    // or the tab getting its focus back) is not a focus that moved: the page may have been scrolled since.
+    lastFocus.current = document.activeElement;
+    const moved = (e: Event) => {
+      if (e.target === lastFocus.current) return;
+      lastFocus.current = e.target;
+      ask.current("messages");
+    };
     const dropDue = drop.current;
     document.addEventListener("focusin", moved);
     return () => {

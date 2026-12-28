@@ -280,6 +280,8 @@ export function floatingSaveHeldBy(bar: HTMLElement): number {
   for (let next = bar.nextElementSibling; next; next = next.nextElementSibling) {
     const r = next.getBoundingClientRect();
     if (r.width <= 0 && r.height <= 0) continue; // not drawn (a hidden input after the row)
+    const position = win.getComputedStyle(next).position;
+    if (position === "fixed" || position === "absolute") continue; // out of the flow: it says nothing of the row's place
     // The least it can be: both margins and the box's row gap taken off (margins that collapse leave it lower still).
     own = r.top - px(cs.marginBottom) - px(win.getComputedStyle(next).marginTop) - px(win.getComputedStyle(parent).rowGap);
     break;
@@ -357,15 +359,19 @@ export function clearFocusOfFloatingSave(bar: HTMLElement, options: { messagesOn
 // The wait after the last event also covers the second press of a double
 // click. One set of listeners serves every bar on the page.
 
-/** How long after the last event of a press the bar waits before a move that came due during it. */
-export const FLOATING_SAVE_PRESS_SETTLE_MS = 350;
+/** How long after the last event of a press the bar waits before a move that came due during it: the usual Windows double-click limit, so a second press within 500ms is still the same press. */
+export const FLOATING_SAVE_PRESS_SETTLE_MS = 500;
 
 /**
  * A press whose end was never heard (a native select's list or a context
  * menu can swallow it) stops counting after this long, and at the next key
- * pressed, so it cannot stop the clearing for good.
+ * pressed that is not a modifier or a repeat, so it cannot stop the clearing
+ * for good. The cost: a button really held for longer than this, or with such
+ * a key pressed meanwhile, counts as ended too.
  */
 export const FLOATING_SAVE_PRESS_LAPSE_MS = 10_000;
+
+const FLOATING_SAVE_MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "OS", "CapsLock", "NumLock", "ScrollLock", "Fn", "FnLock", "Hyper", "Super", "Symbol", "SymbolLock"]);
 
 const press = { down: false, downAt: 0, last: Number.NEGATIVE_INFINITY };
 const pressWatchers = new Set<() => void>();
@@ -405,10 +411,15 @@ export function watchFloatingSavePresses(onCancel: () => void, doc: Document = d
       press.down = false;
       for (const watcher of pressWatchers) watcher();
     };
-    const key = () => {
-      press.down = false; // a press whose end was never heard lapses here; the settle time after its last event still runs
+    // A press whose end was never heard lapses at a key; the settle time after its last event still runs. The one
+    // thing read of the key is whether it is a modifier or a repeat: Shift or Ctrl held with a mouse button (and
+    // repeating) is part of a real hold, and ends nothing.
+    const key = (e: Event) => {
+      const k = e as KeyboardEvent;
+      if (k.repeat || FLOATING_SAVE_MODIFIER_KEYS.has(k.key)) return;
+      press.down = false;
     };
-    const heard: [string, () => void][] = [
+    const heard: [string, (e: Event) => void][] = [
       ["pointerdown", down],
       ["mousedown", down],
       ["pointerup", up],

@@ -71,7 +71,7 @@ function Page() {
     {/* As a hub's layout has it: the skip link's target (DESIGN-CONVENTIONS §5). A click on blank space focuses it. */}
     <main id="main" tabIndex={-1} className="mx-auto max-w-2xl p-4">
       <h1 className="py-6 text-xl font-semibold">Edit record</h1>
-      <form onSubmit={(e) => e.preventDefault()}>
+      <form data-unsaved={dirty || refused} onSubmit={(e) => e.preventDefault()}>
         {summary && (
           <div id="summary" role="alert" className="mt-4 h-32 rounded-md border border-zinc-300 p-3">
             The hub refused the save.
