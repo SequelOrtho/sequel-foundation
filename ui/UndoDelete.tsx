@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Button } from "./Button";
-import { dismissToast, toastError, toastSaved, toastUndo, useToasts } from "./toast/store";
+import { dismissToast, pushToast, toastError, toastSaved, toastUndo, useToasts } from "./toast/store";
 import { undoTicketExpired, UNDO_WINDOW_MINUTES, type UndoTicket } from "../undo/window";
 
 // Undo for deletes (DESIGN-CONVENTIONS §3 "Deletes can be undone for 30
@@ -50,6 +50,12 @@ export const UNDO_NOT_CONFIRMED_NO_RETRY_MESSAGE =
  *  reload while that other Undo is still there to lose. */
 export const undoNotConfirmedBesideAnother = (label: string) =>
   `The undo of ${label} wasn't confirmed, and it can no longer be tried again here. Use or dismiss the Undo on screen first, then reload the page to see whether ${label} was restored.`;
+
+/** How long a not-confirmed sentence stays: they are two or three steps long and
+ *  one of them appears nowhere else on screen, so they stay longer than an
+ *  ordinary error toast's six seconds (the clock still stops under the pointer
+ *  or focus). */
+export const UNDO_NOT_CONFIRMED_TTL = 20_000;
 
 /** What to tell the person when a restore threw. A TypeError is what `fetch`
  *  rejects with in every browser when it gets no answer, from the default
@@ -123,7 +129,9 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
   } catch (err) {
     const expired = undoTicketExpired(ticket);
     const mine = entry?.ticket.id === ticket.id;
-    toastError(undoFailureMessage(err, !expired && mine, entry && !mine ? ticket.label : null));
+    const words = undoFailureMessage(err, !expired && mine, entry && !mine ? ticket.label : null);
+    if (err instanceof TypeError) pushToast(words, { tone: "danger", ttl: UNDO_NOT_CONFIRMED_TTL });
+    else toastError(words);
     if (expired) clear(ticket.id);
     else if (entry?.ticket.id === ticket.id) {
       entry = { ...entry, busy: false };

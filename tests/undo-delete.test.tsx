@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearUndoOffer, offerUndo, undoDelete, type UndoOfferOptions } from "../ui/UndoDelete";
+import { clearUndoOffer, offerUndo, undoDelete, UNDO_NOT_CONFIRMED_TTL, type UndoOfferOptions } from "../ui/UndoDelete";
 import { ToastViewport } from "../ui/toast/ToastViewport";
 import { clearAllToasts, getToasts, UNDO_TOAST_TTL } from "../ui/toast/store";
 import type { UndoTicket } from "../undo";
@@ -201,6 +201,50 @@ describe("offerUndo + the docked UndoStrip", () => {
     // The later delete's Undo is untouched.
     expect(document.body.textContent).toContain("The second record deleted");
     expect((screen.getByRole("button", { name: "Undo Delete" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // The strip's own timer has taken the offer away by the time the failure arrives: nothing is on screen, so the
+  // sentence must not speak of "the Undo on screen". The wrong version drops the check that an offer is there.
+  it("says the plain reload sentence when the strip is already gone and no other delete holds it", async () => {
+    vi.useFakeTimers();
+    let fail: (e: unknown) => void = () => {};
+    const restore = vi.fn(() => new Promise<void>((_ok, no) => void (fail = no)));
+    render(<ToastViewport />);
+    offerAndWaitOutToast(ticketIn(60_000), { restore });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(61_000); // the offer's timer fires and clears the strip
+    });
+    expect(screen.queryByRole("region", { name: "Undo delete" })).toBeNull();
+    await act(async () => {
+      fail(new TypeError("Failed to fetch"));
+    });
+    expect(getToasts().filter((t) => t.tone === "danger").map((t) => t.message)).toEqual([
+      "The undo wasn't confirmed, and it can no longer be tried again here. Reload the page to see whether it was restored.",
+    ]);
+  });
+
+  // The sentences are two or three steps long and one of them is nowhere else on screen.
+  it("keeps a not-confirmed sentence up longer than an ordinary error, and a route's own refusal as long as before", async () => {
+    vi.useFakeTimers();
+    const restore = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(new Error("This delete can't be undone."));
+    render(<ToastViewport />);
+    offerAndWaitOutToast(ticketIn(30 * 60_000), { restore });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    expect(getToasts().filter((t) => t.tone === "danger").map((t) => t.ttl)).toEqual([UNDO_NOT_CONFIRMED_TTL]);
+    expect(UNDO_NOT_CONFIRMED_TTL).toBeGreaterThanOrEqual(15_000);
+    await act(async () => {
+      vi.advanceTimersByTime(6_001);
+    });
+    expect(getToasts().some((t) => t.message.startsWith("The undo wasn't confirmed."))).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    expect(getToasts().filter((t) => t.message === "This delete can't be undone.").map((t) => t.ttl)).toEqual([6000]);
   });
 
   it("names no button when there is none left: the window passed while the request was out", async () => {
