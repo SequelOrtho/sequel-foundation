@@ -11,6 +11,9 @@ continue the cycle of questions every deploy?" Shown the two rules below, he ans
 both rules.", and then asked how to apply them "as a rule for all future deployments of all hubs".
 The wording of the rules is the author's; his agreement is to the rules as written here.
 
+**His standing rule of 2026-12-28** widens what a session decides. His words, what he was shown and
+how the sessions read them are under rule 2, "The standing rule of 2026-12-28".
+
 ## 1. Pre-build pass
 
 Before building from a batch of the owner's answers, however small:
@@ -52,6 +55,40 @@ anything sent to real staff, and a merge or deploy he has not authorised. Those 
 
 When it is unclear which side a choice falls on, it is his.
 
+### The standing rule of 2026-12-28
+
+Owner (Mike, 2026-12-28). He was shown a list of items, each with a recommendation, and answered
+"2-7 agree". Then he wrote, verbatim (the two spaces after the first full stop are his):
+
+> "And I want to accept all recommendations from you going forward on all items.  Only bring things to me when you do not have a recommendation."
+
+**The session's reading, not his words:**
+
+- A choice that has a recommendation is built to it and reported as *decided*. It is recorded as
+  "the session's recommendation, accepted under the owner's standing rule of 2026-12-28", never as
+  his ruling on that item.
+- A choice with no recommendation still goes to him.
+
+**What the sessions hold back regardless. This is the sessions' working rule, as the coordinating
+session put it to him on 2026-12-28; it is not his words.** Production settings and switches,
+secrets, production data and running his jobs are never decided by a session. He is told before
+anything that cannot be taken back, anything that sends new text to real staff, or anything that
+costs money (a paid run, service, plan or licence). A recommendation that would reverse or
+contradict something he ruled earlier is brought to him first as well: he is asked to confirm it,
+with his earlier words beside the new answer. "Told before" means the session stops and waits for
+his answer; telling him and going ahead is not enough, and it never replaces the waiting the "Never
+decided" list asks for. (This reading of "told before" is the author's; it was not part of what was
+put to him.)
+
+**How it relates to the two lists above.** It widens "decide": a choice on the first list (access,
+data kept and the rest) that has a recommendation, and that the working rule does not hold back, is
+now built and reported and no longer waits for an answer. The "Never 'decided'" list stands as
+written, a merge or deploy he has not authorised included.
+
+No hub was edited for this. A hub's own "Working with the owner" section is a short copy that points
+here; it changes only when that hub next syncs from this file, and until then this file is the one
+to follow.
+
 ## The hand-off list
 
 What goes to the owner at the end of a pull request, or of a round of them, is two lists kept apart:
@@ -69,4 +106,6 @@ ruling; it becomes a ruling only when he says so, in his words.
 
 The independent review and its record on every pull request, the review gate, each hub's own
 rulings, and who may merge. A hub whose `CLAUDE.md` gives a session more or less freedom than this
-(for example, leave to merge its own pull requests) keeps that.
+(for example, leave to merge its own pull requests) keeps that. A hub's short copy of these two rules is
+not such a difference: where it is older than this file, this file is followed. A ruling the owner
+made for that hub is kept. (That last reading is the author's, not the owner's words.)

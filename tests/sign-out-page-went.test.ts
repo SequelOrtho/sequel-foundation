@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { SIGNED_OUT_PATH, SIGN_OUT_AS_PAGE_WENT_PARAM, isSignOutPath, signOutRoute } from "../session/policy";
-import { SIGNED_OUT_AT_COOKIE, signedOutAtFrom } from "../session/signed-out-marker";
+import {
+  SIGNED_OUT_PATH,
+  SIGN_OUT_AS_PAGE_WENT_PARAM,
+  isSignOutPath,
+  recordSignOut,
+  signOutRoute,
+  type EndedSession,
+} from "../session/policy";
+import { SIGNED_OUT_AT_COOKIE, endedBySignOut, signedOutAtFrom } from "../session/signed-out-marker";
 
 // A sign-out sent as the page went (v0.58.3). An ordinary held Sign Out posts
 // twice: the form's post, then the one the page sends as it goes, a moment
@@ -124,5 +131,63 @@ describe("a held Sign Out's second post, answered late, after somebody has signe
     apply(await second);
     expect(jar.get("authjs.session-token")).toBe("second");
     expect(jar.get(SIGNED_OUT_AT_COOKIE)).toBe(time);
+  });
+});
+
+// PINS A KNOWN LIMIT, NOT A WANTED BEHAVIOUR (docs/DESIGN-CONVENTIONS.md §4,
+// "Sign Out waits for a save under way", "What it does not cover"; read from the
+// code, not seen in a browser). The page is reloaded or left during the wait, so
+// the marked request is the only one and carries the old session. The person
+// signs in again before it is answered. If a later change makes this better,
+// change the test and the notes with it.
+describe("known limit: the only sign-out went with the page, and is answered after a new sign-in", () => {
+  it.each([
+    ["with no signed-out time before", null],
+    ["with a signed-out time already set", earlier],
+  ])("the new session is signed out in this browser, and is not put on the ended list (%s)", async (_name, before) => {
+    const jar = new Map<string, string>([["authjs.session-token", "old"]]);
+    if (before !== null) jar.set(SIGNED_OUT_AT_COOKIE, String(before));
+    const sent = post(Array.from(jar, ([k, v]) => `${k}=${v}`).join("; "), true); // the cookies are read as the page goes
+
+    // The hub's list, slow to write: the answer waits for it.
+    const ended: EndedSession[] = [];
+    let written: (() => void) | null = null;
+    const list = {
+      end: async (rows: readonly EndedSession[]) => {
+        await new Promise<void>((done) => (written = done));
+        ended.push(...rows);
+      },
+      find: async () => [],
+    };
+    const record = recordSignOut(list);
+    const { POST } = signOutRoute({
+      // As the library does it: the session recorded is the one in the request's own cookie.
+      // Its deletion of the cookie is modelled by the route's own fallback, as above.
+      endSession: async (req) => {
+        await record({ token: { sid: /session-token=([^;]*)/.exec(req.headers.get("cookie") ?? "")?.[1] } });
+        throw new Error("ends by hand");
+      },
+      onError: () => {},
+    });
+    const answer = POST(sent);
+    await vi.waitFor(() => expect(written).not.toBeNull()); // the write is under way
+
+    // The new sign-in, in the same browser, records the signed-out time the browser holds now.
+    jar.set("authjs.session-token", "new");
+    const signIn = { signedInAt: Date.now(), signedOutSeen: before ?? undefined };
+    expect(endedBySignOut(signIn, before)).toBe(false);
+
+    written!();
+    const set = (await answer).headers.getSetCookie();
+    // The session cookie is deleted by name, so the new one goes.
+    expect(set.filter((c) => c.startsWith("authjs.session-token="))).toEqual([expect.stringMatching(/^authjs\.session-token=; .*Max-Age=0/)]);
+    // A later signed-out time is set, one the new session did not sign in with: it is refused here even if its cookie stayed.
+    const time = signedOutAtFrom(set.map((c) => c.split(";")[0]).join("; "), Date.now() + 1000);
+    expect(time).not.toBeNull();
+    expect(endedBySignOut(signIn, time)).toBe(true);
+    // Only the old session is on the hub's list.
+    expect(ended.map(({ key }) => key)).toEqual(["session:old"]);
+    // The next sign-in records that time and is not refused by it.
+    expect(endedBySignOut({ signedInAt: Date.now(), signedOutSeen: time }, time)).toBe(false);
   });
 });
