@@ -297,6 +297,61 @@ describe("a save answered 401 in the wait: signed out as before, with no dialog"
   });
 });
 
+// ADOPTING.md "Sign Out waits for a save", item 3: the promise is all that is known of such a save.
+describe("what a tracked save gives back", () => {
+  async function tracked(outcome: () => unknown) {
+    render(<Page />);
+    trackSave(new Promise((r) => setTimeout(r, 500)).then(outcome)).catch(() => {});
+    await press("Sign Out");
+    await pass(500 + SAVE_SETTLE_MS);
+  }
+  const signedOut = () => {
+    expect(posted).toEqual(["/auth/sign-out"]);
+    expect(dialog()).toBeNull();
+  };
+
+  it.each<[string, () => unknown]>([
+    ["the Response", () => new Response(null, { status: 401 })],
+    ["{ ok: false, status: 401 }", () => ({ ok: false, status: 401 })],
+  ])("as documented, a 401 as %s: signed out, no dialog", async (_, outcome) => {
+    await tracked(outcome);
+    signedOut();
+  });
+
+  it.each<[string, () => unknown]>([
+    ["the Response", () => new Response(null, { status: 409 })],
+    ["{ ok: false, status: 409 }", () => ({ ok: false, status: 409 })],
+  ])("as documented, a 409 as %s: called off", async (_, outcome) => {
+    await tracked(outcome);
+    await calledOff();
+  });
+
+  it("as documented, a whole save with its path ignored is counted once, by its last attempt", async () => {
+    render(<><SessionWatch sessionUrl={null} ignoreSavePaths={["/api/notes"]} /><SignOutForm /></>);
+    void trackSave((async () => {
+      const first = await window.fetch("/api/notes", { method: "PUT" });
+      return first.ok ? first : window.fetch("/api/notes", { method: "PUT" });
+    })());
+    await press("Sign Out");
+    await answer(0, 500);
+    await pass(1000);
+    expect(posted).toEqual([]); // the second attempt is waited for
+    await answer(1, 200);
+    await pass(SAVE_SETTLE_MS);
+    signedOut();
+  });
+
+  it("THE SHAPE THE DOCS WARN ABOUT, a refusal it swallowed: read as saved, signed out with nobody told", async () => {
+    await tracked(() => undefined);
+    signedOut();
+  });
+
+  it("THE SHAPE THE DOCS WARN ABOUT, a 401 without its status: an ordinary failure, so the dialog shows over an ended session", async () => {
+    await tracked(() => ({ ok: false }));
+    await calledOff();
+  });
+});
+
 describe("what does not call it off", () => {
   it("a save refused before the press", async () => {
     render(<Page />);
@@ -546,6 +601,17 @@ describe("the page goes", () => {
       await leaveTheBoxAndPress();
       await begins();
       await (way === "is lost" ? lose(0) : answer(0, 409));
+      await pass(SAVE_SETTLE_MS);
+      expect(posted).toEqual(["/auth/sign-out"]);
+      expect(dialog()).toBeNull();
+    });
+
+    it("twice, with the save lost in between (a link pressed twice): the first one counts", async () => {
+      render(<Page><NotesBox /></Page>);
+      await leaveTheBoxAndPress();
+      await begins();
+      await lose(0);
+      await begins();
       await pass(SAVE_SETTLE_MS);
       expect(posted).toEqual(["/auth/sign-out"]);
       expect(dialog()).toBeNull();

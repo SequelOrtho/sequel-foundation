@@ -176,8 +176,13 @@ export function savesFailed(): number {
 }
 
 /**
- * How many of savesFailed were answered 401. The family's 401 says there is no
- * session (one who may not do it is answered 403), so nobody is signed in.
+ * How many of savesFailed were answered 401. A hub's 401 should mean that there
+ * is no session (one who may not do it is answered 403), so nobody is signed
+ * in; a route that answers 401 to a signed-in person is taken for that too.
+ *
+ * Known only from an answer that carries its status: a Response, or a tracked
+ * save that resolves with `{ ok, status }`. One that rejects, or gives
+ * `{ ok: false }` alone, is an ordinary failure here.
  */
 export function savesRefusedSignedOut(): number {
   return registry()?.refusedSignedOut ?? 0;
