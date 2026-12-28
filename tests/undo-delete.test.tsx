@@ -174,7 +174,7 @@ describe("offerUndo + the docked UndoStrip", () => {
 // are written out here, so a change of wording is a change of this file.
 const S1 = (label: string) => `The undo of ${label} wasn't confirmed. Check your connection, then press Undo Delete again.`;
 const S1B = (label: string) => `The first try to undo ${label} may have worked. Look for ${label} where it was before trying again.`;
-const S2 = (label: string) => `The undo of ${label} wasn't confirmed, so it may or may not be back. Look for it where it was.`;
+const S2 = (label: string) => `The undo of ${label} wasn't confirmed, so it may or may not be back. This page may not show it yet.`;
 
 const MIN30 = 30 * 60_000;
 const alphaIn = (ms = MIN30): UndoTicket => ({ id: "a", label: "Alpha", expiresAt: new Date(Date.now() + ms).toISOString() });
@@ -412,24 +412,71 @@ describe("an Undo whose request got no answer", () => {
     expect(onRestored).not.toHaveBeenCalled();
   });
 
-  it("F1: a displaced unconfirmed offer's fact toast calls that offer's onUnconfirmed, and one that throws breaks nothing", async () => {
+  it("a displaced unconfirmed offer's fact toast does not call onUnconfirmed: no answer came, and a re-read then can reload the page", async () => {
     vi.useFakeTimers();
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const ofAlpha = vi.fn(() => {
-      throw new Error("re-read failed");
-    });
+    const ofAlpha = vi.fn();
     const ofBeta = vi.fn();
     render(<ToastViewport />);
-    const alpha = alphaIn();
-    offerAndWaitOutToast(alpha, { restore: vi.fn().mockRejectedValue(dropped()), onUnconfirmed: ofAlpha });
+    offerAndWaitOutToast(alphaIn(), { restore: vi.fn().mockRejectedValue(dropped()), onUnconfirmed: ofAlpha });
     await press(inStrip("Undo Delete"));
     expect(said()).toBe(S1("Alpha"));
-    offerAndWaitOutToast(betaIn(), { onUnconfirmed: ofBeta });
-    expect(ofAlpha).toHaveBeenCalledTimes(1);
-    expect(ofAlpha).toHaveBeenCalledWith(alpha);
+    act(() => offerUndo(betaIn(), { onUnconfirmed: ofBeta }));
+    expect(messages()).toContain(S2("Alpha"));
+    expect(ofAlpha).not.toHaveBeenCalled();
     expect(ofBeta).not.toHaveBeenCalled();
-    expect(strip()!.textContent).toContain("Beta deleted.");
-    expect(inStrip("Undo Delete")!.disabled).toBe(false);
+  });
+
+  it("a first try that drops after a later delete took the strip does not call onUnconfirmed", async () => {
+    vi.useFakeTimers();
+    const { restore, calls } = held();
+    const onUnconfirmed = vi.fn();
+    render(<ToastViewport />);
+    offerAndWaitOutToast(alphaIn(), { restore, onUnconfirmed });
+    await press(inStrip("Undo Delete"));
+    offerAndWaitOutToast(betaIn());
+    await act(async () => {
+      calls[0].fail(dropped());
+    });
+    expect(messages()).toEqual([S2("Alpha")]);
+    expect(onUnconfirmed).not.toHaveBeenCalled();
+  });
+
+  it("a first try that drops after its window passed does not call onUnconfirmed", async () => {
+    vi.useFakeTimers();
+    const { restore, calls } = held();
+    const onUnconfirmed = vi.fn();
+    render(<ToastViewport />);
+    offerAndWaitOutToast(alphaIn(UNDO_TOAST_TTL + 5_000), { restore, onUnconfirmed });
+    await press(inStrip("Undo Delete"));
+    act(() => {
+      vi.advanceTimersByTime(5_001);
+    });
+    await act(async () => {
+      calls[0].fail(dropped());
+    });
+    expect(messages()).toEqual([S2("Alpha")]);
+    expect(strip()).toBeNull();
+    expect(onUnconfirmed).not.toHaveBeenCalled();
+  });
+
+  it("an unconfirmed undo displaced in flight and then refused is the route's words and the fact toast, and does not call onUnconfirmed", async () => {
+    vi.useFakeTimers();
+    const { restore, calls } = held();
+    const onUnconfirmed = vi.fn();
+    render(<ToastViewport />);
+    offerAndWaitOutToast(alphaIn(), { restore, onUnconfirmed });
+    await press(inStrip("Undo Delete"));
+    await act(async () => {
+      calls[0].fail(dropped());
+    });
+    expect(said()).toBe(S1("Alpha"));
+    await press(inStrip("Undo Delete"));
+    offerAndWaitOutToast(betaIn());
+    await act(async () => {
+      calls[1].fail(new Error("This delete can't be undone."));
+    });
+    expect(messages()).toEqual(["This delete can't be undone.", S2("Alpha")]);
+    expect(onUnconfirmed).not.toHaveBeenCalled();
   });
 
   for (const outcome of ["gets no answer", "is refused"] as const) {

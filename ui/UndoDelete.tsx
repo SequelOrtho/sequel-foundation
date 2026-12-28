@@ -27,9 +27,10 @@ export const undoNotConfirmedRetry = (label: string) =>
 /** In the strip, in that sentence's place: the try after an unanswered one was refused. */
 export const undoNotConfirmedRefused = (label: string) =>
   `The first try to undo ${label} may have worked. Look for ${label} where it was before trying again.`;
-/** A toast: the undo got no answer and this page has no Undo for that delete any more. */
+/** A toast: the undo got no answer and this page has no Undo for that delete
+ *  any more. A fact, with no instruction: the view was not re-read. */
 export const undoNotConfirmedFact = (label: string) =>
-  `The undo of ${label} wasn't confirmed, so it may or may not be back. Look for it where it was.`;
+  `The undo of ${label} wasn't confirmed, so it may or may not be back. This page may not show it yet.`;
 
 /** "No answer": the request was dropped, aborted or timed out, so its outcome
  *  is not known. Read by name: an error from another realm (jsdom, an iframe)
@@ -62,11 +63,15 @@ export type UndoOfferOptions = {
   restore?: (ticket: UndoTicket) => Promise<void>;
   /** Re-fetch or router.refresh() so the restored record reappears. */
   onRestored?: (ticket: UndoTicket) => void;
-  /** Re-read the view (v0.59.0): called each time the page comes to say the
-   *  record may be back without knowing it (the refused sentence in the strip,
-   *  the fact toast). Pass the re-read `onRestored` does, without its
-   *  "restored" announcement. Not called on the first unanswered try while a
-   *  retry is offered, and `onRestored` is never called for this. */
+  /** Re-read the view (v0.59.0). Called in one place only: when a retry that
+   *  follows an unanswered try is answered with a refusal while this is still
+   *  the strip's offer (the strip then says to look where the record was).
+   *  The server has just answered, so a re-read is safe. It is never called
+   *  when no answer came: a re-read on a dead connection (Next's
+   *  `router.refresh()`) can reload the page and lose the strip and unsaved
+   *  work. Pass the re-read `onRestored` does, without its "restored"
+   *  announcement, and never a navigation. `onRestored` is never called for
+   *  this. */
   onUnconfirmed?: (ticket: UndoTicket) => void;
 };
 
@@ -85,12 +90,11 @@ let entry: Entry | null = null;
 let snapshot: UndoOffer | null = null;
 const inflight = new Set<string>();
 const listeners = new Set<() => void>();
-/** The fact toast last pushed for a ticket id, so there is one per id at a
- *  time, with the options of the offer that ticket was made with: a later try
- *  for it, made with no offer on the strip, still needs them. */
-const factToasts = new Map<string, { toastId: number; opts: UndoOfferOptions }>();
+/** The fact toast last pushed for a ticket id, so there is one per id at a time. */
+const factToasts = new Map<string, number>();
 
-/** The page now says the record may be back: let the hub re-read its view. */
+/** A retry was refused and the strip says to look where the record was: let
+ *  the hub re-read its view. Called from nowhere else. */
 function tellUnconfirmed(ticket: UndoTicket, opts: UndoOfferOptions) {
   try {
     opts.onUnconfirmed?.(ticket);
@@ -105,16 +109,15 @@ function emit() {
 }
 
 function dropFact(id: string) {
-  const fact = factToasts.get(id);
-  if (!fact) return;
-  dismissToast(fact.toastId);
+  const toastId = factToasts.get(id);
+  if (toastId === undefined) return;
+  dismissToast(toastId);
   factToasts.delete(id);
 }
 
-function pushFact(ticket: UndoTicket, opts: UndoOfferOptions) {
+function pushFact(ticket: UndoTicket) {
   dropFact(ticket.id);
-  factToasts.set(ticket.id, { toastId: toastError(undoNotConfirmedFact(ticket.label)), opts });
-  tellUnconfirmed(ticket, opts);
+  factToasts.set(ticket.id, toastError(undoNotConfirmedFact(ticket.label)));
 }
 
 /** Clear the offer. An unconfirmed offer that goes this way leaves its fact
@@ -128,7 +131,7 @@ function clear(id?: string, quiet = false) {
   dismissToast(gone.toastId);
   entry = null;
   emit();
-  if (!quiet && gone.unconfirmed && !inflight.has(gone.ticket.id)) pushFact(gone.ticket, gone.opts);
+  if (!quiet && gone.unconfirmed && !inflight.has(gone.ticket.id)) pushFact(gone.ticket);
 }
 
 /** Offer Undo for a delete that just succeeded. Replaces any earlier offer
@@ -152,12 +155,11 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
   const isOffer = () => entry?.ticket.id === ticket.id;
   const opts = entry && isOffer() ? entry.opts : {};
   // A fact toast for this ticket goes while the new try runs: its outcome
-  // will speak. The options it was pushed with are kept for that outcome.
-  const earlierFact = factToasts.get(ticket.id);
+  // will speak.
+  const hadFact = factToasts.has(ticket.id);
   dropFact(ticket.id);
-  const offerOpts = entry && isOffer() ? entry.opts : (earlierFact?.opts ?? {});
   // Known only here: whether this try follows one that got no answer.
-  const wasUnconfirmed = !!earlierFact || (!!entry && isOffer() && entry.unconfirmed !== undefined);
+  const wasUnconfirmed = hadFact || (!!entry && isOffer() && entry.unconfirmed !== undefined);
   if (entry && isOffer()) {
     dismissToast(entry.toastId);
     entry = { ...entry, busy: true };
@@ -179,7 +181,7 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
         emit();
       } else {
         clear(ticket.id, true);
-        pushFact(ticket, offerOpts);
+        pushFact(ticket);
       }
       return;
     }
@@ -188,11 +190,12 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
       const refused = entry.unconfirmed !== undefined;
       entry = { ...entry, busy: false, unconfirmed: refused ? "refused" : undefined };
       emit();
-      // The strip now says "look for it where it was": the view is re-read.
+      // The server has just answered and the strip now says to look where
+      // the record was: the one moment the hub's re-read is asked for.
       if (refused) tellUnconfirmed(ticket, entry.opts);
     } else {
       clear(ticket.id, true);
-      if (wasUnconfirmed) pushFact(ticket, offerOpts);
+      if (wasUnconfirmed) pushFact(ticket);
     }
     return;
   }
