@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 // Global "unsaved changes" guard. Any surface with dirty local draft state calls
 // useUnsavedGuard(key, dirty); while at least one key is dirty, a single
@@ -29,8 +29,14 @@ const dirtyKeys = new Set<string>();
 const keptKeys = new Set<string>();
 // Dirty keys whose edit has been sent and not yet answered (useUnsavedGuard's `saving`).
 const savingKeys = new Set<string>();
+// Keys of mounted editors showing something the person must read (useUnsavedGuard's `toRead`).
+const toReadKeys = new Set<string>();
 // Keys of mounted editors that pass `saving` at all, dirty or not.
 const savingAwareKeys = new Set<string>();
+// Editors gone while their edit was being sent, with the key they had: nobody can say how it was answered.
+const leftUnanswered = new Map<object, string>();
+// Since watchForSaves: something other than an edit being sent and then saved was seen.
+let notOnlySaved = false;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 let installed = false;
@@ -77,37 +83,56 @@ function ensureInstalled() {
  *
  * (ADOPTING.md "Sign Out while a form is being sent" has the whole recipe.)
  *
- * Leaving still asks. The one thing it changes: while EVERY dirty key on the
+ * Leaving still asks. What it changes: while EVERY dirty key on the
  * page is saving, Sign Out's question and the last-hour line's Sign In Again
  * question say the changes are still being saved, not that they are lost. It is
  * false again with the answer, whatever the answer is; clear `dirty` in the
- * same update when it was saved.
+ * same update when it was saved, and ONLY then: since v0.58.5 an editor that
+ * goes from saving to not dirty has said "saved", and a Sign Out that was held
+ * by that question goes ahead. An editor that puts the old values back when it
+ * is refused must not pass `saving`.
  * Not passed: as before.
+ *
+ * `toRead` (v0.58.5) is for an editor that passes `saving`: true, in the same
+ * update that clears `dirty`, when the saved answer came with something the
+ * person must read, and for as long as it is on the page. While it is true a
+ * save that lands under the question, this editor's or another's, only closes
+ * it, and nobody is signed out. It does nothing else.
  */
 export function useUnsavedGuard(
   key: string,
   dirty: boolean,
-  { keepsDraft = false, saving }: { keepsDraft?: boolean; saving?: boolean } = {},
+  { keepsDraft = false, saving, toRead = false }: { keepsDraft?: boolean; saving?: boolean; toRead?: boolean } = {},
 ) {
+  const [editor] = useState(() => ({}));
   useEffect(() => {
     ensureInstalled();
+    // Still here: the clean-up before this was only the last values going. Under another key it
+    // is another record's editor now, and the first one's answer is not known.
+    if ((leftUnanswered.get(editor) ?? key) !== key) notOnlySaved = true;
+    leftUnanswered.delete(editor);
+    if ((dirty && !saving) || toRead) notOnlySaved = true;
     if (dirty) dirtyKeys.add(key);
     else dirtyKeys.delete(key);
     if (dirty && keepsDraft) keptKeys.add(key);
     else keptKeys.delete(key);
     if (dirty && saving) savingKeys.add(key);
     else savingKeys.delete(key);
+    if (toRead) toReadKeys.add(key);
+    else toReadKeys.delete(key);
     if (saving !== undefined) savingAwareKeys.add(key);
     else savingAwareKeys.delete(key);
     changed();
     return () => {
+      if (dirty && saving) leftUnanswered.set(editor, key);
       dirtyKeys.delete(key);
       keptKeys.delete(key);
       savingKeys.delete(key);
       savingAwareKeys.delete(key);
+      toReadKeys.delete(key);
       changed();
     };
-  }, [key, dirty, keepsDraft, saving]);
+  }, [editor, key, dirty, keepsDraft, saving, toRead]);
 }
 
 /** Aggregate dirty state — for tests, and for callers wanting to gate a router push. */
@@ -139,6 +164,25 @@ export function unsavedState(): "none" | "unsaved" | "saving" {
 /** Whether an editor on the page passes `saving`, so that the question's words can change while it is up. */
 export function savingIsReported(): boolean {
   return savingAwareKeys.size > 0;
+}
+
+/** The question calls it when it opens: onlySavedSince counts from here. */
+export function watchForSaves(): void {
+  leftUnanswered.clear();
+  notOnlySaved = unsavedState() === "unsaved";
+}
+
+/**
+ * Whether every edit seen since watchForSaves was being sent and then said it
+ * was saved. False for good, until the next watchForSaves, once anything else
+ * was seen: an edit not being sent (refused, failed, typed since the send), an
+ * editor that left the page or changed its key unanswered, or a saved answer
+ * with something to read. False too while anything on the page is to be read,
+ * also from before. Kept here and not in the question, so that no state
+ * between two of its renders is missed.
+ */
+export function onlySavedSince(): boolean {
+  return !notOnlySaved && leftUnanswered.size === 0 && toReadKeys.size === 0;
 }
 
 /** Calls back when unsavedState or savingIsReported may have changed; returns the function that stops it. */
@@ -192,6 +236,9 @@ export function resetUnsavedGuard(): void {
   keptKeys.clear();
   savingKeys.clear();
   savingAwareKeys.clear();
+  leftUnanswered.clear();
+  toReadKeys.clear();
+  notOnlySaved = false;
   leaveAgreed = false;
   leaveHeld = 0;
 }

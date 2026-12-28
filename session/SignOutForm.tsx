@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { buttonClasses } from "../ui/Button";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
-import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, withdrawLeaveAgreement } from "../ui/unsaved-guard";
+import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, onUnsavedChange, onlySavedSince, unsavedState, withdrawLeaveAgreement } from "../ui/unsaved-guard";
 import { UnsavedQuestion } from "./UnsavedQuestion";
 import { announceSignOut } from "./channel";
 import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
-import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, restoreSaveCounting, savesInFlight, signOutMustWait, waitForSaves } from "./saves";
+import { SIGNED_OUT_AS_PAGE_WENT_KEY, SAVE_SETTLE_MS, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, onSaveNews, restoreSaveCounting, savesFailed, savesInFlight, savesUnanswered, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
 // HTML form POST to the hub's /auth/sign-out route, never a Server Action, so it
@@ -30,8 +30,10 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 // a sign-out that is really going.
 //
 // When every unsaved edit is being sent (useUnsavedGuard's `saving`, v0.58.4)
-// the question says so instead: Wait, or Sign Out Anyway. Only the words
-// differ (./UnsavedQuestion.tsx); both second buttons do the same thing.
+// the question says so instead: Wait, or Sign Out Anyway. Both second buttons
+// do the same thing. If they are all saved while that question is up, the Sign
+// Out goes ahead without another press (v0.58.5, the owner's ruling, quoted in
+// ./UnsavedQuestion.tsx).
 //
 // The other tabs are told at the submit and not later (on `pagehide`, say): a
 // background poll of theirs that is answered after the sign-out would re-issue
@@ -44,10 +46,12 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 // (onBeforeSignOut), the press is held: the button reads busy, a second press
 // does nothing, and the form is submitted when the saves are answered or
 // SIGN_OUT_SAVE_WAIT_MS after the press, whichever is first. With nothing to
-// wait for the press is the plain submit it always was. A page that has
-// registered a flush is the exception: its press is always held, for the
-// moment the flush is given to begin its save (SAVE_SETTLE_MS), and the
-// button reads busy for that moment even when the flush sent nothing.
+// wait for the press is the plain submit it always was. There are two
+// exceptions, held for SAVE_SETTLE_MS at least, with the button busy. A page
+// that has registered a flush: the flush is given that moment to begin its
+// save, even when it sent nothing. And a Sign Out finished by a save that
+// landed under the question (v0.58.5): it is always held for that moment, and
+// waits for no save. With any other save under way it does not go at all.
 //
 // Once a press is taken, the sign-out is sent, whatever the saves answered
 // and whatever goes wrong while waiting (decided here, not an owner ruling):
@@ -65,7 +69,10 @@ import { SIGNED_OUT_AS_PAGE_WENT_KEY, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut,
 //   - this form taken off the page while waiting: sent from a form of its own.
 // The form is always posted when the wait ends, so a sign-in made in another
 // tab within the wait is ended by it too: the browser has one session, and
-// the press was a press to sign out of it.
+// the press was a press to sign out of it. The one exception is a Sign Out
+// finished by a save under the question: nobody pressed again, so nothing is
+// sent once this tab shows the signed-out screen, or when anything on the page
+// is under way, unsaved or refused before it is sent (watchForWork).
 // The question about unsaved changes still keeps a person signed in: it is
 // asked at the press and before anything is waited for, as since v0.53.4, and
 // they are told. Another way is a page-going request that is lost, above
@@ -105,6 +112,8 @@ export function SignOutForm({
   // Whether a save was under way when the press was held: the words follow it.
   const [saving, setSaving] = useState(false);
   const waiting = useRef(false);
+  // The page's failed saves when the question opened.
+  const failedBefore = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -172,8 +181,19 @@ export function SignOutForm({
 
   // Holds the press until the page's saves are answered, or the limit. Every
   // way out of it ends in the sign-out being sent.
-  const waitThenSend = async (flush: boolean) => {
+  // `finishing`: no press began it, but a save answered under the question. Then
+  // nothing is waited for but the page's quiet time, and the Sign Out is called
+  // off, with nothing sent,
+  //   - when the signed-out screen shows (the session ended in another tab,
+  //     say): the browser may hold somebody's new session by now;
+  //   - when a save is under way or begins, or one is refused or fails, or
+  //     anything on the page is unsaved (watchForWork).
+  const waitThenSend = async (flush: boolean, finishing = false) => {
     if (waiting.current) return;
+    const work = finishing ? watchForWork() : null;
+    let posted = false;
+    // Until the form is posted. After that it stands, whatever the page becomes.
+    const standsDown = () => !posted && finishing && (work?.lost() || signedOutScreenShows());
     waiting.current = true;
     setBusy(true);
     // The person has decided to go. Closing the tab during the wait must not
@@ -184,10 +204,10 @@ export function SignOutForm({
     // that can stop the code below: the sign-out is then sent in a request
     // that outlives the page. Whether it arrives cannot be known from here.
     // Sent once. A page that is only put out of sight sends nothing early:
-    // it is still here when the wait ends, and posts the form as ever.
+    // it is still here when the wait ends, and does what it would have done.
     let gone = false;
     const onHide = () => {
-      if (gone) return;
+      if (gone || standsDown()) return;
       gone = true;
       leaving();
       // A page that comes straight back (a reload) asks at once whether it is still signed in.
@@ -213,21 +233,26 @@ export function SignOutForm({
     };
     try {
       const flushed = flush ? flushBeforeSignOut() : 0;
-      if (mounted.current) setSaving(savesInFlight() > 0);
+      // A finishing Sign Out goes over no save: what is counted then is a flush that may have sent nothing.
+      if (mounted.current) setSaving(!finishing && savesInFlight() > 0);
       // After a flush the page is given a moment to begin its save, even with none begun yet.
-      await waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: flushed > 0 });
+      if (work) await Promise.race([new Promise((quiet) => setTimeout(quiet, SAVE_SETTLE_MS)), work.whenLost]);
+      else await waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: flushed > 0 });
     } catch {
       // Nothing here may keep the person signed in.
     } finally {
+      work?.stop();
       waiting.current = false;
     }
     let later: ReturnType<typeof setTimeout> | undefined;
     stillUp.add(over);
-    // The form is always posted when the wait ends, whatever happened meanwhile.
+    // After a press the form is always posted when the wait ends, whatever happened
+    // meanwhile. Only a Sign Out that nobody pressed again can stand down.
     let stays = true;
     try {
       // A post a hub's listener cancelled is no sign-out: nothing is going.
-      stays = !send();
+      posted = !standsDown() && send();
+      stays = !posted;
     } finally {
       if (stays) over();
       // Otherwise the listeners and the agreement stay until the page has gone:
@@ -271,6 +296,7 @@ export function SignOutForm({
             // Sent moments ago and still leaving (a slow answer): asking again would offer a
             // Keep Editing that can't stop it. Later than this the page has most likely stayed.
             if (Date.now() - sentAt.current < SIGN_OUT_RESUME_GRACE_MS) return;
+            failedBefore.current = savesFailed();
             setAsking(true);
           }}
         >
@@ -293,9 +319,69 @@ export function SignOutForm({
           if (savesInFlight() > 0) void waitThenSend(false);
           else sendThenForget();
         }}
+        onSaved={() => {
+          setAsking(false);
+          // That it goes ahead is the owner's ruling; everything about how is decided here.
+          // The signed-out screen is up over the question: the session is over, nothing to sign out of.
+          if (signedOutScreenShows()) return;
+          // Another save was refused behind the question: its words are there to read now.
+          if (savesFailed() !== failedBefore.current) return;
+          restoreSaveCounting();
+          // Another save is still under way: how it will be answered is not known, and nothing waits for it.
+          if (savesUnanswered() > 0) return;
+          // Held for the page's quiet time: this is the very moment it reads the answer, and a save
+          // it sends next has not begun yet. One that begins calls the Sign Out off.
+          void waitThenSend(true, true);
+        }}
       />
     </>
   );
+}
+
+// For a Sign Out that nobody pressed again (v0.58.5). The owner's ruling
+// (2026-12-28), shown "once the automatic Sign Out starts, a different save
+// still under way can be refused inside its five-second wait without the person
+// being told. That has been the rule for a pressed Sign Out since v0.58.3.":
+// "We should notify the person when this happens so they know work was not
+// saved." How is decided here, not by him: this Sign Out never goes while
+// another save is under way, so there is no wait in which one could be refused
+// unseen; the question closes, and the page is there to say how it was answered.
+// A Sign Out the person pressed: ruled 2026-12-28, asked "should a Sign Out the
+// person pressed also be called off when a save is refused during its wait?",
+// "Yes." NOT built in this release, comes in the next one; unchanged here.
+//
+// This watches the quiet time. A save that begins, or that fails (a flush that
+// throws or rejects), is told by saves.ts and ends it at once. The promise a
+// flush returns is not a save that began (it may have had nothing to send): it
+// only has to be settled by the end. The guard tells of an edit, of a save sent
+// some way that is not counted there, and of something to read (`toRead`).
+function watchForWork(): { lost: () => boolean; whenLost: Promise<void>; stop: () => void } {
+  let news = false;
+  let tell!: () => void;
+  const whenLost = new Promise<void>((resolve) => (tell = resolve));
+  const lost = () => news || savesUnanswered() > 0 || unsavedState() !== "none" || !onlySavedSince();
+  const stops = [
+    onSaveNews(() => {
+      news = true;
+      tell();
+    }),
+    // A step later: the guard calls in the middle of an editor's own update. The
+    // guard alone is asked, and its answer kept: a flush may not have settled yet,
+    // and that must not end the quiet time early.
+    onUnsavedChange(() =>
+      queueMicrotask(() => {
+        if (unsavedState() === "none" && onlySavedSince()) return;
+        news = true;
+        tell();
+      }),
+    ),
+  ];
+  return { lost, whenLost, stop: () => stops.forEach((stop) => stop()) };
+}
+
+/** SessionWatch's signed-out screen, which hides the page (UnsavedLeaveGuard reads it the same way). */
+function signedOutScreenShows(): boolean {
+  return document.querySelector("dialog[data-conceal]") !== null;
 }
 
 // A request that outlives the page: the person pressed Sign Out and then

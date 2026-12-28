@@ -3,9 +3,11 @@
 //
 // A hub that ends a session on the server refuses every later request made
 // with it. A save sent just before Sign Out is pressed, and handled after it,
-// was refused, and the edit went with the page. So the Sign Out button waits,
+// was refused, and the edit went with the page. So a press of Sign Out waits,
 // for a bounded time counted from the press, until the page's saves have been
-// answered, and then signs out whatever the answers were.
+// answered, and then signs out whatever the answers were. A Sign Out finished
+// by a save that landed under its question (v0.58.5) waits for no save: it
+// asks here whether any is under way (savesUnanswered), and then does not go.
 //
 // Three ways a save becomes known here:
 //   - `trackSameOriginWrites()` (SessionWatch calls it): every request the page
@@ -67,6 +69,13 @@ type Registry = {
   /** Each save still counted: when it began, and a promise that resolves when it is answered. */
   saves: Map<object, { began: number; gone: Promise<void>; done: () => void }>;
   flushes: Set<Flush>;
+  // Optional, these three: another copy of this module may have made the registry.
+  /** Every save not answered yet, also one that has stopped counting in `saves`. */
+  unanswered?: Set<object>;
+  /** How many saves were refused or failed. */
+  failed?: number;
+  /** Told when a save begins, and when one is refused or fails. */
+  onNews?: Set<() => void>;
   fetchWrap: FetchWrap | null;
 };
 
@@ -98,6 +107,12 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
   const reg = registry();
   if (!reg) return save;
   if (!isThenable(save)) return save;
+  count(reg, save);
+  tellNews(reg); // a save has begun
+  return save;
+}
+
+function count(reg: Registry, save: PromiseLike<unknown>): void {
   const entry = {};
   let answered!: () => void;
   const gone = new Promise<void>((resolve) => (answered = resolve));
@@ -106,13 +121,73 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
     answered();
   };
   reg.saves.set(entry, { began: Date.now(), gone, done });
+  const unanswered = (reg.unanswered ??= new Set());
+  unanswered.add(entry);
   try {
     // Both arms handled here, so this adds no unhandled rejection of its own.
-    save.then(done, done);
+    save.then(
+      (answer) => {
+        unanswered.delete(entry);
+        done();
+        if (isRefusal(answer)) saveFailed(reg);
+      },
+      () => {
+        unanswered.delete(entry);
+        done();
+        saveFailed(reg);
+      },
+    );
   } catch {
+    unanswered.delete(entry);
     done();
   }
-  return save;
+}
+
+// A Response that refuses, or a save's own `{ ok: false }`. Not `ok` alone for a
+// Response: one that redirects (a server action that saved and moves on) is not ok either.
+function isRefusal(answer: unknown): boolean {
+  if (!answer || typeof answer !== "object") return false;
+  const { ok, status } = answer as { ok?: unknown; status?: unknown };
+  return typeof status === "number" ? status >= 400 : ok === false;
+}
+
+function saveFailed(reg: Registry): void {
+  reg.failed = (reg.failed ?? 0) + 1;
+  tellNews(reg);
+}
+
+function tellNews(reg: Registry): void {
+  for (const listener of Array.from(reg.onNews ?? [])) listener();
+}
+
+/**
+ * How many counted saves this page has had refused or failed, a flush that
+ * threw included. Only an answer that says so is known: one that refuses in
+ * the body of a 200 is not. A request the page aborted itself counts: a
+ * timeout made by hand rejects in the same way, and is a real failure.
+ */
+export function savesFailed(): number {
+  return registry()?.failed ?? 0;
+}
+
+/** Calls back when a save begins, and when savesFailed goes up; returns the function that stops it. */
+export function onSaveNews(listener: () => void): () => void {
+  const reg = registry();
+  if (!reg) return () => {};
+  const listeners = (reg.onNews ??= new Set());
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * How many saves have had no answer yet, however long ago they began: unlike
+ * savesInFlight it does not stop counting one after SAVE_LAPSE_MS. For a Sign
+ * Out that nobody pressed again, which must never go over one.
+ */
+export function savesUnanswered(): number {
+  return Math.max(registry()?.unanswered?.size ?? 0, savesInFlight());
 }
 
 /** How many saves are under way now. */
@@ -164,9 +239,13 @@ export function flushBeforeSignOut(): number {
   for (const flush of flushes) {
     try {
       const sent = flush();
-      if (isThenable(sent)) trackSave(sent);
+      // Counted, but not told of as a save that began: an async flush with
+      // nothing to send returns a promise too. What it does send is told of
+      // by the fetch wrapper, or by its own trackSave.
+      if (isThenable(sent)) count(reg, sent);
     } catch {
       // The page's own fault; the person still pressed Sign Out.
+      saveFailed(reg);
     }
   }
   return flushes.length;
@@ -246,8 +325,8 @@ function pathOfOwnWrite(input: unknown, init: unknown): string | null {
  * "/api/export/7", not "/api/exports". "/" alone names nothing.
  *
  * The page's fetch is replaced by a function that calls the real one with
- * the same arguments: no request, answer, stream or abort is changed, and
- * nothing is read from either. For a request that is not counted the very
+ * the same arguments: no request, answer, stream or abort is changed, and of
+ * an answer only its status is read. For a request that is not counted the very
  * promise is returned. For one that is, the page gets a promise that follows
  * it one step later, with the same answer or the same reason, so that a
  * failure the page ignores is still reported as unhandled. A request to
@@ -347,6 +426,9 @@ export function resetSavesForTests(): void {
   if (!reg) return;
   for (const { done } of Array.from(reg.saves.values())) done();
   reg.flushes.clear();
+  reg.failed = 0;
+  reg.onNews?.clear();
+  reg.unanswered?.clear();
   if (reg.fetchWrap) {
     if (window.fetch === reg.fetchWrap.wrapper) window.fetch = reg.fetchWrap.original;
     reg.fetchWrap.users.clear();
