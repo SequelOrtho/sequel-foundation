@@ -29,6 +29,8 @@ const dirtyKeys = new Set<string>();
 const keptKeys = new Set<string>();
 // Dirty keys whose edit has been sent and not yet answered (useUnsavedGuard's `saving`).
 const savingKeys = new Set<string>();
+// Keys of mounted editors showing something the person must read (useUnsavedGuard's `toRead`).
+const toReadKeys = new Set<string>();
 // Keys of mounted editors that pass `saving` at all, dirty or not.
 const savingAwareKeys = new Set<string>();
 // Editors gone while their edit was being sent, with the key they had: nobody can say how it was answered.
@@ -93,8 +95,9 @@ function ensureInstalled() {
  *
  * `toRead` (v0.58.5) is for an editor that passes `saving`: true, in the same
  * update that clears `dirty`, when the saved answer came with something the
- * person must read. The question then closes and nobody is signed out by it.
- * It does nothing else.
+ * person must read, and for as long as it is on the page. While it is true a
+ * save that lands under the question, this editor's or another's, only closes
+ * it, and nobody is signed out. It does nothing else.
  */
 export function useUnsavedGuard(
   key: string,
@@ -115,6 +118,8 @@ export function useUnsavedGuard(
     else keptKeys.delete(key);
     if (dirty && saving) savingKeys.add(key);
     else savingKeys.delete(key);
+    if (toRead) toReadKeys.add(key);
+    else toReadKeys.delete(key);
     if (saving !== undefined) savingAwareKeys.add(key);
     else savingAwareKeys.delete(key);
     changed();
@@ -124,6 +129,7 @@ export function useUnsavedGuard(
       keptKeys.delete(key);
       savingKeys.delete(key);
       savingAwareKeys.delete(key);
+      toReadKeys.delete(key);
       changed();
     };
   }, [editor, key, dirty, keepsDraft, saving, toRead]);
@@ -171,11 +177,12 @@ export function watchForSaves(): void {
  * was saved. False for good, until the next watchForSaves, once anything else
  * was seen: an edit not being sent (refused, failed, typed since the send), an
  * editor that left the page or changed its key unanswered, or a saved answer
- * with something to read. Kept here and not in the question, so that no state
+ * with something to read. False too while anything on the page is to be read,
+ * also from before. Kept here and not in the question, so that no state
  * between two of its renders is missed.
  */
 export function onlySavedSince(): boolean {
-  return !notOnlySaved && leftUnanswered.size === 0;
+  return !notOnlySaved && leftUnanswered.size === 0 && toReadKeys.size === 0;
 }
 
 /** Calls back when unsavedState or savingIsReported may have changed; returns the function that stops it. */
@@ -230,6 +237,7 @@ export function resetUnsavedGuard(): void {
   savingKeys.clear();
   savingAwareKeys.clear();
   leftUnanswered.clear();
+  toReadKeys.clear();
   notOnlySaved = false;
   leaveAgreed = false;
   leaveHeld = 0;

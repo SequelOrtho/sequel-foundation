@@ -107,6 +107,12 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
   const reg = registry();
   if (!reg) return save;
   if (!isThenable(save)) return save;
+  count(reg, save);
+  tellNews(reg); // a save has begun
+  return save;
+}
+
+function count(reg: Registry, save: PromiseLike<unknown>): void {
   const entry = {};
   let answered!: () => void;
   const gone = new Promise<void>((resolve) => (answered = resolve));
@@ -117,7 +123,6 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
   reg.saves.set(entry, { began: Date.now(), gone, done });
   const unanswered = (reg.unanswered ??= new Set());
   unanswered.add(entry);
-  tellNews(reg);
   try {
     // Both arms handled here, so this adds no unhandled rejection of its own.
     save.then(
@@ -136,7 +141,6 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
     unanswered.delete(entry);
     done();
   }
-  return save;
 }
 
 // A Response that refuses, or a save's own `{ ok: false }`. Not `ok` alone for a
@@ -235,7 +239,10 @@ export function flushBeforeSignOut(): number {
   for (const flush of flushes) {
     try {
       const sent = flush();
-      if (isThenable(sent)) trackSave(sent);
+      // Counted, but not told of as a save that began: an async flush with
+      // nothing to send returns a promise too. What it does send is told of
+      // by the fetch wrapper, or by its own trackSave.
+      if (isThenable(sent)) count(reg, sent);
     } catch {
       // The page's own fault; the person still pressed Sign Out.
       saveFailed(reg);

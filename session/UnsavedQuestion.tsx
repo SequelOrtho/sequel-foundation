@@ -33,7 +33,7 @@ import { onUnsavedChange, onlySavedSince, savingIsReported, unsavedState, watchF
 //     Wait would have done. That is an edit refused, failed, typed since the
 //     send or not sent when the question opened, whatever becomes of it later;
 //     an editor that left the page, or changed its key, before its answer; and
-//     a saved answer with something to read (useUnsavedGuard's `toRead`);
+//     anything on the page to read (useUnsavedGuard's `toRead`);
 //   - how the Sign Out then goes (the hold, the flush), and what stops it (the
 //     signed-out screen; another save under way or refused): SignOutForm.
 //

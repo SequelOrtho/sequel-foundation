@@ -349,8 +349,10 @@ export function SignOutForm({
 // list, asked 2026-12-28, not decided; that one is unchanged in this release.
 //
 // This watches the quiet time. A save that begins, or that fails (a flush that
-// throws), is told by saves.ts; the guard tells of an edit, and of a save sent
-// some way that is not counted there.
+// throws or rejects), is told by saves.ts and ends it at once. The promise a
+// flush returns is not a save that began (it may have had nothing to send): it
+// only has to be settled by the end. The guard tells of an edit, of a save sent
+// some way that is not counted there, and of something to read (`toRead`).
 function watchForWork(): { lost: () => boolean; whenLost: Promise<void>; stop: () => void } {
   let news = false;
   let tell!: () => void;

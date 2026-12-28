@@ -260,6 +260,33 @@ describe("the answer arrives while the question is up", () => {
     off();
   });
 
+  it.each<[string, () => unknown, number]>([
+    ["has nothing to send", async () => {}, 1],
+    ["returns Promise.all of nothing", () => Promise.all([]), 1],
+    ["sends", async () => void (await fetch("/api/held", { method: "POST" })), 0],
+    ["sends and is answered within the hold", async () => {
+      const sent = fetch("/api/held", { method: "POST" });
+      answers.at(-1)!(new Response("{}"));
+      await sent;
+    }, 0],
+    ["has not settled by the end of the hold", () => new Promise(() => {}), 0],
+    ["rejects", async () => { throw new Error("not sent"); }, 0],
+  ])("an async flush that %s", async (_, flush, posts) => {
+    const off = onBeforeSignOut(flush);
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    await pass(SAVE_SETTLE_MS - 1);
+    expect(posted).toEqual([]);
+    await pass(1);
+    expect(posted).toHaveLength(posts);
+    if (!posts) expect(button("Sign Out").getAttribute("aria-busy")).toBeNull();
+    await pass(SIGN_OUT_SAVE_WAIT_MS);
+    expect(posted).toHaveLength(posts);
+    off();
+  });
+
   it("the tab is closed just after the post, on a page that has turned unsaved: the page-leaving request goes too", async () => {
     const beacon = vi.fn((_url: string) => true);
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { sendBeacon: beacon }));
@@ -741,6 +768,54 @@ describe("another save is under way when the last edit is saved, or begins or fa
     await answer(1, 200);
     await pass(SIGN_OUT_SAVE_WAIT_MS);
     expect(posted).toHaveLength(posts);
+  });
+
+  it("nor does a request that failed on the network before: it is answered, not under way for good", async () => {
+    server.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    render(page());
+    await press("Save other");
+    expect(screen.getByText("Not saved.")).toBeTruthy();
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+  });
+
+  describe("something to read", () => {
+    function Notice() {
+      const [toRead, setToRead] = useState(false);
+      useUnsavedGuard("notice", false, { toRead });
+      return <button onClick={() => setToRead((on) => !on)}>Notice</button>;
+    }
+    const toggle = () => act(async () => void fireEvent.click(screen.getByText("Notice")));
+
+    it("on the page from before the press, in another form: nobody is signed out; once it is gone, signed out", async () => {
+      render(page(<Notice />));
+      await toggle();
+      await typeAndSend();
+      await press("Sign Out");
+      await answer(0, 200);
+      expect(question()).toBeNull();
+      await calledOff();
+      await toggle();
+      await typeAndSend();
+      await press("Sign Out");
+      await answer(1, 200);
+      await pass(SAVE_SETTLE_MS);
+      expect(posted).toEqual(["/auth/sign-out"]);
+    });
+
+    it("that comes up within the hold: called off at once", async () => {
+      render(page(<Notice />));
+      await typeAndSend();
+      await press("Sign Out");
+      await answer(0, 200);
+      expect(button("Signing Out…")).toBeTruthy();
+      await pass(50);
+      await toggle();
+      await calledOff();
+    });
   });
 
   it("a save refused before the question opened does not count against it", async () => {
