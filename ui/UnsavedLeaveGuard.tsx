@@ -25,7 +25,8 @@ import { DISCARD_LINK_ATTR } from "./unsaved-guard";
 // attachment (NAV_PROGRESS_OFF, v0.60.2) is left to the browser too, as a
 // download is: when an attachment comes, the page stays and the edits with it.
 // Where the editor also registers useUnsavedGuard, the answer opens in a new
-// tab while edits are unsaved (v0.60.3), so the page stays whatever comes. Where
+// tab while edits are unsaved (v0.60.3), so the page stays, unless a handler
+// stops the click (ui/unsaved-guard.ts). Where
 // it does not, an answer that is anything but an attachment (a sign-in page, an
 // error page, a JSON error, a file shown in the tab) unloads the page with no
 // question. A link to a place on the same page (the skip link) is followed
