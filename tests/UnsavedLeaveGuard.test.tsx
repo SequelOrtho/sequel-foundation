@@ -118,6 +118,42 @@ describe("UnsavedLeaveGuard — a link inside the app", () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
+  // Held, a file link went to the router on Leave Without Saving, and the top bar ran with nothing to end it (review of v0.60.2).
+  it.each([
+    ["marked as a file", "off", false],
+    ["not marked", undefined, true],
+    ["with another value", "on", true],
+  ])("a link %s (data-nav-progress %s): held is %s", (_name, mark, held) => {
+    render(
+      <>
+        <Editor />
+        <a href="/api/export/list" data-nav-progress={mark}>
+          <span>Download Excel</span>
+        </a>
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    // Read at the window, after every other listener; jsdom must not try to navigate.
+    let prevented: boolean | null = null;
+    const stop = (e: Event) => {
+      prevented = e.defaultPrevented;
+      e.preventDefault();
+    };
+    window.addEventListener("click", stop);
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => void screen.getByText("Download Excel").dispatchEvent(event));
+    window.removeEventListener("click", stop);
+    if (held) {
+      expect(event.defaultPrevented).toBe(true);
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Leave Without Saving" }));
+      expect(navigate).toHaveBeenCalledWith("/api/export/list", "replace");
+    } else {
+      expect(prevented).toBe(false);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(navigate).not.toHaveBeenCalled();
+    }
+  });
+
   it("offers neither a save nor a leave while another request of the editor's is on its way", () => {
     render(<Editor busy />);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));

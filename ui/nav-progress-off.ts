@@ -6,6 +6,8 @@
 //
 //   <a href="/api/export/list" {...NAV_PROGRESS_OFF}>Download Excel</a>
 //
+// UnsavedLeaveGuard leaves such a link to the browser too, as it does a download.
+//
 // Never put `download` on the link for this: a refused download then saves the
 // page the person was sent to (the sign-in page) as if it were the file.
 //
