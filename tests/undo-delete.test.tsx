@@ -167,7 +167,7 @@ describe("offerUndo + the docked UndoStrip", () => {
   });
 });
 
-// An Undo whose request got no answer (the next release). The rule: an
+// An Undo whose request got no answer (v0.59.0). The rule: an
 // instruction lives beside the button it names, in the strip, tied to its
 // ticket, and goes when the button goes; where this page offers no button for
 // that delete, a toast states a fact about the named record. The sentences

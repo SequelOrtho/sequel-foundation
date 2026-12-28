@@ -14,7 +14,7 @@ import { undoTicketExpired, UNDO_WINDOW_MINUTES, type UndoTicket } from "../undo
 // client navigation most deletes end with ("back to the list"). The server is
 // the authority on the window — the strip only hides itself when it ends.
 //
-// An Undo whose request got no answer (the next release). The request may have
+// An Undo whose request got no answer (v0.59.0). The request may have
 // arrived, so nothing here says it failed. The rule: an instruction lives
 // beside the button it names, in the strip, tied to its ticket, and goes when
 // the button goes. Where this page offers no button for that delete any more,
