@@ -75,7 +75,9 @@ secrets, production data and running his jobs are never decided by a session. He
 anything that cannot be taken back, anything that sends new text to real staff, or anything that
 costs money (a paid run, service, plan or licence). A recommendation that would reverse or
 contradict something he ruled earlier is brought to him first as well: he is asked to confirm it,
-with his earlier words beside the new answer.
+with his earlier words beside the new answer. "Told before" means the session stops and waits for
+his answer; telling him and going ahead is not enough, and it never replaces the waiting the "Never
+decided" list asks for.
 
 **How it relates to the two lists above.** It widens "decide": a choice on the first list (access,
 data kept and the rest) that has a recommendation, and that the working rule does not hold back, is
