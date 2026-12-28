@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Button } from "./Button";
-import { dismissToast, pushToast, toastError, toastSaved, toastUndo, useToasts } from "./toast/store";
+import { dismissToast, toastError, toastSaved, toastUndo, useToasts } from "./toast/store";
 import { undoTicketExpired, UNDO_WINDOW_MINUTES, type UndoTicket } from "../undo/window";
 
 // Undo for deletes (DESIGN-CONVENTIONS §3 "Deletes can be undone for 30
@@ -27,47 +27,6 @@ export async function postUndo(ticket: Pick<UndoTicket, "id">, path: string = UN
   if (res.ok) return;
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
   throw new Error(typeof body?.error === "string" ? body.error : "Undo failed — please try again.");
-}
-
-/** What the toast says when the restore's request got no answer (v0.58.7): the
- *  connection dropped, so the restore may have arrived and only its answer been
- *  lost. Never the browser's own words ("Failed to fetch", "Load failed"), and
- *  never "failed". The strip and its Undo Delete button stay, so the sentence
- *  sends the person to that button and never to a reload first: the offer is
- *  held in this page only, and a reload would take the button away with the
- *  delete's 30 minutes still open. A second press is safe (the route restores a
- *  ticket once); if the first try had landed it answers "can't be undone". */
-export const UNDO_NOT_CONFIRMED_MESSAGE =
-  "The undo wasn't confirmed. Check your connection, then press Undo Delete again. If it then says the delete can't be undone, reload the page: the first try may have restored it.";
-
-/** The same, when no Undo is on screen at all: the ticket's window has passed,
- *  or the strip was never there for it. */
-export const UNDO_NOT_CONFIRMED_NO_RETRY_MESSAGE =
-  "The undo wasn't confirmed, and it can no longer be tried again here. Reload the page to see whether it was restored.";
-
-/** The same, when a later delete has taken the strip: its Undo is on screen, so
- *  the sentence names the delete it is about and never sends the person to a
- *  reload while that other Undo is still there to lose. */
-export const undoNotConfirmedBesideAnother = (label: string) =>
-  `The undo of ${label} wasn't confirmed, and it can no longer be tried again here. Use or dismiss the Undo on screen first, then reload the page to see whether ${label} was restored.`;
-
-/** How long a not-confirmed sentence stays: they are two or three steps long and
- *  one of them appears nowhere else on screen, so they stay longer than an
- *  ordinary error toast's six seconds (the clock still stops under the pointer
- *  or focus). */
-export const UNDO_NOT_CONFIRMED_TTL = 20_000;
-
-/** What to tell the person when a restore threw. A TypeError is what `fetch`
- *  rejects with in every browser when it gets no answer, from the default
- *  restore and from a hub's own alike; every other Error says its own message.
- *  `canRetry`: the strip still offers this ticket. `besideAnother`: this
- *  ticket's label, when the strip now offers a different delete. */
-function undoFailureMessage(err: unknown, canRetry: boolean, besideAnother: string | null = null): string {
-  if (err instanceof TypeError) {
-    if (canRetry) return UNDO_NOT_CONFIRMED_MESSAGE;
-    return besideAnother ? undoNotConfirmedBesideAnother(besideAnother) : UNDO_NOT_CONFIRMED_NO_RETRY_MESSAGE;
-  }
-  return err instanceof Error ? err.message : "Undo failed — please try again.";
 }
 
 export type UndoOfferOptions = {
@@ -127,12 +86,8 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
   try {
     await (opts.restore ?? postUndo)(ticket);
   } catch (err) {
-    const expired = undoTicketExpired(ticket);
-    const mine = entry?.ticket.id === ticket.id;
-    const words = undoFailureMessage(err, !expired && mine, entry && !mine ? ticket.label : null);
-    if (err instanceof TypeError) pushToast(words, { tone: "danger", ttl: UNDO_NOT_CONFIRMED_TTL });
-    else toastError(words);
-    if (expired) clear(ticket.id);
+    toastError(err instanceof Error ? err.message : "Undo failed — please try again.");
+    if (undoTicketExpired(ticket)) clear(ticket.id);
     else if (entry?.ticket.id === ticket.id) {
       entry = { ...entry, busy: false };
       emit();
