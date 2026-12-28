@@ -19,16 +19,19 @@ import { undoTicketExpired, UNDO_WINDOW_MINUTES, type UndoTicket } from "../undo
 // beside the button it names, in the strip, tied to its ticket, and goes when
 // the button goes. Where this page offers no button for that delete any more,
 // the person is told a fact about the named record in a toast, with nothing
-// to press, dismiss or reload. There is no list of notices.
+// to press, dismiss or reload. There is no list of notices. Nothing of the
+// hub's is called when an undo is unconfirmed: a re-read of its view at that
+// moment can make Next reload the page and lose the strip and unsaved work,
+// so the sentences say the page may not show the record yet.
 
 /** In the strip, beside its Undo Delete: the undo got no answer and can be tried again. */
 export const undoNotConfirmedRetry = (label: string) =>
   `The undo of ${label} wasn't confirmed. Check your connection, then press Undo Delete again.`;
 /** In the strip, in that sentence's place: the try after an unanswered one was refused. */
 export const undoNotConfirmedRefused = (label: string) =>
-  `The first try to undo ${label} may have worked. Look for ${label} where it was before trying again.`;
+  `The first try to undo ${label} may have worked, so it may already be back. This page may not show it yet.`;
 /** A toast: the undo got no answer and this page has no Undo for that delete
- *  any more. A fact, with no instruction: the view was not re-read. */
+ *  any more. A fact, with no instruction. */
 export const undoNotConfirmedFact = (label: string) =>
   `The undo of ${label} wasn't confirmed, so it may or may not be back. This page may not show it yet.`;
 
@@ -63,16 +66,6 @@ export type UndoOfferOptions = {
   restore?: (ticket: UndoTicket) => Promise<void>;
   /** Re-fetch or router.refresh() so the restored record reappears. */
   onRestored?: (ticket: UndoTicket) => void;
-  /** Re-read the view (v0.59.0). Called in one place only: when a retry that
-   *  follows an unanswered try is answered with a refusal while this is still
-   *  the strip's offer (the strip then says to look where the record was).
-   *  The server has just answered, so a re-read is safe. It is never called
-   *  when no answer came: a re-read on a dead connection (Next's
-   *  `router.refresh()`) can reload the page and lose the strip and unsaved
-   *  work. Pass the re-read `onRestored` does, without its "restored"
-   *  announcement, and never a navigation. `onRestored` is never called for
-   *  this. */
-  onUnconfirmed?: (ticket: UndoTicket) => void;
 };
 
 export type UndoOffer = {
@@ -92,16 +85,6 @@ const inflight = new Set<string>();
 const listeners = new Set<() => void>();
 /** The fact toast last pushed for a ticket id, so there is one per id at a time. */
 const factToasts = new Map<string, number>();
-
-/** A retry was refused and the strip says to look where the record was: let
- *  the hub re-read its view. Called from nowhere else. */
-function tellUnconfirmed(ticket: UndoTicket, opts: UndoOfferOptions) {
-  try {
-    opts.onUnconfirmed?.(ticket);
-  } catch (err) {
-    console.error("undo: onUnconfirmed failed", err);
-  }
-}
 
 function emit() {
   snapshot = entry && { ticket: entry.ticket, busy: entry.busy, toastId: entry.toastId, unconfirmed: entry.unconfirmed };
@@ -187,12 +170,8 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
     }
     toastError(failure.err instanceof Error ? failure.err.message : "Undo failed — please try again.");
     if (entry && stillOffered) {
-      const refused = entry.unconfirmed !== undefined;
-      entry = { ...entry, busy: false, unconfirmed: refused ? "refused" : undefined };
+      entry = { ...entry, busy: false, unconfirmed: entry.unconfirmed ? "refused" : undefined };
       emit();
-      // The server has just answered and the strip now says to look where
-      // the record was: the one moment the hub's re-read is asked for.
-      if (refused) tellUnconfirmed(ticket, entry.opts);
     } else {
       clear(ticket.id, true);
       if (wasUnconfirmed) pushFact(ticket);
