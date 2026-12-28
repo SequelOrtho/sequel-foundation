@@ -105,6 +105,8 @@ function Page({ watch = true }: { watch?: boolean }) {
 
 const signOut = () => screen.getByRole("button", { name: /^sign(ing)? out…?$/i });
 const posted = () => log.filter((line) => line.startsWith("sign-out posted"));
+/** The dialog that says a pressed Sign Out was called off (v0.58.6; sign-out-refused.test.tsx has its rules). */
+const calledOffShows = () => screen.queryByRole("dialog", { name: "You are still signed in" }) !== null;
 
 /** The browser's own order when Sign Out is pressed from inside the box: the box is left, then the button is clicked. */
 function pressSignOutFromTheBox() {
@@ -188,12 +190,14 @@ describe("a save under way when Sign Out is pressed", () => {
     ["refused as signed out", () => answers[0].resolve(new Response("no", { status: 401 })), "save answered 401"],
     ["failed on the server", () => answers[0].resolve(new Response("no", { status: 500 })), "save answered 500"],
     ["lost on the way", () => answers[0].reject(new TypeError("Failed to fetch")), "save failed"],
-  ])("signs out all the same when the save is %s", async (_name, answer, line) => {
+  ])("does not sign out when the save is %s, and says so (v0.58.6)", async (_name, answer, line) => {
     render(<Page />);
     pressSignOutFromTheBox();
     await act(async () => answer());
     await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
-    expect(log).toEqual(["save sent", line, "sign-out posted to /auth/sign-out"]);
+    expect(log).toEqual(["save sent", line]);
+    expect(otherTab).not.toHaveBeenCalled();
+    expect(calledOffShows()).toBe(true);
   });
 
   it("signs out when the limit is reached and the save was never answered, and not before", async () => {
@@ -301,7 +305,7 @@ describe("a page that holds an edit it has not sent", () => {
     expect(log).toEqual(["flush called", "save sent", "sign-out posted to /auth/sign-out"]);
   });
 
-  it("signs out when the flush throws", async () => {
+  it("does not sign out when the flush throws, for its edit was not sent (v0.58.6)", async () => {
     render(
       <>
         <Page />
@@ -310,7 +314,8 @@ describe("a page that holds an edit it has not sent", () => {
     );
     fireEvent.click(signOut());
     await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
-    expect(log).toEqual(["flush called", "sign-out posted to /auth/sign-out"]);
+    expect(log).toEqual(["flush called"]);
+    expect(calledOffShows()).toBe(true);
   });
 
   it("is not asked once the page is gone", async () => {
@@ -652,24 +657,27 @@ describe("a page that becomes unsaved during the wait", () => {
     expect(asked).toEqual([false]);
   });
 
-  it("a save is answered with an error and its form takes the edit back", async () => {
+  it("a save is answered with an error and its form takes the edit back: not signed out, and the browser asks again (v0.58.6)", async () => {
     page(<Editor busyHidesIt />);
     fireEvent.click(screen.getByRole("button", { name: "Save" })); // unsaved, but hidden while its save runs
     fireEvent.click(signOut());
     expect(screen.queryByRole("dialog")).toBeNull(); // nothing unsaved at the press
     await finish(() => answers[0].resolve(new Response("no", { status: 500 })));
-    expect(posted()).toHaveLength(1);
-    expect(asked).toEqual([false]);
+    expect(posted()).toEqual([]);
+    expect(calledOffShows()).toBe(true);
+    expect(browserAsks()).toBe(true);
   });
 
-  it("a save fails while another write is still waited for", async () => {
+  it("a save fails while another write is still waited for: not signed out once that one is answered (v0.58.6)", async () => {
     page(<Editor busyHidesIt />);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     pressSignOutFromTheBox(); // a second write, from the notes box
     await act(async () => answers[0].resolve(new Response("no", { status: 500 }))); // the form is unsaved again
+    expect(calledOffShows()).toBe(false);
     await finish(() => answers[1].resolve(new Response("ok")));
-    expect(posted()).toHaveLength(1);
-    expect(asked).toEqual([false]);
+    expect(posted()).toEqual([]);
+    expect(calledOffShows()).toBe(true);
+    expect(browserAsks()).toBe(true);
   });
 
   it("the header is taken off an unsaved page during the wait: the form of its own goes unasked too", async () => {
@@ -972,7 +980,7 @@ describe("the browser's leave prompt during the wait", () => {
     expect(browserAsks()).toBe(true);
   });
 
-  it("ends when a page's flush throws", async () => {
+  it("ends with the wait when a page's flush throws, for the Sign Out is then called off (v0.58.6)", async () => {
     vi.useFakeTimers();
     const Thrower = () => (
       useEffect(
@@ -994,8 +1002,9 @@ describe("the browser's leave prompt during the wait", () => {
     fireEvent.click(signOut());
     typeOn();
     expect(browserAsks()).toBe(false);
-    await act(async () => vi.advanceTimersByTimeAsync(SETTLE + SIGN_OUT_RESUME_GRACE_MS));
-    expect(posted()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(SETTLE));
+    expect(posted()).toEqual([]);
+    expect(calledOffShows()).toBe(true);
     expect(browserAsks()).toBe(true);
   });
 

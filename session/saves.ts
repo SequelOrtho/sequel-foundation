@@ -5,7 +5,8 @@
 // with it. A save sent just before Sign Out is pressed, and handled after it,
 // was refused, and the edit went with the page. So a press of Sign Out waits,
 // for a bounded time counted from the press, until the page's saves have been
-// answered, and then signs out whatever the answers were. A Sign Out finished
+// answered, and then signs out; since v0.58.6 not when one of them was refused
+// or failed (savesFailed; SignOutForm says when). A Sign Out finished
 // by a save that landed under its question (v0.58.5) waits for no save: it
 // asks here whether any is under way (savesUnanswered), and then does not go.
 //

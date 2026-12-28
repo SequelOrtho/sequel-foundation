@@ -786,6 +786,32 @@ describe("another save is under way when the last edit is saved, or begins or fa
     await calledOff();
   });
 
+  it.each([1, 2])("one the count cannot see, answered %s microtask(s) after it began: called off all the same", async (steps) => {
+    let set!: (sending: boolean) => void;
+    function Uncounted() {
+      const [sending, setSending] = useState(false);
+      useUnsavedGuard("uncounted", sending, { saving: sending });
+      set = setSending;
+      return null;
+    }
+    render(page(<Uncounted />));
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    expect(button("Signing Out…")).toBeTruthy();
+    await pass(50);
+    const seen: string[] = [];
+    await act(async () => {
+      flushSync(() => set(true));
+      seen.push(unsavedState());
+      for (let i = 0; i < steps; i++) await null;
+      flushSync(() => set(false));
+      seen.push(unsavedState());
+    });
+    expect(seen).toEqual(["saving", "none"]); // saved, and nothing is left to see it by
+    await calledOff();
+  });
+
   it("a flush that throws has saved nothing: called off", async () => {
     const off = onBeforeSignOut(() => {
       throw new Error("the page's own fault");
@@ -903,22 +929,24 @@ describe("another save is under way when the last edit is saved, or begins or fa
     expect(posted).toEqual(["/auth/sign-out"]);
   });
 
-  it("NOT a Sign Out the person pressed: a plain press and Sign Out Anyway still go when a save is refused in the wait", async () => {
+  it("a plain press is called off too when a save is refused in its wait (v0.58.6); Sign Out Anyway still goes", async () => {
     render(page());
     await press("Save other");
     await press("Sign Out");
     await pass(1000);
     await answer(0, 409);
-    expect(posted).toEqual([]); // the quiet time is kept, as before
+    expect(question()).toBeNull(); // the quiet time is kept
     await pass(SAVE_SETTLE_MS);
-    expect(posted).toEqual(["/auth/sign-out"]);
-    await pass(SIGN_OUT_RESUME_GRACE_MS);
+    expect(question()![0]).toBe("You are still signed in");
+    await press("Back to the Page");
+    await calledOff();
     await typeAndSend();
     await press("Sign Out");
     await press("Sign Out Anyway");
     await answer(1, 409);
     await pass(SAVE_SETTLE_MS);
-    expect(posted).toEqual(["/auth/sign-out", "/auth/sign-out"]);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    expect(question()).toBeNull();
   });
 });
 
