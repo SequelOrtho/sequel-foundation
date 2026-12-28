@@ -56,6 +56,8 @@ export {
   LONGEST_SESSION_SECONDS,
   SESSION_ID_CLAIM,
   END_PERSON_WRITE_LIMIT_MS,
+  ENDED_SESSIONS_READ_LIMIT_MS,
+  EndedSessionsReadTimeout,
   SIGN_OUT_WRITE_LIMIT_MS,
   endPersonSessions,
   eraseEndedSessionsBefore,
@@ -63,6 +65,9 @@ export {
   withSecondsLeft,
 } from "./ended-sessions";
 export type { EndedSession, EndedSessionReason, EndedSessionStore, EndedSessionsCheck } from "./ended-sessions";
+// The read of the list over connections of its own (the next release). No driver here: the hub hands in its pool.
+export { ENDED_SESSIONS_READ_POOL, endedSessionsRead } from "./ended-sessions-read";
+export type { EndedSessionsPool } from "./ended-sessions-read";
 
 export const SIGN_IN_PATH = "/auth/signin";
 /** Where the sign-in button's form posts (signInStartRoute). Never moved: a page from an older release still posts here. */
