@@ -177,6 +177,32 @@ describe("offerUndo + the docked UndoStrip", () => {
     expect(screen.queryByRole("button", { name: "Undo Delete" })).toBeNull();
   });
 
+  // A later delete's Undo is on screen. The wrong version said "reload the page" with no name, which reads as being
+  // about the Undo on screen and takes that one away.
+  it("names the delete it is about, and sends nobody to a reload first, when a later delete has taken the strip", async () => {
+    vi.useFakeTimers();
+    let fail: (e: unknown) => void = () => {};
+    const restore = vi.fn(() => new Promise<void>((_ok, no) => void (fail = no)));
+    render(<ToastViewport />);
+    const first = { ...ticketIn(30 * 60_000), id: "t-first", label: "The first record" };
+    offerAndWaitOutToast(first, { restore });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    offerAndWaitOutToast({ ...ticketIn(30 * 60_000), id: "t-second", label: "The second record" });
+    await act(async () => {
+      fail(new TypeError("Failed to fetch"));
+    });
+    const said = getToasts().filter((t) => t.tone === "danger").map((t) => t.message);
+    expect(said).toEqual([
+      "The undo of The first record wasn't confirmed, and it can no longer be tried again here. Use or dismiss the Undo on screen first, then reload the page to see whether The first record was restored.",
+    ]);
+    expect(said[0].indexOf("Use or dismiss the Undo on screen first")).toBeLessThan(said[0].indexOf("reload"));
+    // The later delete's Undo is untouched.
+    expect(document.body.textContent).toContain("The second record deleted");
+    expect((screen.getByRole("button", { name: "Undo Delete" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("names no button when there is none left: the window passed while the request was out", async () => {
     vi.useFakeTimers();
     let fail: (e: unknown) => void = () => {};

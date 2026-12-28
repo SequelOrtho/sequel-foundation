@@ -40,17 +40,27 @@ export async function postUndo(ticket: Pick<UndoTicket, "id">, path: string = UN
 export const UNDO_NOT_CONFIRMED_MESSAGE =
   "The undo wasn't confirmed. Check your connection, then press Undo Delete again. If it then says the delete can't be undone, reload the page: the first try may have restored it.";
 
-/** The same, when there is no button left to press: the ticket's window has
- *  passed, or a later delete has taken the strip. */
+/** The same, when no Undo is on screen at all: the ticket's window has passed,
+ *  or the strip was never there for it. */
 export const UNDO_NOT_CONFIRMED_NO_RETRY_MESSAGE =
   "The undo wasn't confirmed, and it can no longer be tried again here. Reload the page to see whether it was restored.";
+
+/** The same, when a later delete has taken the strip: its Undo is on screen, so
+ *  the sentence names the delete it is about and never sends the person to a
+ *  reload while that other Undo is still there to lose. */
+export const undoNotConfirmedBesideAnother = (label: string) =>
+  `The undo of ${label} wasn't confirmed, and it can no longer be tried again here. Use or dismiss the Undo on screen first, then reload the page to see whether ${label} was restored.`;
 
 /** What to tell the person when a restore threw. A TypeError is what `fetch`
  *  rejects with in every browser when it gets no answer, from the default
  *  restore and from a hub's own alike; every other Error says its own message.
- *  `canRetry`: the strip still offers this ticket. */
-function undoFailureMessage(err: unknown, canRetry: boolean): string {
-  if (err instanceof TypeError) return canRetry ? UNDO_NOT_CONFIRMED_MESSAGE : UNDO_NOT_CONFIRMED_NO_RETRY_MESSAGE;
+ *  `canRetry`: the strip still offers this ticket. `besideAnother`: this
+ *  ticket's label, when the strip now offers a different delete. */
+function undoFailureMessage(err: unknown, canRetry: boolean, besideAnother: string | null = null): string {
+  if (err instanceof TypeError) {
+    if (canRetry) return UNDO_NOT_CONFIRMED_MESSAGE;
+    return besideAnother ? undoNotConfirmedBesideAnother(besideAnother) : UNDO_NOT_CONFIRMED_NO_RETRY_MESSAGE;
+  }
   return err instanceof Error ? err.message : "Undo failed — please try again.";
 }
 
@@ -112,7 +122,8 @@ export async function undoDelete(ticket: UndoTicket | undefined = entry?.ticket)
     await (opts.restore ?? postUndo)(ticket);
   } catch (err) {
     const expired = undoTicketExpired(ticket);
-    toastError(undoFailureMessage(err, !expired && entry?.ticket.id === ticket.id));
+    const mine = entry?.ticket.id === ticket.id;
+    toastError(undoFailureMessage(err, !expired && mine, entry && !mine ? ticket.label : null));
     if (expired) clear(ticket.id);
     else if (entry?.ticket.id === ticket.id) {
       entry = { ...entry, busy: false };
