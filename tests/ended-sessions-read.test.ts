@@ -144,10 +144,10 @@ describe("the list's own pool", () => {
     const slow = await read([4_000]);
     expect(slow.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", "SET LOCAL statement_timeout = 6500", SELECT, "COMMIT", "given back"]);
     expect(slow.limits).toEqual([11_000, 7_000, 7_000]);
-    // The setting that followed was slow too: set once more, and the list is asked with what is left then.
+    // The setting that followed was slow too: it is not sent a third time, and the list is asked with what is left then.
     const twice = await read([4_000, 300, 250]);
-    expect(twice.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", "SET LOCAL statement_timeout = 6500", "SET LOCAL statement_timeout = 6200", SELECT, "COMMIT", "given back"]);
-    expect(twice.limits).toEqual([11_000, 7_000, 6_700, 6_450]);
+    expect(twice.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", "SET LOCAL statement_timeout = 6500", SELECT, "COMMIT", "given back"]);
+    expect(twice.limits).toEqual([11_000, 7_000, 6_700]);
     // A quarter of a second is kept (the stated bound); a millisecond more is not.
     const quick = await read([250]);
     expect(quick.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", SELECT, "COMMIT", "given back"]);
@@ -156,10 +156,26 @@ describe("the list's own pool", () => {
     // A clock set back during BEGIN gives no more than the whole limit.
     expect((await read([-60_000])).limits).toEqual([11_000, 11_000]);
   });
+  it("round trips that are all slow never keep the list from being asked: one more setting, then the question, and the rows come back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const rows = [{ key: "session:a", endedAt: new Date(0) }];
+    for (const each of [300, 1_000, 3_000]) {
+      const { made, done, limits } = standIn(async (text) => (vi.setSystemTime(Date.now() + each), { rows: text.startsWith("SELECT") ? rows : [] }));
+      const began = Date.now();
+      expect(await endedSessionsRead(made).find(["session:a"]), String(each)).toEqual(rows);
+      expect(Date.now() - began, String(each)).toBe(4 * each); // BEGIN, one setting, the question, and the COMMIT sent as the rows are returned
+      await turn();
+      expect(done.filter((text) => text.startsWith("SET LOCAL")), String(each)).toEqual([`SET LOCAL statement_timeout = ${ENDED_SESSIONS_READ_LIMIT_MS - each + 500}`]); // exactly one more
+      expect(done.filter((text) => text.startsWith("SELECT")).length, String(each)).toBe(1);
+      expect(done.length, String(each)).toBe(5); // BEGIN, the setting, the question, COMMIT, given back
+      expect(limits, String(each)).toEqual([11_000, 11_000 - each, 11_000 - 2 * each]); // each limit from what was left when it was sent
+    }
+  });
   it("a read whose BEGIN, or the setting after it, is answered only after its ten seconds never asks the list: the connection is dropped, not given back, and it fails by the limit's name", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => void vi.useRealTimers());
-    for (const took of [[10_000], [10_300], [4_000, 6_000], [9_000, 400, 600]]) {
+    for (const took of [[10_000], [10_300], [4_000, 6_000], [9_000, 1_000], [5_000, 5_000]]) {
       const times = [...took];
       const { made, done } = standIn(async () => (vi.setSystemTime(Date.now() + (times.shift() ?? 0)), { rows: [] }));
       await expect(endedSessionsRead(made).find(["session:a"]), String(took)).rejects.toBeInstanceOf(EndedSessionsReadTimeout);
@@ -369,9 +385,11 @@ describe.skipIf(!URL)("the list's own pool, reads arriving a little apart (real 
 });
 
 describe.skipIf(!URL)("the list's own pool, a BEGIN held back on its way (real Postgres)", () => {
-  // The stated bound: the database's stop of the list's question falls no later
-  // than 751 ms after the limit. A second here: the bound, and room for this
-  // test's own look every 50 ms.
+  // The stated bound: the database's stop of the list's question is later than
+  // the limit by no more than half a second plus the round trip of the statement
+  // that last set it. Here that is the setting sent after the held BEGIN, which
+  // is answered at once. A second: the bound, and room for this test's own look
+  // every 50 ms.
   const BOUND_MS = 1_000;
   it(
     "a locked list, and BEGIN held in the client for 9 s and for 10.3 s: each check carries on at ten seconds, the first read is gone from the database within the bound, and the second never asks the list",
@@ -436,6 +454,67 @@ describe.skipIf(!URL)("the list's own pool, a BEGIN held back on its way (real P
         await holder.query("ROLLBACK").catch(() => {});
         await holder.end();
         for (const { list } of cases) await list.close();
+        await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        await admin.end();
+        vi.restoreAllMocks();
+      }
+    },
+    30_000,
+  );
+});
+
+describe.skipIf(!URL)("the list's own pool, every round trip slow (real Postgres)", () => {
+  it(
+    "each question held for 300 ms and the session on the list: it is refused in about a second, with one setting more and one question of the list",
+    async () => {
+      const admin = new pg.Client({ connectionString: URL });
+      await admin.connect();
+      const schema = `${SCHEMA}_slow`;
+      await admin.query(`
+        DROP SCHEMA IF EXISTS ${schema} CASCADE; CREATE SCHEMA ${schema};
+        CREATE TABLE ${schema}."EndedSession" ("key" TEXT PRIMARY KEY, "endedAt" TIMESTAMP(3) NOT NULL, "reason" TEXT NOT NULL);
+        INSERT INTO ${schema}."EndedSession" VALUES ('session:slow', (now() AT TIME ZONE 'UTC'), 'signed-out');
+      `);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const pool = new pg.Pool({ connectionString: URL, options: `-c search_path=${schema}`, ...ENDED_SESSIONS_READ_POOL });
+      /** Every statement the read sent, in order. */
+      const sent: string[] = [];
+      const list = endedSessionsRead(() => ({
+        on: pool.on.bind(pool) as EndedSessionsPool["on"],
+        end: () => pool.end(),
+        connect: async () => {
+          const connection = await pool.connect();
+          const query = connection.query.bind(connection) as (question: unknown) => Promise<{ rows: unknown[] }>;
+          return {
+            on: (event, listener) => connection.on(event, listener as (error: Error) => void),
+            release: (error) => connection.release(error),
+            query: async (question) => {
+              sent.push(typeof question === "string" ? question : question.text);
+              await new Promise((resolve) => setTimeout(resolve, 300));
+              return query(question);
+            },
+          };
+        },
+      }));
+      try {
+        const onUnread = vi.fn();
+        const jwt = holdSignOut(
+          { readCookie: () => undefined, endedSessions: { store: { end: async () => {}, find: list.find }, addresses: () => [], perRequest: () => ({}), onUnread } },
+          ({ token }: { token: Record<string, unknown> }) => token,
+        );
+        const began = Date.now();
+        expect(await jwt({ token: { sid: "slow", signedInAt: began - 60_000 } })).toBeNull(); // refused: the list was asked and answered
+        const waited = Date.now() - began;
+        expect(waited).toBeGreaterThanOrEqual(850); // three held round trips
+        expect(waited).toBeLessThan(2_000);
+        expect(sent.slice(0, 3).map((text) => text.replace(/\d+/, "N"))).toEqual(["BEGIN; SET LOCAL statement_timeout = N", "SET LOCAL statement_timeout = N", expect.stringMatching(/^SELECT /)]);
+        expect(sent.filter((text) => text.startsWith("SELECT")).length).toBe(1);
+        expect(sent.filter((text) => text.startsWith("SET LOCAL")).length).toBe(1);
+        expect(onUnread).not.toHaveBeenCalled();
+        expect(errors.mock.calls.map((call: unknown[]) => call.join(" ")).filter((line: string) => line.includes("could not be read"))).toEqual([]);
+      } finally {
+        await new Promise((resolve) => setTimeout(resolve, 400)); // the held COMMIT, so the pool closes with nothing under way
+        await list.close();
         await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
         await admin.end();
         vi.restoreAllMocks();

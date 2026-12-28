@@ -13,29 +13,34 @@
 // question of the hub waiting for a connection. Here an unanswered read holds
 // one of these connections and nothing else. Its time is counted on this
 // machine's clock from when the read was asked, and what is left is worked out
-// again after the wait for a connection and after every round trip that comes
-// before the list's question:
+// again after the wait for a connection and after each round trip that comes
+// before the list's question (BEGIN, and at most one more, below):
 //  - a read with nothing left asks nothing more and fails as
 //    EndedSessionsReadTimeout: one that only then gets its connection gives it
-//    back unused, and one whose BEGIN (or a later setting) was answered only
-//    then drops its connection, which has an open transaction. So the list's
-//    question is never sent after the limit;
+//    back unused, and one whose BEGIN (or the one setting after it) was
+//    answered only then drops its connection, which has an open transaction.
+//    So the list's question is never sent after the limit;
+//  - a read with anything left always asks the list. Slow round trips, however
+//    many in a row, cost it one more statement and never the question;
 //  - the database stops the list's question (`SET LOCAL statement_timeout`,
 //    inside the read's own transaction, set to what was left plus half a
 //    second: a pooler in between passes that on, where a setting given at
 //    connection may be refused). The database counts it from when the question
-//    starts there, so the setting is stale by its own round trip. When that
-//    round trip took more than STALE_STOP_MS (a quarter of a second), it is set
-//    again with what is left then, and again, until one took no longer or
-//    nothing is left. So the stop falls no later than three quarters of a
-//    second after the limit (half a second, plus a quarter, plus the
-//    millisecond of rounding up), plus the time the question took to reach the
-//    database, which this cannot see and does not count. Without the stop a
-//    read waiting on a locked table stays in the database after its connection
-//    is dropped;
+//    starts there, so the setting is stale by its own round trip. It is sent
+//    with BEGIN; when that round trip took more than STALE_STOP_MS (a quarter
+//    of a second) it is set once more with what is left then, and never a
+//    third time. So the stop is later than the limit by no more than half a
+//    second, plus the round trip of the statement that last set it, plus the
+//    millisecond of rounding up, plus the time the question took to reach the
+//    database. That round trip is a quarter of a second at most when BEGIN's
+//    was; when the setting was sent again it is that second statement's, which
+//    has no limit of its own here but what was left of the read. The
+//    question's way to the database is not seen from here and not counted.
+//    Without the stop a read waiting on a locked table stays in the database
+//    after its connection is dropped;
 //  - the driver drops a connection whose question is a second past the read's
-//    own limit (a `query_timeout` on each question, of what is left when it is
-//    sent plus a second; the pool's own is the most it can be), so one the
+//    own limit (a `query_timeout` on each question, of what was left when it
+//    was sent plus a second; the pool's own is the most it can be), so one the
 //    database never answers on is not kept;
 //  - the wait for a connection ends half a second after the limit.
 // All are later than the limit, so the check's own EndedSessionsReadTimeout is
@@ -80,7 +85,7 @@ export type EndedSessionsPool = {
 /** How long after a read's own limit the database stops its question, and the driver gives up on it. */
 const STOP_AFTER_LIMIT_MS = 500;
 const DROP_AFTER_LIMIT_MS = 1_000;
-/** The longest round trip after which the stop it set is kept: longer, and the stop is set again with what is left. */
+/** The longest round trip of BEGIN after which the stop it set is kept: longer, and the stop is set once more with what is left. */
 const STALE_STOP_MS = 250;
 // Nothing in either but a number worked out here. BEGIN and its stop are one round trip.
 const stop = (leftMs: number) => `SET LOCAL statement_timeout = ${Math.ceil(leftMs) + STOP_AFTER_LIMIT_MS}`;
@@ -122,15 +127,17 @@ export function endedSessionsRead(makePool: () => EndedSessionsPool) {
         throw new EndedSessionsReadTimeout();
       }
       try {
-        // BEGIN with the database's stop, then the stop again for as long as the round trip that set it was slow.
-        for (let setting = begin(left); ; setting = stop(left)) {
-          const sent = Date.now();
-          await connection.query({ text: setting, query_timeout: Math.ceil(left) + DROP_AFTER_LIMIT_MS });
-          const now = Date.now();
-          left = leftAt(asked, now);
-          if (!(left > 0)) throw new EndedSessionsReadTimeout(); // the list is not asked; dropped below
-          if (now - sent <= STALE_STOP_MS) break;
+        // BEGIN with the database's stop; then, if that round trip was slow, the stop once more with what is left.
+        const sent = Date.now();
+        await connection.query({ text: begin(left), query_timeout: Math.ceil(left) + DROP_AFTER_LIMIT_MS });
+        const answered = Date.now();
+        left = leftAt(asked, answered);
+        if (left > 0 && answered - sent > STALE_STOP_MS) {
+          await connection.query({ text: stop(left), query_timeout: Math.ceil(left) + DROP_AFTER_LIMIT_MS });
+          left = leftAt(asked, Date.now());
         }
+        if (!(left > 0)) throw new EndedSessionsReadTimeout(); // the list is not asked; dropped below
+        // Asked whenever anything is left, however slow the round trips before it were.
         const answer = await connection.query({ text: FIND, values: [[...keys]], query_timeout: Math.ceil(left) + DROP_AFTER_LIMIT_MS });
         // The rows are the answer; the connection goes back once the transaction is closed, or is dropped if that fails.
         connection.query("COMMIT").then(
