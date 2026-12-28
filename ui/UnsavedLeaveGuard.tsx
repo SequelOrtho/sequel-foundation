@@ -24,11 +24,12 @@ import { DISCARD_LINK_ATTR } from "./unsaved-guard";
 // session left to save with). A link marked as answering with an
 // attachment (NAV_PROGRESS_OFF, v0.60.2) is left to the browser too, as a
 // download is: when an attachment comes, the page stays and the edits with it.
-// If the answer is anything but an attachment (a sign-in page, an error page, a
-// JSON error, a file shown in the tab), the page unloads; what asks then is the
-// browser's own question, only where the editor also registers useUnsavedGuard,
-// and it asks at the press, whether or not a file comes. A link to a place on
-// the same page (the skip link) is followed without a new history entry.
+// Where the editor also registers useUnsavedGuard, the answer opens in a new
+// tab while edits are unsaved (v0.60.3), so the page stays whatever comes. Where
+// it does not, an answer that is anything but an attachment (a sign-in page, an
+// error page, a JSON error, a file shown in the tab) unloads the page with no
+// question. A link to a place on the same page (the skip link) is followed
+// without a new history entry.
 //
 // Back: while there are unsaved edits, and only then, the page has a second
 // history entry for itself, so one press of Back lands on the first, still on
