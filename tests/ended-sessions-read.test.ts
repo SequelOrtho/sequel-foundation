@@ -156,7 +156,7 @@ describe("the list's own pool", () => {
     // A clock set back during BEGIN gives no more than the whole limit.
     expect((await read([-60_000])).limits).toEqual([11_000, 11_000]);
   });
-  it("round trips that are all slow never keep the list from being asked: one more setting, then the question, and the rows come back", async () => {
+  it("round trips that are all slow (0.3 s, 1 s and 3 s each) do not keep the list from being asked: one more setting, then the question, and the rows come back", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => void vi.useRealTimers());
     const rows = [{ key: "session:a", endedAt: new Date(0) }];

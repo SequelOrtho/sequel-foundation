@@ -20,8 +20,11 @@
 //    back unused, and one whose BEGIN (or the one setting after it) was
 //    answered only then drops its connection, which has an open transaction.
 //    So the list's question is never sent after the limit;
-//  - a read with anything left always asks the list. Slow round trips, however
-//    many in a row, cost it one more statement and never the question;
+//  - a read with anything left always asks the list. While anything is left,
+//    slow round trips cost it at most one more statement, never the question.
+//    That statement's time comes out of the ten seconds, so round trips of
+//    several seconds each can still end with the list unasked (5 s and 5 s) or
+//    answered too late;
 //  - the database stops the list's question (`SET LOCAL statement_timeout`,
 //    inside the read's own transaction, set to what was left plus half a
 //    second: a pooler in between passes that on, where a setting given at
@@ -47,8 +50,10 @@
 // what a silent list is logged as.
 //
 // Not counted: the time a question takes to reach the database (above); and a
-// clock set back while a round trip is under way, which reads as a round trip
-// that took no time (a clock set back never gives more than the whole limit).
+// clock set back while the read waits for its connection or while a round trip
+// is under way, which reads as a wait or a round trip that took no time (a
+// clock set back never gives more than the whole limit, but the database's
+// stop is then later than the bound above by as long as that time was).
 //
 // On a platform that freezes the server once it has answered, the driver's drop
 // and the wait's end are timers of the server's and may not run until it runs
