@@ -394,6 +394,73 @@ describe("an Undo whose request got no answer", () => {
     expect(said()).toBe("");
   });
 
+  it("F1: no answer and then a refusal re-reads the view through onUnconfirmed, once, never through onRestored; not on the first unanswered try", async () => {
+    vi.useFakeTimers();
+    const onUnconfirmed = vi.fn();
+    const onRestored = vi.fn();
+    const restore = vi.fn().mockRejectedValueOnce(dropped()).mockRejectedValue(new Error("This delete can't be undone."));
+    render(<ToastViewport />);
+    const alpha = alphaIn();
+    offerAndWaitOutToast(alpha, { restore, onUnconfirmed, onRestored });
+    await press(inStrip("Undo Delete"));
+    expect(said()).toBe(S1("Alpha"));
+    expect(onUnconfirmed).not.toHaveBeenCalled();
+    await press(inStrip("Undo Delete"));
+    expect(said()).toBe(S1B("Alpha"));
+    expect(onUnconfirmed).toHaveBeenCalledTimes(1);
+    expect(onUnconfirmed).toHaveBeenCalledWith(alpha);
+    expect(onRestored).not.toHaveBeenCalled();
+  });
+
+  it("F1: a displaced unconfirmed offer's fact toast calls that offer's onUnconfirmed, and one that throws breaks nothing", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const ofAlpha = vi.fn(() => {
+      throw new Error("re-read failed");
+    });
+    const ofBeta = vi.fn();
+    render(<ToastViewport />);
+    const alpha = alphaIn();
+    offerAndWaitOutToast(alpha, { restore: vi.fn().mockRejectedValue(dropped()), onUnconfirmed: ofAlpha });
+    await press(inStrip("Undo Delete"));
+    expect(said()).toBe(S1("Alpha"));
+    offerAndWaitOutToast(betaIn(), { onUnconfirmed: ofBeta });
+    expect(ofAlpha).toHaveBeenCalledTimes(1);
+    expect(ofAlpha).toHaveBeenCalledWith(alpha);
+    expect(ofBeta).not.toHaveBeenCalled();
+    expect(strip()!.textContent).toContain("Beta deleted.");
+    expect(inStrip("Undo Delete")!.disabled).toBe(false);
+  });
+
+  for (const outcome of ["gets no answer", "is refused"] as const) {
+    it(`F3: a fact toast goes while a new try for its ticket runs with no offer, and is back once when that try ${outcome}`, async () => {
+      vi.useFakeTimers();
+      let answer: { ok: (r: Response) => void; fail: (err: unknown) => void } | null = null;
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(dropped())
+        .mockImplementation(() => new Promise<Response>((ok, fail) => (answer = { ok, fail })));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<ToastViewport />);
+      const alpha = alphaIn();
+      await act(async () => {
+        await undoDelete(alpha);
+      });
+      expect(messages()).toEqual([S2("Alpha")]);
+      let second: Promise<void> = Promise.resolve();
+      await act(async () => {
+        second = undoDelete(alpha);
+      });
+      expect(messages()).toEqual([]);
+      await act(async () => {
+        if (outcome === "is refused") answer!.ok(new Response(JSON.stringify({ error: "This delete can't be undone." }), { status: 400 }));
+        else answer!.fail(dropped());
+        await second;
+      });
+      expect(messages()).toEqual(outcome === "is refused" ? ["This delete can't be undone.", S2("Alpha")] : [S2("Alpha")]);
+    });
+  }
+
   it("T10, T11, T14: undoDelete(ticket) with no offer is a toast; no offer is held meanwhile; offering the same id again takes the toast away", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(dropped()));
