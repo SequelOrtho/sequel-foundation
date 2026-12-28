@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endedByRows, personKey, sessionKey } from "../session/ended-sessions";
 import {
   END_PERSON_WRITE_LIMIT_MS,
+  ENDED_SESSIONS_READ_LIMIT_MS,
   ERASE_ENDED_SESSIONS_AFTER_SECONDS,
+  EndedSessionsReadTimeout,
   LONGEST_SESSION_SECONDS,
   SESSION_ENDED_PARAM,
   SIGNED_OUT_AT_COOKIE,
@@ -25,6 +27,10 @@ import {
 // round, an answer kept between requests, a failed read that signs people out or
 // fills the log, a slow read taken for a failed one, an old session refused by
 // the release, and any change at all in a hub that wires none of it.
+// Since v0.60.0 the list is given ten seconds: the wrong versions are a
+// read with no limit (a page waits for as long as the table does not answer), a
+// shorter limit, a limit that remembers the list was silent, a late answer or
+// failure heard twice, and a hub that is never told the list was not read.
 
 const T = Date.UTC(2026, 11, 25, 15, 0, 0);
 const MINUTE = 60_000;
@@ -432,6 +438,180 @@ describe("a list that can't be read", () => {
     const { jwt } = hub(memory(), { addresses: () => { throw new Error("x"); } });
     expect(await jwt({ token: { ...token, signedInAt: start } })).not.toBeNull();
     expect(lines()).toHaveLength(2);
+  });
+});
+
+describe("a list that does not answer", () => {
+  const SILENT = "[session] ended sessions could not be read (EndedSessionsReadTimeout); not checked, people carry on";
+  const fakeTheTimers = () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(start);
+  };
+  /** Real turns of the event loop (setImmediate is not faked), until the list has been asked `times` times. */
+  const asked = async (store: { find: { mock: { calls: unknown[] } } }, times = 1) => {
+    for (let turn = 0; turn < 200 && store.find.mock.calls.length < times; turn++) await new Promise((resolve) => setImmediate(resolve));
+    expect(store.find.mock.calls.length).toBe(times);
+  };
+  const never = () => new Promise<never>(() => {});
+
+  it("is given ten seconds, and then the person carries on with the session as it is, an ended one too, and it is logged by name", async () => {
+    expect(ENDED_SESSIONS_READ_LIMIT_MS).toBe(10_000);
+    const store = memory();
+    const { signIn, jwt, next } = hub(store);
+    const token = await signIn({ email: "pat@example.test", role: "Admin", sub: "s" });
+    await recordSignOut(store)({ token });
+    fakeTheTimers();
+    store.find.mockImplementation(never);
+    next();
+    let answer: Claims | null | undefined;
+    const waiting = jwt({ token }).then((given) => (answer = given));
+    await asked(store);
+    await vi.advanceTimersByTimeAsync(ENDED_SESSIONS_READ_LIMIT_MS - 1);
+    expect(answer).toBeUndefined();
+    expect(lines()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await waiting;
+    expect(answer).toEqual(token); // not null: the library would delete the cookie
+    expect(lines()).toEqual([SILENT]);
+    expect(lines().join()).not.toMatch(/pat@|session:/);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(new EndedSessionsReadTimeout().name).toBe("EndedSessionsReadTimeout");
+    expect(new EndedSessionsReadTimeout().message).not.toMatch(/pat@|session:|person:/);
+  });
+  it("an answer a moment inside the limit is acted on, and leaves no timer and no line", async () => {
+    const store = memory();
+    const { signIn, jwt, next } = hub(store);
+    const token = await signIn();
+    await recordSignOut(store)({ token });
+    fakeTheTimers();
+    store.find.mockImplementationOnce((keys) => new Promise((resolve) => setTimeout(() => resolve(keys.flatMap((k) => store.rows.get(k) ?? [])), ENDED_SESSIONS_READ_LIMIT_MS - 1)));
+    next();
+    const waiting = jwt({ token });
+    await asked(store);
+    await vi.advanceTimersByTimeAsync(ENDED_SESSIONS_READ_LIMIT_MS - 1);
+    expect(await waiting).toBeNull();
+    expect(lines()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("one request waits once however often it asks, and the next request asks again: nothing remembers the silence", async () => {
+    const store = memory();
+    const { signIn, jwt, next } = hub(store);
+    const token = await signIn();
+    await recordSignOut(store)({ token });
+    fakeTheTimers();
+    store.find.mockImplementationOnce(never);
+    next();
+    const three = Promise.all([jwt({ token }), jwt({ token }), jwt({ token })]);
+    await asked(store);
+    await vi.advanceTimersByTimeAsync(ENDED_SESSIONS_READ_LIMIT_MS);
+    expect(await three).toEqual([token, token, token]);
+    expect(await jwt({ token })).toEqual(token); // the same request, later: no second wait
+    expect(store.find).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual([SILENT]);
+    next(); // the list answers again, and the very next request is refused
+    expect(await jwt({ token })).toBeNull();
+    expect(store.find).toHaveBeenCalledTimes(2);
+  });
+  it("what the read answers or fails with after the limit is dropped: nothing is unhandled, and nothing is logged twice", async () => {
+    for (const late of ["fails", "answers"] as const) {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime((start += 2 * MINUTE));
+      errors.mockClear();
+      const store = memory();
+      const { signIn, jwt, next } = hub(store);
+      const token = await signIn();
+      await recordSignOut(store)({ token });
+      fakeTheTimers();
+      let settle = () => {};
+      store.find.mockImplementationOnce(
+        (keys) => new Promise((resolve, reject) => (settle = () => (late === "fails" ? reject(new Error("late")) : resolve(keys.flatMap((k) => store.rows.get(k) ?? []))))),
+      );
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        next();
+        const waiting = jwt({ token });
+        await asked(store);
+        await vi.advanceTimersByTimeAsync(ENDED_SESSIONS_READ_LIMIT_MS);
+        expect(await waiting).toEqual(token);
+        settle();
+        for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+        expect(await jwt({ token })).toEqual(token); // the request's answer stands
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(lines()).toEqual([SILENT]);
+      } finally {
+        process.off("unhandledRejection", unhandled);
+      }
+    }
+  });
+});
+
+describe("telling the hub that the list was not read", () => {
+  const token = () => ({ email: "pat@example.test", sid: "a", signedInAt: start });
+  it("each asking let through without the list's answer says so: a failed read, a silent one, and addresses that throw", async () => {
+    const onUnread = vi.fn();
+    const failing = hub({ ...memory(), find: async () => Promise.reject(new Error("down")) }, { onUnread });
+    expect(await failing.jwt({ token: token() })).not.toBeNull();
+    expect(onUnread).toHaveBeenCalledTimes(1);
+    expect(await failing.jwt({ token: token() })).not.toBeNull(); // answered from the request's own read, and still said
+    expect(onUnread).toHaveBeenCalledTimes(2);
+    expect(onUnread.mock.calls).toEqual([[], []]); // no error, no address, no key handed over
+
+    const throwing = hub(memory(), { onUnread, addresses: () => { throw new Error("x"); } });
+    expect(await throwing.jwt({ token: token() })).not.toBeNull();
+    expect(onUnread).toHaveBeenCalledTimes(3);
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(start);
+    const store = memory();
+    store.find.mockImplementation(() => new Promise<never>(() => {}));
+    const silent = hub(store, { onUnread });
+    const waiting = silent.jwt({ token: token() });
+    for (let turn = 0; turn < 200 && !store.find.mock.calls.length; turn++) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(ENDED_SESSIONS_READ_LIMIT_MS - 1);
+    expect(onUnread).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await waiting).not.toBeNull();
+    expect(onUnread).toHaveBeenCalledTimes(4);
+  });
+  it("is silent when the list answered, whatever it answered, when there was nothing to ask, on a sign-in and in the proxy's set-up", async () => {
+    const onUnread = vi.fn();
+    const store = memory();
+    const { signIn, jwt, next } = hub(store, { onUnread });
+    const session = await signIn();
+    expect(await jwt({ token: session })).toEqual(session);
+    await recordSignOut(store)({ token: session });
+    next();
+    expect(await jwt({ token: session })).toBeNull();
+    const nothingToAsk = hub(memory(), { onUnread, addresses: () => [] });
+    expect(await nothingToAsk.jwt({ token: { signedInAt: start } })).not.toBeNull();
+    expect(await holdSignOut({ readCookie: () => undefined, endedSessions: "proxy" }, ({ token: t }: Args) => t)({ token: session })).toEqual(session);
+    expect(onUnread).not.toHaveBeenCalled();
+  });
+  it("a hub's onUnread that throws signs nobody out, and is logged by its kind only", async () => {
+    const onUnread = vi.fn(() => { throw Object.assign(new Error("pat@example.test"), { name: "HubError" }); });
+    const { jwt } = hub({ ...memory(), find: async () => Promise.reject(Object.assign(new Error("down"), { name: "Down" })) }, { onUnread });
+    const session = token();
+    expect(await jwt({ token: session })).toEqual(session);
+    expect(lines()).toHaveLength(2);
+    expect(lines()[0]).toMatch(/^\[session\] ended sessions could not be read \(Down\); not checked, people carry on/); // the count of earlier tests' lines may follow
+    expect(lines()[1]).toBe("[session] a hub's onUnread failed (HubError); the person carries on");
+  });
+  it("an async onUnread that rejects is heard: the session is answered, one line, and nothing is unhandled", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const onUnread = vi.fn(async () => Promise.reject(Object.assign(new Error("pat@example.test"), { name: "HubError" }))) as unknown as () => void;
+      const { jwt } = hub({ ...memory(), find: async () => Promise.reject(Object.assign(new Error("down"), { name: "Down" })) }, { onUnread });
+      const session = token();
+      expect(await jwt({ token: session })).toEqual(session);
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(lines().filter((line: string) => line.includes("onUnread failed"))).toEqual(["[session] a hub's onUnread failed (HubError); the person carries on"]);
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 });
 

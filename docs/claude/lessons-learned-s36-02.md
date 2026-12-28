@@ -1,0 +1,5 @@
+# Lessons learned (Dec 2026, the top bar and Next's Link: v0.58.2) (lessons-learned-s36-02)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, the top bar and Next's Link: v0.58.2)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **A start needs its end in every sequel.** The first head started the bar and left it crawling for the fail-safe's 15 seconds when a pending navigation was replaced by one to the page already shown (independent review): the route never changes, so nothing ended it. A transition that leaves nowhere now ends a bar the hook started, never one a hub started beside its own fetch, until a push or replace to another page has followed the hub's start (the bar is then counted as that navigation's); and "another page" is told the way the router tells it (the query's spelling and a closing slash aside).

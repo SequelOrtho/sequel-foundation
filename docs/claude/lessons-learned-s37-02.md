@@ -1,0 +1,5 @@
+# Lessons learned (Dec 2026, Sign Out waits for a save: v0.58.3) (lessons-learned-s37-02)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, Sign Out waits for a save: v0.58.3)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **The press is held; the rule is that it still signs out** (engineering choices, not owner rulings). Five seconds at most from the press, a busy button, then the sign-out whatever the save answered (since v0.58.6 a refusal calls it off). A tab closed, reloaded or sent elsewhere during the wait sends the sign-out as it goes; without that, every one of those left the session open (Chromium, seven cases, before and after). Staying on the page when a save is refused was not taken: it leaves a person signed in who pressed Sign Out (the owner has since ruled otherwise, v0.58.6 below).

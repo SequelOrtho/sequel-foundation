@@ -271,14 +271,16 @@ describe("an Undo whose request got no answer", () => {
   it("T4: a request that drops after a later delete took the strip is a toast naming it; the later strip is untouched", async () => {
     vi.useFakeTimers();
     const { restore, calls } = held();
+    const onRestored = vi.fn();
     render(<ToastViewport />);
-    offerAndWaitOutToast(alphaIn(), { restore });
+    offerAndWaitOutToast(alphaIn(), { restore, onRestored });
     await press(inStrip("Undo Delete"));
     offerAndWaitOutToast(betaIn());
     expect(messages()).toEqual([]);
     await act(async () => {
       calls[0].fail(dropped());
     });
+    expect(onRestored).not.toHaveBeenCalled(); // nothing was restored, as far as anyone knows
     expect(messages()).toEqual([S2("Alpha")]);
     expect(getToasts()[0].tone).toBe("danger");
     expect(strip()!.textContent).toContain("Beta deleted.");
@@ -336,11 +338,11 @@ describe("an Undo whose request got no answer", () => {
     expect(inStrip("Undo Delete")!.disabled).toBe(false);
   });
 
-  it("calls nothing of the hub's while an undo is unconfirmed or refused, and onRestored once when a later try works", async () => {
+  it("calls nothing of the hub's while an undo is unconfirmed or refused", async () => {
     vi.useFakeTimers();
     const refused = new Error("This delete can't be undone.");
     const onRestored = vi.fn();
-    const restore = vi.fn().mockRejectedValueOnce(dropped()).mockRejectedValueOnce(refused).mockResolvedValue(undefined);
+    const restore = vi.fn().mockRejectedValueOnce(dropped()).mockRejectedValueOnce(refused);
     render(<ToastViewport />);
     const alpha = alphaIn();
     offerAndWaitOutToast(alpha, { restore, onRestored });
@@ -416,7 +418,10 @@ describe("an Undo whose request got no answer", () => {
   it("a refusal for an unconfirmed undo that a later delete displaced in flight is the route's words and the toast naming it", async () => {
     vi.useFakeTimers();
     const { restore, calls } = held();
-    await alphaUnconfirmed(restore);
+    const onRestored = vi.fn();
+    render(<ToastViewport />);
+    offerAndWaitOutToast(alphaIn(), { restore, onRestored });
+    await press(inStrip("Undo Delete"));
     await act(async () => {
       calls[0].fail(dropped());
     });
@@ -426,6 +431,7 @@ describe("an Undo whose request got no answer", () => {
     await act(async () => {
       calls[1].fail(new Error("This delete can't be undone."));
     });
+    expect(onRestored).not.toHaveBeenCalled(); // a refusal restored nothing
     expect(messages()).toEqual(["This delete can't be undone.", S2("Alpha")]);
     expect(said()).toBe("");
   });

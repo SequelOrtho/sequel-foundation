@@ -11,8 +11,11 @@
 // 3. The hub's server code reads the list whenever it asks who is signed in,
 //    once per request, with no cache between requests. The proxy never does.
 // 4. A list that can't be read ends nobody's session: people carry on, and it is
-//    logged. A slow list is waited for. (Owner's ruling; a named exception to
-//    "an outage never widens access", for this list only.)
+//    logged. (Owner's ruling; a named exception to "an outage never widens
+//    access", for this list only.) A list that has not answered within
+//    ENDED_SESSIONS_READ_LIMIT_MS counts as one that can't be read
+//    (v0.60.0; DESIGN-CONVENTIONS §4 has the owner's words). Until then a slow
+//    list is waited for.
 // 5. A session lives seven days from its sign-in, however busy, so the list can
 //    forget a row after 31.
 //
@@ -160,29 +163,94 @@ export type EndedSessionsCheck = {
    * times in one request reads the list once. On Next: `() => headers()`.
    */
   perRequest: () => object | Promise<object>;
+  /**
+   * Called each time a session is let through WITHOUT the list having answered:
+   * the read failed, or ran past ENDED_SESSIONS_READ_LIMIT_MS, or `addresses`
+   * threw. Once for every asking, also one answered from the request's own
+   * earlier read, and in the asking's own async context. Never when the list
+   * answered. For a hub that must not carry on in one place (a route that makes
+   * something meant to outlive the session): note it here, and refuse there.
+   * What it throws, or rejects with when it is async, is logged and changes
+   * nothing; it is not waited for.
+   */
+  onUnread?: () => void;
 };
 
+/**
+ * How long one request waits for the list (v0.60.0). Past it the list
+ * counts as not read: the person carries on and it is logged, as for a read that
+ * failed. Ten seconds, so that a database waking from idle is still waited for.
+ * One number for every hub; each request waits its own, and nothing remembers
+ * that the last read ran out.
+ */
+export const ENDED_SESSIONS_READ_LIMIT_MS = 10_000;
+
+/** The list did not answer within the limit. Its name is what the log line shows; it carries no address and no key. */
+export class EndedSessionsReadTimeout extends Error {
+  constructor() {
+    super(`the list of ended sessions did not answer in ${ENDED_SESSIONS_READ_LIMIT_MS} ms`);
+    this.name = "EndedSessionsReadTimeout";
+  }
+}
+
+/**
+ * The read's answer, or EndedSessionsReadTimeout once the limit has passed. The
+ * read is not stopped: it is still with the hub's store, and whatever it answers
+ * or fails with later is dropped here (the race keeps listening, so a late
+ * failure is never unhandled).
+ */
+function withinReadLimit<T>(read: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new EndedSessionsReadTimeout()), ENDED_SESSIONS_READ_LIMIT_MS);
+  });
+  return Promise.race([read, limit]).finally(() => clearTimeout(timer));
+}
+
+/** `unread`: the session is let through without the list's answer. */
+type Answer = { ended: boolean; unread: boolean };
+const NOT_READ: Answer = { ended: false, unread: true };
+
 /** Reads the list for a hub's `jwt` callback. Never throws: Auth.js would end the session. */
-export function endedSessionsReader({ store, addresses, perRequest }: EndedSessionsCheck): (token: Claims) => Promise<boolean> {
-  const requests = new WeakMap<object, Map<string, Promise<boolean>>>();
+export function endedSessionsReader({ store, addresses, perRequest, onUnread }: EndedSessionsCheck): (token: Claims) => Promise<boolean> {
+  const requests = new WeakMap<object, Map<string, Promise<Answer>>>();
   return async (token) => {
+    const { ended, unread } = await judge(token);
+    if (unread && onUnread) {
+      const failed = (error: unknown) => console.error(`[session] a hub's onUnread failed (${errorKind(error)}); the person carries on`);
+      try {
+        // An async one that rejects is heard too: unheard, it would stop the process.
+        const told: unknown = (onUnread as () => unknown)();
+        if (typeof (told as PromiseLike<unknown> | null)?.then === "function") Promise.resolve(told).catch(failed);
+      } catch (error) {
+        failed(error);
+      }
+    }
+    return ended;
+  };
+
+  async function judge(token: Claims): Promise<Answer> {
     try {
       const key = sessionKey(token);
       const people = addresses(token).flat().map(personKey).filter((k) => k !== null);
       const session = { key, people, signedInAt: token.signedInAt as number };
       const keys = [...new Set(key ? [key, ...people] : people)];
-      if (!keys.length) return false;
-      // Waited for however long it takes: a database waking up is slow, not down.
-      // A failed read is an answer too, so one request reports it once.
-      const read = () =>
-        (async () => endedByRows(session, await store.find(keys)))().catch((error: unknown) => {
-          reportUnread(error);
-          return false;
-        });
+      if (!keys.length) return { ended: false, unread: false };
+      // Waited for up to the limit: a database waking up is slow, not down. A
+      // failed read, and one past the limit, is an answer too, so one request
+      // reports it once and waits once.
+      const read = (): Promise<Answer> =>
+        withinReadLimit((async () => endedByRows(session, await store.find(keys)))()).then(
+          (ended) => ({ ended, unread: false }),
+          (error: unknown) => {
+            reportUnread(error);
+            return NOT_READ;
+          },
+        );
 
       const request = await requestOf(perRequest);
       if (!request) return await read();
-      const answers = requests.get(request) ?? new Map<string, Promise<boolean>>();
+      const answers = requests.get(request) ?? new Map<string, Promise<Answer>>();
       requests.set(request, answers);
       const asked = JSON.stringify([session.signedInAt, ...keys]);
       const answer = answers.get(asked) ?? read();
@@ -190,9 +258,9 @@ export function endedSessionsReader({ store, addresses, perRequest }: EndedSessi
       return await answer;
     } catch (error) {
       reportUnread(error); // the hub's `addresses` threw
-      return false;
+      return NOT_READ;
     }
-  };
+  }
 }
 
 /** Null where there is no request to remember an answer on: the list is then read every time. */
@@ -211,7 +279,7 @@ async function requestOf(perRequest: EndedSessionsCheck["perRequest"]): Promise<
 /**
  * How long Sign Out waits for its row to be written, both tries together. A
  * database that never answers must not keep a person from signing out. The
- * writes are limited; the read on each request is waited for.
+ * read on each request has a limit of its own (ENDED_SESSIONS_READ_LIMIT_MS).
  */
 export const SIGN_OUT_WRITE_LIMIT_MS = 4_000;
 

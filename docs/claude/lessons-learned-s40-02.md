@@ -1,0 +1,5 @@
+# Lessons learned (Dec 2026, six small follow-ups: v0.58.7) (lessons-learned-s40-02)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, six small follow-ups: v0.58.7)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+Six session follow-ups logged 2026-12-17 to 2026-12-26. **Each is an engineering choice, not an owner ruling; none was put to the owner.** DESIGN-CONVENTIONS and the code's comments say what each does: `<Callout announce>` (opt-in), Ask the Hub's error line in `text-ryg-red-text`, the toast's close mark and action label, the leave guard's link listener in a layout effect, `aria-describedby` on `MultiSelectFilter`'s button, `allowNextUnload` on the `ui` barrel. Not verified: a screen reader, a real browser, a hub's suite against it. This file was slimmed again first (the script's header has the command); it has little room left.
