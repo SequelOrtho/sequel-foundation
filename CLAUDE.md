@@ -537,5 +537,5 @@ Seven session follow-ups logged 2026-12-17 to 2026-12-26. **Each is an engineeri
 
 - **A test with `act()` cannot see a gap between a commit and its passive effects.** `act()` runs them at once; a browser runs them a task later. The gap showed only with a root rendered without `act()` and a click sent from a layout effect of the same commit.
 - **Dim the ground, not the ink.** Lowering a white mark's opacity on hover fails first on the lightest fill; darkening the ground passes on all.
-- **"No answer" is not "failed".** A rejected `fetch` is a `TypeError` in every browser, and the request may have arrived.
+- **"No answer" is not "failed".** A rejected `fetch` is a `TypeError` in every browser, and the request may have arrived. The same fault was recorded this week on two hubs (told to this session by the coordinating session, 2026-12-28; not read in their code here): the Zilretta Order Hub's Undo of a Remove whose answer is lost says it failed, and the Missed Punch Hub's Undo toast reads "Failed to fetch". Where they use this package's Undo they take the sentence at their next pin.
 - **"Announce it" belongs to the call site.** Only the page knows whether a box is the result of a press, so the prop is opt-in.
