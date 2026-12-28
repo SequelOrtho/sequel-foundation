@@ -147,13 +147,53 @@ describe("offerUndo + the docked UndoStrip", () => {
       fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
     });
     expect(getToasts().map((t) => [t.tone, t.message])).toEqual([
-      ["danger", "The undo wasn't confirmed. Check your connection, then reload the page to see whether it was restored."],
+      ["danger", "The undo wasn't confirmed. Check your connection, then press Undo Delete again. If it then says the delete can't be undone, reload the page: the first try may have restored it."],
     ]);
     expect(document.body.textContent).not.toContain("Failed to fetch");
     // The strip stays, and its button can be pressed again.
     const again = screen.getByRole("button", { name: "Undo Delete" }) as HTMLButtonElement;
     expect(again.disabled).toBe(false);
     expect(again.getAttribute("aria-busy")).not.toBe("true");
+  });
+
+  // The offer is held in the open page only. The wrong version told the person to reload first, which takes the
+  // button away with the delete's 30 minutes still open.
+  it("sends the person to the button that is still there, never to a reload first; a second press restores", async () => {
+    vi.useFakeTimers();
+    const restore = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(undefined);
+    render(<ToastViewport />);
+    offerAndWaitOutToast(ticketIn(30 * 60_000), { restore });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    const said = getToasts().find((t) => t.tone === "danger")!.message;
+    expect(said.indexOf("press Undo Delete again")).toBeGreaterThan(-1);
+    expect(said.indexOf("press Undo Delete again")).toBeLessThan(said.indexOf("reload"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(getToasts().some((t) => t.message.endsWith("restored"))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Undo Delete" })).toBeNull();
+  });
+
+  it("names no button when there is none left: the window passed while the request was out", async () => {
+    vi.useFakeTimers();
+    let fail: (e: unknown) => void = () => {};
+    const restore = vi.fn(() => new Promise<void>((_ok, no) => void (fail = no)));
+    render(<ToastViewport />);
+    offerAndWaitOutToast(ticketIn(60_000), { restore });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Undo Delete" }));
+    });
+    await act(async () => {
+      vi.setSystemTime(Date.now() + 61_000);
+      fail(new TypeError("Failed to fetch"));
+    });
+    expect(getToasts().filter((t) => t.tone === "danger").map((t) => t.message)).toEqual([
+      "The undo wasn't confirmed, and it can no longer be tried again here. Reload the page to see whether it was restored.",
+    ]);
+    expect(screen.queryByRole("button", { name: "Undo Delete" })).toBeNull();
   });
 
   it("still says the fallback sentence when a restore throws something that is not an Error", async () => {
