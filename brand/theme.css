@@ -365,6 +365,18 @@
   }
 }
 
+/* Focus arriving inside a held Save row moves nothing (ui/FloatingSaveBar,
+ * v0.60.1). While the row is held the root's scroll-padding-bottom is the
+ * row's height + 8px, and the row's own buttons sit inside that padding: a
+ * browser asked to bring one into view (Tab to Save, a script's focus())
+ * scrolled the page, by up to half a window, though the row goes wherever the
+ * page does. A negative scroll margin takes the padding back off for what is
+ * in the row. The row is never taller than a quarter of the window, so a
+ * quarter of the window + 8px is always enough. :where() adds no specificity. */
+:where([data-floating="true"] *) {
+  scroll-margin-bottom: calc(-25vh - 8px);
+}
+
 /* No-JS fallback: with scripts disabled nothing stamps data-theme, so follow
  * the OS for the base ground only (full dark styling needs the attribute). */
 @media (prefers-color-scheme: dark) {

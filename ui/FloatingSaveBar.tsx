@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { NOTICE_ROOM_VAR, currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+import { NOTICE_ROOM_VAR, clearFocusOfFloatingSave, currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
 
 // The Save row follows you while there is something to save (DESIGN-CONVENTIONS
 // §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
@@ -22,6 +22,14 @@ import { NOTICE_ROOM_VAR, currentNoticeRoom, floatingSaveBarClasses, floatingSav
 // it shows a top line and a shadow, sets the root's scroll-padding to its
 // height + 8px (a focused control is never left under it, WCAG 2.4.11) and
 // sets `--seq-floating-save-h`, which lifts BackToTop and the toast stack.
+//
+// The scroll-padding only works when the browser itself scrolls a control
+// into view. Since v0.60.1 the bar also scrolls the page, while held, so that
+// what has the focus is clear of it: the control it has just come to stand
+// over (a first change, a refused save), the messages the control's
+// aria-describedby names, and the caret's line in a control taller than the
+// room (`clearFocusOfFloatingSave`). A hub writes no code for it. Focus
+// arriving on a button inside the held row moves nothing (brand/theme.css).
 //
 // While a notice stays at the foot of the window (a session's last-hour line) it
 // rides on that notice's top edge instead: an inline
@@ -156,6 +164,63 @@ export function FloatingSaveBar({
     io.observe(el);
     return () => io.disconnect(); // `stuck` stands until the next observer speaks: a notice that comes or grows is no gap in it
   }, [floating, notice]);
+
+  // While held: what has the focus is never left under the row (v0.60.1). The
+  // scroll-padding above covers a control the browser scrolls into view; this
+  // covers the rest: the control the row has just come to stand over, the
+  // messages its aria-describedby names, and the caret's line in a control
+  // taller than the room. It runs when the row becomes held, when the row or
+  // the box it follows changes size, and when the focus or the caret moves.
+  // There is no scroll listener: where the person scrolls the page to is left
+  // alone. (Declared before the effect below so that the ResizeObserver made
+  // last is still the one that follows the bar's height.) While a pointer is pressed nothing moves (the page would slide from
+  // under the press and the click would land elsewhere); a move that was due
+  // is made once the press ends.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!held || !el) return;
+    let pressed = false;
+    let due = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const clear = () => {
+      if (pressed) due = true;
+      else clearFocusOfFloatingSave(el);
+    };
+    const down = () => {
+      pressed = true;
+    };
+    const up = () => {
+      pressed = false;
+      if (!due) return;
+      due = false;
+      timer = setTimeout(() => clearFocusOfFloatingSave(el), 0); // after the click the press ends with
+    };
+    // A press that turns into a scroll (a finger dragging the page) ends here: the page is the person's to move.
+    const cancel = () => {
+      pressed = false;
+      due = false;
+    };
+    clear();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(clear);
+    ro?.observe(el);
+    if (el.parentElement) ro?.observe(el.parentElement);
+    document.addEventListener("focusin", clear);
+    document.addEventListener("selectionchange", clear);
+    document.addEventListener("input", clear);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", cancel, true);
+    return () => {
+      ro?.disconnect();
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener("focusin", clear);
+      document.removeEventListener("selectionchange", clear);
+      document.removeEventListener("input", clear);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", cancel, true);
+    };
+  }, [held]);
 
   // While held: the root's scroll-padding and --seq-floating-save-h follow the
   // bar's height (the registry keeps the tallest bar on the page).

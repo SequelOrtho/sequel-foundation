@@ -96,7 +96,7 @@ const STALE_STOP_MS = 250;
 // Nothing in either but a number worked out here. BEGIN and its stop are one round trip.
 const stop = (leftMs: number) => `SET LOCAL statement_timeout = ${Math.ceil(leftMs) + STOP_AFTER_LIMIT_MS}`;
 const begin = (leftMs: number) => `BEGIN; ${stop(leftMs)}`;
-/** What is left of a read's limit at `now`. A clock set back counts as no wait, never as more time. */
+/** What is left of a read's limit at `now`. A clock set back shortens the counted wait, to none at most, so it never gives more than the whole limit. */
 const leftAt = (asked: number, now: number) => ENDED_SESSIONS_READ_LIMIT_MS - Math.max(0, now - asked);
 // Exact keys, never a pattern match. The column holds UTC without a zone: said
 // so here, or the driver would read it in the machine's own zone.
