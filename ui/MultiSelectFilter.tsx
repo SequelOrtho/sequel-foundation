@@ -24,6 +24,7 @@ export function MultiSelectFilter({
   value,
   onChange,
   className = "",
+  "aria-describedby": describedBy,
 }: {
   /** Accessible name, e.g. "Filter by type". */
   label: string;
@@ -35,6 +36,9 @@ export function MultiSelectFilter({
   value: string[];
   onChange: (next: string[]) => void;
   className?: string;
+  /** The id of text that describes the control, put on its button (v0.58.7):
+   *  a form that uses the picker as a field ties its error line or hint to it. */
+  "aria-describedby"?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -93,6 +97,7 @@ export function MultiSelectFilter({
         aria-label={`${label}: ${summary}`}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
+        aria-describedby={describedBy}
         onClick={() => (open ? close() : setOpen(true))}
         className={`${inputClasses("w-full")} flex items-center justify-between gap-2 text-left`}
         title={value.length > 1 ? value.map((id) => options.find((o) => o.id === id)?.label ?? id).join(", ") : undefined}

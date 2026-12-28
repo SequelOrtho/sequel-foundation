@@ -89,4 +89,29 @@ describe("MultiSelectFilter", () => {
     fireEvent.blur(box, { relatedTarget: screen.getByRole("button", { name: "Elsewhere" }) });
     expect(screen.queryByRole("group", { name: "Filter by type" })).toBeNull();
   });
+  // v0.58.7. A form that uses the picker as a field had nothing to tie its
+  // error line to: the button took no aria-describedby.
+  it("passes aria-describedby on to its button, open and closed, and has none without it", () => {
+    render(
+      <>
+        <MultiSelectFilter
+          label="Linked teams"
+          allLabel="No teams"
+          noun="teams"
+          options={types}
+          value={[]}
+          onChange={() => {}}
+          aria-describedby="teams-error"
+        />
+        <p id="teams-error">Pick at least one team.</p>
+        <Harness />
+      </>,
+    );
+    const described = screen.getByRole("button", { name: /^Linked teams:/ });
+    expect(described.getAttribute("aria-describedby")).toBe("teams-error");
+    expect(document.getElementById(described.getAttribute("aria-describedby")!)?.textContent).toBe("Pick at least one team.");
+    fireEvent.click(described);
+    expect(described.getAttribute("aria-describedby")).toBe("teams-error");
+    expect(button().hasAttribute("aria-describedby")).toBe(false);
+  });
 });
