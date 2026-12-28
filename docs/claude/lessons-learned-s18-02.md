@@ -1,0 +1,7 @@
+# Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0) (lessons-learned-s18-02)
+
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+
+- **A file every session loads has a size limit, and nothing was holding it.** The Project Hub's and the Scheduler Hub's `CLAUDE.md` passed 1.2 MB each, one dated entry at a time. A scheduled task that attached eleven hubs asked for more than a session can hold before its first turn, and there was nothing to compact. `testing/claude-md` is the check (150 KB, an engineering choice) and `scripts/slim-claude-md.mjs` the cure: long entries move to `docs/claude/` word for word, one index line stays.
+
+- **A moved entry keeps its links, so the file says where they start (v0.49.1).** Entries move word for word, and their links were written from the repository root; from inside `docs/claude/` they do not resolve when clicked. Rewriting them would reword the entry, so each notes file's opening paragraph says the links are written from the repository root (independent review of the Market Expansion Hub's split). Files written by v0.49.0 are not rewritten: add the sentence by hand.
