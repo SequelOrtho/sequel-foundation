@@ -10,7 +10,7 @@
 // UnsavedLeaveGuard leaves such a link to the browser too, as it does a
 // download: the page stays only when the answer is an attachment. While an
 // editor registered with useUnsavedGuard has unsaved edits, the answer opens in
-// a new tab instead (v0.60.3, ui/unsaved-guard.ts), so the page always stays.
+// a new tab instead (v0.60.3, ui/unsaved-guard.ts), so the page stays.
 //
 // Never on a file the browser shows in the tab (an inline PDF or image): open
 // that one in a new tab with target="_blank".
