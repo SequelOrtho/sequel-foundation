@@ -336,6 +336,42 @@ describe("an Undo whose request got no answer", () => {
     expect(inStrip("Undo Delete")!.disabled).toBe(false);
   });
 
+  it("calls nothing of the hub's while an undo is unconfirmed or refused, and onRestored once when a later try works", async () => {
+    vi.useFakeTimers();
+    const refused = new Error("This delete can't be undone.");
+    const onRestored = vi.fn();
+    const restore = vi.fn().mockRejectedValueOnce(dropped()).mockRejectedValueOnce(refused).mockResolvedValue(undefined);
+    render(<ToastViewport />);
+    const alpha = alphaIn();
+    offerAndWaitOutToast(alpha, { restore, onRestored });
+    await press(inStrip("Undo Delete"));
+    expect(said()).toBe(S1("Alpha"));
+    expect(onRestored).not.toHaveBeenCalled();
+    await press(inStrip("Undo Delete"));
+    expect(said()).toBe(S1B("Alpha"));
+    expect(onRestored).not.toHaveBeenCalled();
+    // A later delete takes the strip: the fact toast for Alpha calls nothing either.
+    const beta = betaIn();
+    act(() => offerUndo(beta, { restore: vi.fn().mockResolvedValue(undefined) }));
+    expect(messages()).toContain(S2("Alpha"));
+    expect(onRestored).not.toHaveBeenCalled();
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
+
+  it("onRestored runs once when the retry after an unanswered try works", async () => {
+    vi.useFakeTimers();
+    const onRestored = vi.fn();
+    const restore = vi.fn().mockRejectedValueOnce(dropped()).mockResolvedValue(undefined);
+    render(<ToastViewport />);
+    const alpha = alphaIn();
+    offerAndWaitOutToast(alpha, { restore, onRestored });
+    await press(inStrip("Undo Delete"));
+    expect(onRestored).not.toHaveBeenCalled();
+    await press(inStrip("Undo Delete"));
+    expect(onRestored).toHaveBeenCalledTimes(1);
+    expect(onRestored).toHaveBeenCalledWith(alpha);
+  });
+
   it("T8: the sentence is not drawn while the retry is in flight, and is drawn again when that drops too", async () => {
     vi.useFakeTimers();
     const { restore, calls } = held();
