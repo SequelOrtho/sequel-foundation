@@ -26,10 +26,16 @@ const TONES: Record<ToastTone, { box: string; icon: string }> = {
 
 const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white";
 
-const ACTION_CLASS = `ml-1 whitespace-nowrap font-semibold text-white underline underline-offset-2 hover:text-white/85 rounded-sm ${RING}`;
+// The action label and the close mark are full white at rest, and under the
+// pointer their ground darkens instead of the mark dimming (v0.58.7): white at
+// 85% was 4.34:1 on the success fill, under the 4.5:1 the fills are held to.
+// White on the darkened ground is 7.4:1 or more on every fill
+// (tests/toast-contrast.test.ts computes each). Never dim the ink, and never
+// lighten the ground (white at 15% over emerald-700 leaves 4.05:1).
+const ACTION_CLASS = `ml-1 whitespace-nowrap font-semibold text-white underline underline-offset-2 hover:bg-black/20 rounded-sm ${RING}`;
 
 // 24 × 24 px target (WCAG 2.5.8) with a white ring that shows on every fill.
-const DISMISS_CLASS = `ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-white/85 hover:text-white ${RING}`;
+const DISMISS_CLASS = `ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-white hover:bg-black/20 ${RING}`;
 
 export function Toast({
   tone = "success",
