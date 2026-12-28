@@ -69,11 +69,13 @@ Owner (Mike, 2026-12-28). He was shown a list of items, each with a recommendati
   his ruling on that item.
 - A choice with no recommendation still goes to him.
 
-**What the coordinating session holds back regardless. This is the sessions' working rule, not his
-words.** These are still brought to him first, with a recommendation or without one: production
-settings and switches, secrets, production data, anything that cannot be taken back, new text sent
-to real staff, any paid run, and a recommendation that would reverse or contradict something he
-ruled earlier (he is asked to confirm it, with his earlier words beside the new answer).
+**What the sessions hold back regardless. This is the sessions' working rule, as the coordinating
+session put it to him on 2026-12-28; it is not his words.** Production settings and switches,
+secrets, production data and running his jobs are never decided by a session. He is told before
+anything that cannot be taken back, anything that sends new text to real staff, or anything that
+costs money (a paid run, service, plan or licence). A recommendation that would reverse or
+contradict something he ruled earlier is brought to him first as well: he is asked to confirm it,
+with his earlier words beside the new answer.
 
 **How it relates to the two lists above.** It widens "decide": a choice on the first list (access,
 data kept and the rest) that has a recommendation, and that the working rule does not hold back, is
@@ -101,4 +103,6 @@ ruling; it becomes a ruling only when he says so, in his words.
 
 The independent review and its record on every pull request, the review gate, each hub's own
 rulings, and who may merge. A hub whose `CLAUDE.md` gives a session more or less freedom than this
-(for example, leave to merge its own pull requests) keeps that.
+(for example, leave to merge its own pull requests) keeps that. A hub's short copy of these two rules is
+not such a difference: where it is older than this file, this file is followed. A ruling the owner
+made for that hub is kept. (That last reading is the author's, not the owner's words.)

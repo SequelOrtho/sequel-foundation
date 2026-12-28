@@ -566,5 +566,5 @@ Only a plain `<a>` whose answer is an attachment (`Content-Disposition: attachme
 
 No shipped code changed. The owner's standing rule of 2026-12-28 is in docs/WORKING-WITH-THE-OWNER.md; the `nosniff` rule is DESIGN-CONVENTIONS §4, "A browser runs only what the hub says a response is". **Engineering choices, not owner rulings.**
 
-- **The slim script had nothing left to move:** its smallest step moves entries over 500 bytes, and none it may move was left. Its own split (`splitClaudeMd` in `testing/claude-md.mjs`) was run once with `entryBytes: 450`, the same kept sections, and one more kept because its index line would have stopped short of the owner's answer.
+- **The slim script had nothing left to move:** its smallest step moves entries over 500 bytes, and none it may move was left. Its own split (`splitClaudeMd` in `testing/claude-md.mjs`) was run once with `entryBytes: 450`, the same kept sections, and one more kept because its index line would have stopped short of the owner's answer. One index line (`lessons-learned-s12-02`) was lengthened by hand, because the cut fell before "not".
 - **A test can pin a limit.** `tests/sign-out-page-went.test.ts` holds what a sign-out sent as the page went does to a newer sign-in, and says it is not wanted, so a later change has to say so.
