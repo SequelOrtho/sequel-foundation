@@ -7,10 +7,21 @@
 //   npm run check:browser -- --json  the measurements as JSON
 //   npm run check:browser -- --only=7  one scenario, by its number
 //
-// Every scenario also gates the state its measurements rest on (rows that
-// begin "state:"): a row that grew, a control that was under the row before
-// the move, what has the focus. A measurement of something that is not drawn
-// is null, and null is never inside a rule (scripts/floating-save-check-rules.mjs).
+// THIS IS THE AUTHOR'S AID, NOT THE PROOF. It runs on one headless Chromium,
+// in no CI, and is not what holds the shipped mechanism: the unit tests are
+// (tests/floating-save-clear.test.tsx, which CI runs).
+//
+// What it gates, and no more: each row's own rule; rows that begin "state:"
+// (a state a measurement rests on, where one is read); a measurement of
+// something that is missing or has no height is null, and null is never inside
+// a rule (scripts/floating-save-check-rules.mjs); a run with no gated row exits 1.
+// Known gaps (DESIGN-CONVENTIONS §3, item 8(o)): it does not gate every state a
+// scenario rests on. Five rows judge "clear of the row" without reading again,
+// at that reading, that the row is still held (1 typing on the last line, 2
+// after Tab, 12, 13 and 16(f)). "Drawn" is height only. A
+// summary drawn above a focused field and a second form's row are not checked
+// here: scenarios 3e and 16(g) were removed because each passed without
+// gating its own state.
 //
 // It bundles tests/browser/floating-save-page.tsx (the real component) with
 // Vite, compiles the real theme with the pinned Tailwind, and drives the page
@@ -356,19 +367,6 @@ const SCENARIOS = {
     record(vp, "3d message appears", "control under the row (px)", m.controlUnder, clear(m.controlUnder), "<= 0");
     record(vp, "3d message appears", "its hint and new error under the row (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
     record(vp, "3d message appears", "the field's error is drawn and named by it", m.errorDrawn, m.errorDrawn === true, "true");
-  },
-
-  // 3e. A summary drawn above pushes the focused control down under the held row.
-  async "3e pushed down"(page, vp) {
-    await makeDirty(page);
-    await focusAboveRow(page, "f13", 8);
-    await page.evaluate(() => window.check.summary(true));
-    await settle(page);
-    const m = await look(page);
-    const summary = await page.evaluate(() => Math.round(document.getElementById("summary")?.getBoundingClientRect().height ?? 0));
-    state(vp, "3e pushed down", "the summary is drawn above the fields (px tall); the row held, f13 focused", `${summary}, ${m.held}, ${m.activeId}`, summary >= 100 && m.held && m.activeId === "f13", ">= 100, true, f13");
-    record(vp, "3e pushed down", "control under the row (px)", m.controlUnder, clear(m.controlUnder), "<= 0");
-    record(vp, "3e pushed down", "its hint under the row (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
   },
 
   // 4. Focus arriving on a button inside the held row: NOT fixed in this release (DESIGN-CONVENTIONS §3, item 8(h)).
@@ -793,25 +791,6 @@ const SCENARIOS = {
     const boxSoon = await y();
     await settle(page);
     record(vp, S, "(f) a field in its own scrolling box, after Tab: under the row (px), and moved again later (px)", `${m.controlUnder}, ${(await y()) - boxSoon}`, m.activeId === "boxed" && clear(m.controlUnder) && (await y()) === boxSoon, "<= 0, 0");
-
-    // (g) Two forms with a row each: a first change in the second form, at the window's foot.
-    await placeAtFoot(page, "g4", 6);
-    await clickOn(page, "g4");
-    const g0 = await y();
-    const second = await page.evaluate(() => ({ active: document.activeElement.id, held: document.querySelector("#form2 [data-no-print]").getAttribute("data-floating") === "true", sticky: getComputedStyle(document.querySelector("#form2 [data-no-print]")).position }));
-    state(vp, S, "(g) before the change: g4 focused, the second form's row not held and not sticky (that form is clean)", `${second.active}, ${second.held}, ${second.sticky}`, second.active === "g4" && second.held === false && second.sticky !== "sticky", "g4, false, not sticky");
-    await page.keyboard.type("a");
-    await page.waitForSelector('#form2 [data-no-print][data-floating="true"]', { timeout: 5000 });
-    await settle(page);
-    const two = await page.evaluate(() => {
-      const bar = document.querySelector("#form2 [data-no-print]").getBoundingClientRect();
-      const first = document.querySelector("form [data-no-print]");
-      const hint = document.getElementById("g4-hint").getBoundingClientRect();
-      return { under: Math.round(hint.bottom - bar.top), firstHeld: first.getAttribute("data-floating") === "true", value: document.getElementById("g4").value, active: document.activeElement.id };
-    });
-    const g1 = await y();
-    await settle(page);
-    record(vp, S, "(g) two rows on one page: the second form's field hint under its row (px); what was typed; moved again later (px)", `${two.under}, ${two.value}, ${(await y()) - g1}`, two.under <= 0 && two.value === "a" && two.active === "g4" && (await y()) === g1 && g1 > g0, "<= 0, a, 0");
 
     // (h) A dialog fixed over the window's foot, inside the form: focus in it moves nothing.
     await page.evaluate(() => {

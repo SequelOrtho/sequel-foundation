@@ -17,11 +17,10 @@ const AFTER = Array.from({ length: 6 }, (_, i) => `f${i + 15}`);
 
 declare global {
   interface Window {
-    /** Driven by the check: a refused save's message under a field, a taller Save row, a summary above the fields. */
+    /** Driven by the check: a refused save's message under a field, a taller Save row. */
     check: {
       refuse(id: string): void;
       barNote(on: boolean): void;
-      summary(on: boolean): void;
       notice(px: number): void;
       /** The room between the last field's hint and the row, in px: 0, 4 or 16. */
       gap(px: 0 | 4 | 16): void;
@@ -38,22 +37,19 @@ function Page() {
   const [notes, setNotes] = useState(NOTES);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [barNote, setBarNote] = useState(false);
-  const [summary, setSummary] = useState(false);
   const [notice, setNotice] = useState(0);
   const [presses, setPresses] = useState(0);
   const [edited, setEdited] = useState(false);
   const [gap, setGap] = useState<0 | 4 | 16>(16);
   const [dialog, setDialog] = useState(false);
-  const [second, setSecond] = useState<Record<string, string>>({});
   const dirty = Object.keys(values).length > 0 || notes !== NOTES || presses > 0 || edited;
-  const refused = Object.keys(errors).length > 0 || summary;
+  const refused = Object.keys(errors).length > 0;
   window.check = {
     clicks: window.check?.clicks ?? [],
     gap: (px) => flushSync(() => setGap(px)),
     dialog: (on) => flushSync(() => setDialog(on)),
     refuse: (id) => flushSync(() => setErrors((e) => ({ ...e, [id]: "Enter a value the hub accepts." }))),
     barNote: (on) => flushSync(() => setBarNote(on)),
-    summary: (on) => flushSync(() => setSummary(on)),
     // A notice docked at the window's foot (a session's last-hour line): the row stands on it.
     notice: (px) => {
       reserveNoticeRoom(px);
@@ -72,11 +68,6 @@ function Page() {
     <main id="main" tabIndex={-1} className="mx-auto max-w-2xl p-4">
       <h1 className="py-6 text-xl font-semibold">Edit record</h1>
       <form data-unsaved={dirty || refused} onSubmit={(e) => e.preventDefault()}>
-        {summary && (
-          <div id="summary" role="alert" className="mt-4 h-32 rounded-md border border-zinc-300 p-3">
-            The hub refused the save.
-          </div>
-        )}
         {BEFORE.map(text)}
         <Field id="notes" label="Notes" hint="Hint for notes." className="mt-4">
           <textarea className={INPUT_CLASS} rows={LINES} value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -130,20 +121,7 @@ function Page() {
           )}
         </FloatingSaveBar>
       </form>
-      {/* A second form with a row of its own, as a page with several sections has. */}
-      <form id="form2" className="mt-8" onSubmit={(e) => e.preventDefault()}>
-        {Array.from({ length: 10 }, (_, i) => `g${i + 1}`).map((id) => (
-          <Field key={id} id={id} label={`Second form, field ${id}`} hint={`Hint for ${id}.`} className="mt-4">
-            <input className={INPUT_CLASS} value={second[id] ?? ""} onChange={(e) => setSecond((v) => ({ ...v, [id]: e.target.value }))} />
-          </Field>
-        ))}
-        <FloatingSaveBar active={Object.keys(second).length > 0} className="mt-4 flex flex-wrap items-center gap-3">
-          <Button id="save2" type="submit">
-            Save Section
-          </Button>
-        </FloatingSaveBar>
-      </form>
-      <p className="mt-8 h-96">After the forms.</p>
+      <p className="mt-8 h-96">After the form.</p>
       {notice > 0 && (
         <div id="notice" className="fixed inset-x-0 bottom-0 z-20 bg-zinc-200 text-sm" style={{ height: notice }}>
           Your sign-in ends soon.
