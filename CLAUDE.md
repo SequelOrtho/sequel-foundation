@@ -530,3 +530,12 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 - **When "it always happens" stops being true, look for what was cleared or switched off because of it.** One hub keeps its own leave prompt quiet for fifteen seconds from the press.
 - **A dialog that opens by itself does not open on a button** (`Dialog focusTitle`): the person may still be pressing Enter.
 - **A guard that ends a race early must also leave its reason behind.** With the note removed every test passed, because each left the page in a state still visible at the end. Test the case where only the note is left.
+
+## Lessons learned (Dec 2026, seven small follow-ups: v0.58.7)
+
+Seven session follow-ups logged 2026-12-17 to 2026-12-26. **Each is an engineering choice, not an owner ruling; none was put to the owner.** DESIGN-CONVENTIONS and the code's comments say what each does: `<Callout announce>` (opt-in), Ask the Hub's error line in `text-ryg-red-text`, Undo's sentence when its request got no answer (the one new sentence a person reads), the toast's close mark and action label, the leave guard's link listener in a layout effect, `aria-describedby` on `MultiSelectFilter`'s button, `allowNextUnload` on the `ui` barrel. Not verified: a screen reader, a real browser, a hub's suite against it. This file was slimmed again first (the script's header has the command); it has little room left.
+
+- **A test with `act()` cannot see a gap between a commit and its passive effects.** `act()` runs them at once; a browser runs them a task later. The gap showed only with a root rendered without `act()` and a click sent from a layout effect of the same commit.
+- **Dim the ground, not the ink.** Lowering a white mark's opacity on hover fails first on the lightest fill; darkening the ground passes on all.
+- **"No answer" is not "failed".** A rejected `fetch` is a `TypeError` in every browser, and the request may have arrived.
+- **"Announce it" belongs to the call site.** Only the page knows whether a box is the result of a press, so the prop is opt-in.
