@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { flushSync } from "react-dom";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_OUT_SAVE_WAIT_MS, SessionWatch, SignOutForm, onBeforeSignOut } from "../session";
@@ -285,6 +286,67 @@ describe("the answer arrives while the question is up", () => {
     await pass(SIGN_OUT_SAVE_WAIT_MS);
     expect(posted).toHaveLength(posts);
     off();
+  });
+
+  describe("an editor with nothing unsaved changes its guard while a flush is not settled yet", () => {
+    let change = () => {};
+    function Clean() {
+      const [keepsDraft, setKeepsDraft] = useState(false);
+      useUnsavedGuard("clean", false, { keepsDraft });
+      change = () => setKeepsDraft((on) => !on);
+      return null;
+    }
+    const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    async function landed(flush: () => unknown) {
+      const off = onBeforeSignOut(flush);
+      render(<><Page /><Clean /></>);
+      await typeAndSend();
+      await press("Sign Out");
+      await answer(0, 200);
+      expect(button("Signing Out…")).toBeTruthy();
+      return off;
+    }
+
+    it("the flush then settles with nothing sent: the Sign Out goes, at the end of the hold", async () => {
+      const off = await landed(() => later(40));
+      await pass(10);
+      await act(async () => change());
+      await pass(SAVE_SETTLE_MS - 11);
+      expect(posted).toEqual([]);
+      await pass(1);
+      expect(posted).toEqual(["/auth/sign-out"]);
+      off();
+    });
+
+    it("in the same step as the flush settles: the hold is kept to its end, and a save the page sends in it calls the Sign Out off", async () => {
+      const off = await landed(async () => {
+        await later(10);
+        flushSync(change);
+      });
+      await pass(60);
+      expect(posted).toEqual([]);
+      await act(async () => void fetch("/api/next", { method: "POST" }));
+      expect(button("Sign Out")).toBeTruthy();
+      await pass(SIGN_OUT_SAVE_WAIT_MS);
+      expect(posted).toEqual([]);
+      off();
+    });
+  });
+
+  it("a screen reader hears of no save when a flush has none to finish; after a press the words are as they were", async () => {
+    const said = () => button("Signing Out…").closest("form")!.querySelector('[role="status"]')!.textContent;
+    const off = onBeforeSignOut(async () => {});
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await act(async () => void answers[0](new Response("{}")));
+    expect(said()).toBe("Signing out.");
+    await pass(SAVE_SETTLE_MS + SIGN_OUT_RESUME_GRACE_MS);
+    expect(posted).toHaveLength(1);
+    off();
+    void window.fetch("/api/other", { method: "POST" });
+    await press("Sign Out");
+    expect(said()).toBe("Finishing a save, then signing out.");
   });
 
   it("the tab is closed just after the post, on a page that has turned unsaved: the page-leaving request goes too", async () => {
@@ -804,6 +866,18 @@ describe("another save is under way when the last edit is saved, or begins or fa
       await answer(1, 200);
       await pass(SAVE_SETTLE_MS);
       expect(posted).toEqual(["/auth/sign-out"]);
+    });
+
+    it("that shows and goes again under the question: still nobody", async () => {
+      render(page(<Notice />));
+      await typeAndSend();
+      await press("Sign Out");
+      await toggle();
+      await toggle();
+      expect(question()).toEqual(SAVING_OUT);
+      await answer(0, 200);
+      expect(question()).toBeNull();
+      await calledOff();
     });
 
     it("that comes up within the hold: called off at once", async () => {

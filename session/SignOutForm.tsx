@@ -233,7 +233,8 @@ export function SignOutForm({
     };
     try {
       const flushed = flush ? flushBeforeSignOut() : 0;
-      if (mounted.current) setSaving(savesInFlight() > 0);
+      // A finishing Sign Out goes over no save: what is counted then is a flush that may have sent nothing.
+      if (mounted.current) setSaving(!finishing && savesInFlight() > 0);
       // After a flush the page is given a moment to begin its save, even with none begun yet.
       if (work) await Promise.race([new Promise((quiet) => setTimeout(quiet, SAVE_SETTLE_MS)), work.whenLost]);
       else await waitForSaves(SIGN_OUT_SAVE_WAIT_MS, { held: flushed > 0 });
@@ -345,8 +346,9 @@ export function SignOutForm({
 // saved." How is decided here, not by him: this Sign Out never goes while
 // another save is under way, so there is no wait in which one could be refused
 // unseen; the question closes, and the page is there to say how it was answered.
-// Whether his words also cover a Sign Out the person pressed is on the owner's
-// list, asked 2026-12-28, not decided; that one is unchanged in this release.
+// A Sign Out the person pressed: ruled 2026-12-28, asked "should a Sign Out the
+// person pressed also be called off when a save is refused during its wait?",
+// "Yes." NOT built in this release, comes in the next one; unchanged here.
 //
 // This watches the quiet time. A save that begins, or that fails (a flush that
 // throws or rejects), is told by saves.ts and ends it at once. The promise a
@@ -363,8 +365,16 @@ function watchForWork(): { lost: () => boolean; whenLost: Promise<void>; stop: (
       news = true;
       tell();
     }),
-    // A step later: the guard calls in the middle of an editor's own update.
-    onUnsavedChange(() => queueMicrotask(() => void (lost() && tell()))),
+    // A step later: the guard calls in the middle of an editor's own update. The
+    // guard alone is asked, and its answer kept: a flush may not have settled yet,
+    // and that must not end the quiet time early.
+    onUnsavedChange(() =>
+      queueMicrotask(() => {
+        if (unsavedState() === "none" && onlySavedSince()) return;
+        news = true;
+        tell();
+      }),
+    ),
   ];
   return { lost, whenLost, stop: () => stops.forEach((stop) => stop()) };
 }
