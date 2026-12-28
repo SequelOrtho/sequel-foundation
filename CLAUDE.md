@@ -18,6 +18,7 @@ This file is the part every session loads. Its long entries live under `docs/cla
 
 - `npm test` — vitest (node env by default; component tests opt into jsdom with a `// @vitest-environment jsdom` pragma).
 - `npm run typecheck` — tsc. CI runs both plus an iCloud-conflict-copy guard; keep them green locally before pushing.
+- `npm run check:browser` — the floating Save row in headless Chromium. Local only: Playwright is not a dependency, so CI does not run it.
 
 ## Releasing
 
@@ -543,3 +544,13 @@ Six session follow-ups logged 2026-12-17 to 2026-12-26. Each is an engineering c
 ## Lessons learned (Dec 2026, an Undo that got no answer: v0.59.0)
 
 `ui/UndoDelete.tsx`: an Undo whose request got no answer says so in the strip beside Undo Delete, tied to its ticket; where the page has no button for that delete, a toast names the record and no button. No list of notices. DESIGN-CONVENTIONS §3 "Deletes can be undone for 30 minutes" has the rule, the three sentences and the limits. **An engineering choice, not an owner ruling;** the words are under the owner's standing approval of wording and were not shown to him. Not verified: a real browser, a screen reader, a hub's suite against it.
+
+## Lessons learned (Dec 2026, the focus kept clear of the Save row: v0.60.1)
+
+DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8: the rule and its limits. **Engineering choices, not owner rulings.**
+
+- **Scroll-padding acts only when the browser scrolls,** so while held the bar scrolls the page itself, at three moments only.
+- **An observer is a scroll listener too.** The IntersectionObserver reports a scroll, and the page fought one. A move needs a cause that is not the person's scrolling.
+- **A press runs from its first down to its click; on touch `pointerup` comes before `mousedown`.** A page moved in between loses the click.
+- **A focusin is not always a focus that moved:** the window getting its focus back sends one to the same element.
+- **Not fixed:** focus on a button inside the held row can move the page (item 8(h)).
