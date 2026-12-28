@@ -557,6 +557,7 @@ DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8: the rule an
 
 ## Lessons learned (Dec 2026, the top bar and file links: v0.60.2)
 
-Only a plain `<a>` whose answer is an attachment (`Content-Disposition: attachment`) carries `{...NAV_PROGRESS_OFF}`, never `download`; never a file shown in the tab, a `<Link>` or a link to a page (DESIGN-CONVENTIONS "Navigation shows pending state too"). **An engineering choice, not an owner ruling.**
+Only a plain `<a>` whose answer is an attachment (`Content-Disposition: attachment`) carries `{...NAV_PROGRESS_OFF}`, never `download`; never a file shown in the tab, a `<Link>` or a link to a page (DESIGN-CONVENTIONS "Navigation shows pending state too"). Since v0.60.3 `ExportBar` has no `download` and `SessionWatch` counts a marked click. **An engineering choice, not an owner ruling.**
 
 - **A constant a server component spreads lives outside `"use client"`** (`ui/nav-progress-off.ts`): from a client module the spread adds nothing.
+- **The browser asks "Leave site?" before it sends the request,** so nobody knows yet whether a file comes: while edits are unsaved the answer opens in a new tab (v0.60.3).

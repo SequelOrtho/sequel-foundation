@@ -97,12 +97,15 @@ describe("a link without the mark is as it was", () => {
 });
 
 describe("where the mark is", () => {
-  it("ExportBar's Excel link carries it, beside the download attribute it already had", () => {
+  it("ExportBar's Excel link carries it, and no download attribute", () => {
     const { container } = render(<ExportBar xlsxHref="/api/export/list" />);
     const link = container.querySelector("a")!;
     expect(link.getAttribute("data-nav-progress")).toBe("off");
-    // As before this release: SessionWatch counts a click on a[download] as activity.
-    expect(link.hasAttribute("download")).toBe(true);
+    // Changed on purpose in v0.60.3 (v0.60.2 kept it): with it, a refused export saved the sign-in page as the file.
+    expect(link.hasAttribute("download")).toBe(false);
+    // The rest of the link is as it was.
+    expect(link.getAttribute("href")).toBe("/api/export/list");
+    expect(link.textContent).toBe("⬇ Download .xlsx");
   });
 
   it("the constant's file is not a client module, so a server component can spread it", () => {

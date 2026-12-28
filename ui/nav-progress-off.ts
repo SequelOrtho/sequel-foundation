@@ -8,14 +8,21 @@
 //   <a href="/api/export/list" {...NAV_PROGRESS_OFF}>Download Excel</a>
 //
 // UnsavedLeaveGuard leaves such a link to the browser too, as it does a
-// download: the page stays only when the answer is an attachment.
+// download: the page stays only when the answer is an attachment. While an
+// editor registered with useUnsavedGuard has unsaved edits, the answer opens in
+// a new tab instead (v0.60.3, ui/unsaved-guard.ts), so the page stays, unless
+// a handler stops the click.
 //
 // Never on a file the browser shows in the tab (an inline PDF or image): open
 // that one in a new tab with target="_blank".
-// Never on a <Link> or on a link to a page: it does not stop the bar there, and it does turn off the unsaved-edits question.
+// Never put the marker on a <Link> (it does not stop the bar there) or on a
+// plain link to a page (it takes away the bar that page needs); on either it
+// turns off the unsaved-edits question.
 //
 // Never put `download` on the link for this: a refused download then saves the
 // page the person was sent to (the sign-in page) as if it were the file.
+// SessionWatch counts a click on a marked link as activity, as it does one on
+// an <a download> (v0.60.3).
 //
 // No "use client" here, on purpose: a server component can spread this object.
 // From a client module it would get a reference, and the spread would add nothing.

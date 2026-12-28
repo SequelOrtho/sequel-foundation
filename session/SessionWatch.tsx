@@ -6,6 +6,7 @@ import { buttonClasses } from "../ui/Button";
 import { SIGN_OUT_LEAVE_MS, announceSignOut, isSigningOutHere, onSessionMessage } from "./channel";
 import { clearUnreadBadge } from "../ui/UnreadBadge";
 import { clearRememberedViews } from "../ui/remembered-view";
+import { NAV_PROGRESS_ATTR, NAV_PROGRESS_OFF } from "../ui/nav-progress-off";
 import { DISCARD_LINK_ATTR, allowNextUnload, losesUnsavedChanges } from "../ui/unsaved-guard";
 import {
   DEFAULT_WARN_BEFORE_SECONDS,
@@ -72,6 +73,8 @@ export const authjsSessionCheck: SessionCheck = async (res) => {
 };
 
 const RECHECK_MS = 60_000;
+// The links whose click counts as activity: the attributes are the anchor's own.
+const FILE_LINK = `a[download], a[${NAV_PROGRESS_ATTR}="${NAV_PROGRESS_OFF[NAV_PROGRESS_ATTR]}"]`;
 // How long Stay Signed In waits for an answer before treating it as failed.
 const STAY_TIMEOUT_MS = 10_000;
 /** The longest delay setTimeout honours (2^31 − 1 ms). */
@@ -296,10 +299,11 @@ export function SessionWatch({
       if (e.key === LAST_ACTIVE_KEY) schedule();
     };
     window.addEventListener("storage", onStorage);
-    // A download link (ExportBar's <a download>) goes through the proxy but
-    // leaves no fetch entry, so its click is counted here.
+    // A download link goes through the proxy but leaves no fetch entry, so its
+    // click is counted here: an <a download>, or a link marked as answering
+    // with an attachment (NAV_PROGRESS_OFF; ExportBar's, since v0.60.3).
     const onClick = (e: MouseEvent) => {
-      const a = (e.target as Element | null)?.closest?.("a[download]") as HTMLAnchorElement | null;
+      const a = (e.target as Element | null)?.closest?.(FILE_LINK) as HTMLAnchorElement | null;
       if (!a) return;
       try {
         if (new URL(a.href, window.location.href).origin === window.location.origin) seen(Date.now());

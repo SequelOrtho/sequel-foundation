@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_OUT_LEAVE_MS, announceSignOut, isSigningOutHere, onSessionMessage, resetSigningOutForTests } from "../session/channel";
 import { SessionEndWarning } from "../session/SessionEndWarning";
 import { SessionWatch, authjsSessionCheck } from "../session/SessionWatch";
+import { ExportBar } from "../ui/ExportBar";
+import { NAV_PROGRESS_OFF } from "../ui/nav-progress-off";
 import { resetUnsavedGuard, useUnsavedGuard } from "../ui/unsaved-guard";
 import { LAST_ACTIVE_KEY } from "../session/expiry";
 import { LAST_HOUR_MS, SESSION_END_KEY, currentEnd, endStage, noteAnswer, notePageSeconds, onEndReading, resetSessionEndForTests, sessionEndText, untilNextStage } from "../session/session-end";
@@ -436,6 +438,41 @@ describe("the watch on the session", () => {
     await act(async () => void fireEvent.click(screen.getByText("Ours")));
     expect(box("Your session is about to end")).toBeNull();
     document.removeEventListener("click", stay);
+  });
+
+  // Each case is a real click nine minutes in, with the warning up: activity closes it and starts the ten minutes
+  // again; anything else leaves it, and the session is over a minute later.
+  it.each([
+    ["an <a download>", <a key="l" download href="/export.csv">File</a>, true],
+    ["a link marked as answering with an attachment (v0.60.3)", <a key="l" {...NAV_PROGRESS_OFF} href="/export.csv">File</a>, true],
+    ["something inside a marked link", <a key="l" {...NAV_PROGRESS_OFF} href="/export.csv"><b>File</b></a>, true],
+    ["ExportBar's Excel link", <ExportBar key="l" xlsxHref="/export.csv" xlsxLabel="File" />, true],
+    ["a marked link to another site", <a key="l" {...NAV_PROGRESS_OFF} href="https://elsewhere.example/export.csv">File</a>, false],
+    ["a link with no mark", <a key="l" href="/export.csv">File</a>, false],
+    ["a link marked with another value", <a key="l" data-nav-progress="on" href="/export.csv">File</a>, false],
+    ["a link marked OFF", <a key="l" data-nav-progress="OFF" href="/export.csv">File</a>, false],
+    ["a link with an empty mark", <a key="l" data-nav-progress="" href="/export.csv">File</a>, false],
+    ["an unmarked link inside a marked box", <div key="l" {...NAV_PROGRESS_OFF}><a href="/export.csv">File</a></div>, false],
+  ])("a click on %s: activity is as listed", async (_name, link, counts) => {
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    render(
+      <>
+        {link}
+        <SessionWatch idleTimeoutSeconds={600} />
+      </>,
+    );
+    await pass(9 * MINUTE);
+    const loaded = localStorage.getItem(LAST_ACTIVE_KEY);
+    const stay = (e: Event) => e.preventDefault(); // jsdom does not navigate
+    document.addEventListener("click", stay);
+    await act(async () => void fireEvent.click(screen.getByText(/File/)));
+    document.removeEventListener("click", stay);
+    expect(box("Your session is about to end") === null).toBe(counts);
+    expect(localStorage.getItem(LAST_ACTIVE_KEY)).toBe(counts ? String(Date.now()) : loaded);
+    expect(asked).not.toHaveBeenCalled(); // the click's own request is the only one: nothing is sent for it
+    await pass(MINUTE + 100);
+    expect(box("You’ve been signed out") === null).toBe(counts);
   });
 
   it("a request reported late, older than one already counted, does not move the countdown back", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { NAV_PROGRESS_ATTR, NAV_PROGRESS_OFF } from "./nav-progress-off";
 
 // Global "unsaved changes" guard. Any surface with dirty local draft state calls
 // useUnsavedGuard(key, dirty); while at least one key is dirty, a single
@@ -56,9 +57,33 @@ function beforeUnload(e: BeforeUnloadEvent) {
   e.returnValue = "";
 }
 
+// A file link (NAV_PROGRESS_OFF) pressed while something is unsaved opens its
+// answer in a new tab, for that one press (v0.60.3). In this tab the browser
+// asks "Leave site?" before it sends the request, a good file included, and
+// nobody can know then whether a file will come: standing down instead would
+// lose the edits whenever the answer is a page (seen in Chromium). In a new tab
+// a file is saved and Chromium closes the tab; a refusal shows there, and this
+// page keeps its edits. Heard last, on the window: a press some handler took
+// is left to it. Nothing unsaved: nothing changes.
+function openFileBeside(e: MouseEvent) {
+  if (dirtyKeys.size === 0 || e.defaultPrevented) return;
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+  if (!a || a.getAttribute(NAV_PROGRESS_ATTR) !== NAV_PROGRESS_OFF[NAV_PROGRESS_ATTR]) return;
+  if (a.hasAttribute("download") || (a.target && a.target !== "_self")) return;
+  const before = a.getAttribute("target");
+  a.setAttribute("target", "_blank");
+  // The browser reads the target as soon as the click has been heard; then the link is as it was.
+  setTimeout(() => {
+    if (before === null) a.removeAttribute("target");
+    else a.setAttribute("target", before);
+  }, 0);
+}
+
 function ensureInstalled() {
   if (installed || typeof window === "undefined") return;
   window.addEventListener("beforeunload", beforeUnload);
+  window.addEventListener("click", openFileBeside);
   installed = true;
 }
 
