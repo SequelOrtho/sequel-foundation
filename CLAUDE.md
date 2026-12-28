@@ -554,3 +554,9 @@ DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8: the rule an
 - **A press runs from its first down to its click; on touch `pointerup` comes before `mousedown`.** A page moved in between loses the click.
 - **A focusin is not always a focus that moved:** the window getting its focus back sends one to the same element.
 - **Not fixed:** focus on a button inside the held row can move the page (item 8(h)).
+
+## Lessons learned (Dec 2026, the top bar and file links: v0.60.2)
+
+A plain `<a>` that answers with a file carries `{...NAV_PROGRESS_OFF}`, never `download` (DESIGN-CONVENTIONS "Navigation shows pending state too"). **An engineering choice, not an owner ruling.**
+
+- **A constant a server component spreads lives outside `"use client"`** (`ui/nav-progress-off.ts`): from a client module the spread adds nothing.

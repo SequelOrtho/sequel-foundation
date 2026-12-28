@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { NAV_PROGRESS_ATTR, NAV_PROGRESS_OFF } from "./nav-progress-off";
 
 // Module-level navigation-progress store (same shape as ui/toast/store.ts):
 // plain imperative functions so any code — the global click listener in
@@ -120,6 +121,8 @@ export type NavClickInfo = {
   targetAttr: string | null;
   /** Whether the anchor carries a download attribute. */
   hasDownload: boolean;
+  /** The anchor's data-nav-progress attribute, if any: "off" (NAV_PROGRESS_OFF) says it answers with a file. */
+  navProgressAttr?: string | null;
   button: number;
   metaKey: boolean;
   ctrlKey: boolean;
@@ -169,6 +172,8 @@ export function clickStartsNavigation(info: NavClickInfo): boolean {
     return false;
   }
   if (info.hasDownload) return false;
+  // Marked as answering with a file: no page change follows to end the bar.
+  if (info.navProgressAttr === NAV_PROGRESS_OFF[NAV_PROGRESS_ATTR]) return false;
   if (info.targetAttr && info.targetAttr !== "_self") return false;
   if (!info.href) return false;
   let current: URL;

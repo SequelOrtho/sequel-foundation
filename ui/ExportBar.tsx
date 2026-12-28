@@ -1,6 +1,7 @@
 "use client";
 
 import { buttonClasses } from "./Button";
+import { NAV_PROGRESS_OFF } from "./nav-progress-off";
 
 // Export controls for read-only views: print/save-as-PDF (the shared
 // @media print stylesheet in brand/theme.css hides the chrome) and an optional
@@ -20,6 +21,7 @@ export function ExportBar({ xlsxHref, xlsxLabel }: { xlsxHref?: string; xlsxLabe
         <a
           href={xlsxHref}
           download
+          {...NAV_PROGRESS_OFF}
           className={buttonClasses({ variant: "outline", size: "sm" })}
         >
           <span aria-hidden>⬇</span> {xlsxLabel ?? "Download .xlsx"}
