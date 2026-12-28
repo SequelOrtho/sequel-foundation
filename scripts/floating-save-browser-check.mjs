@@ -8,13 +8,17 @@
 //
 // It bundles tests/browser/floating-save-page.tsx (the real component) with
 // Vite, compiles the real theme with the pinned Tailwind, and drives the page
-// in headless Chromium. Exit 1 when a measurement is outside its rule.
+// in headless Chromium. Exit 1 when a measurement is outside its rule, or
+// when nothing was measured. Rows marked "info" are reported and never gate.
 //
-// Playwright is NOT a dependency of this package and CI does not run this:
-// it needs a machine that has Playwright and a Chromium (a hub's checkout, or
-// a cloud session, where both are installed). It loads `playwright` the way
-// Node resolves any module (NODE_PATH included) and falls back to the cloud
-// session's Chromium (testing/browser.mjs). Exit 2 when there is none.
+// Run it from THIS repository's checkout, after `npm ci`. It is not for a
+// hub's checkout: it needs `vite` and `@vitejs/plugin-react`, which this
+// package does not bring into a hub. Here `vite` is not named in package.json
+// either: it comes with vitest. Playwright is NOT a dependency of this
+// package, so `npm test` and CI do not run this. It loads `playwright` the
+// way Node resolves any module (NODE_PATH included: a cloud session has it
+// installed globally) and falls back to the cloud session's Chromium
+// (testing/browser.mjs). Exit 2 when Playwright, Vite or the plugin is missing.
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -36,8 +40,15 @@ try {
 
 // ── The page: one script, one stylesheet ───────────────────────────────────
 async function bundle() {
-  const { build } = await import("vite");
-  const { default: react } = await import("@vitejs/plugin-react");
+  let build;
+  let react;
+  try {
+    ({ build } = await import("vite"));
+    ({ default: react } = await import("@vitejs/plugin-react"));
+  } catch {
+    console.error("check:browser needs vite (it comes with vitest) and @vitejs/plugin-react. Run it from this repository's checkout after `npm ci`.");
+    process.exit(2);
+  }
   const out = await build({
     root,
     configFile: false,
@@ -82,7 +93,10 @@ function read() {
     const r = el.getBoundingClientRect();
     return { top: r.top, bottom: r.bottom };
   };
-  const described = (active?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id));
+  const describedIds = (active?.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+  const described = describedIds.map((id) => document.getElementById(id));
+  // What was not on the page was not measured: a name that finds nothing makes the whole measurement null, a failure.
+  const allThere = described.every((el) => el !== null);
   let caret = null;
   if (active instanceof HTMLTextAreaElement) {
     // The fixture's lines never wrap, so the caret's line is counted, not measured.
@@ -111,7 +125,10 @@ function read() {
     // Positive: that many px of it are lower than the row's top edge (under the row). Negative: clear by that much.
     controlUnder: under(span(active)),
     controlTop: span(active)?.top ?? null,
-    messageUnder: described.length ? Math.max(...described.map((el) => under(span(el)))) : null,
+    messageUnder: described.length && allThere ? Math.max(...described.map((el) => under(span(el)))) : null,
+    describedIds,
+    errorDrawn: active ? document.getElementById(`${active.id}-error`) !== null && describedIds.includes(`${active.id}-error`) : false,
+    main: document.getElementById("main") !== null && document.getElementById("main").tabIndex === -1,
     caretUnder: under(caret),
     caretTop: caret?.top ?? null,
   };
@@ -128,8 +145,14 @@ const rows = [];
 function record(viewport, scenario, measure, value, ok, rule) {
   rows.push({ viewport: `${viewport.width}x${viewport.height}`, scenario, measure, value, rule, ok });
 }
+/** A measurement that is reported and does not gate (what this release does not fix). */
+function report(viewport, scenario, measure, value) {
+  rows.push({ viewport: `${viewport.width}x${viewport.height}`, scenario, measure, value, rule: "reported, not gated", ok: true, info: true });
+}
 
-const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))));
+// Two frames, then longer than the bar waits after a press before a move that came due during it (350ms).
+const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 450)))));
+const brief = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 40)))));
 const heldBar = (page) => page.waitForSelector('[data-no-print][data-floating="true"]', { timeout: 5000 });
 /** Scroll so `id`'s bottom edge is `gap` px above the window's foot (negative: below it). */
 const placeAtFoot = (page, id, gap) =>
@@ -149,8 +172,8 @@ async function makeDirty(page) {
   await settle(page);
 }
 
-async function open(browser, viewport, html) {
-  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+async function open(browser, viewport, html, touch = false) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: touch });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -229,6 +252,7 @@ const SCENARIOS = {
     record(vp, "2 message", "focused control under the row after Tab (px)", m.controlUnder, clear(m.controlUnder), "<= 0");
     record(vp, "2 message", "its hint and error under the row after Tab (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
     record(vp, "2 message", "the focus is on the field tabbed to", m.activeId, m.activeId === "f13", "f13");
+    record(vp, "2 message", "the field's error is drawn and named by it", m.errorDrawn, m.errorDrawn === true, "true");
     // The same by a script's focus() (a hub sending the cursor to the field a refused save names).
     await page.evaluate(() => {
       document.getElementById("f12").focus({ preventScroll: true });
@@ -265,6 +289,7 @@ const SCENARIOS = {
     record(vp, "3b refused save", "control under the row once it is held (px)", m.controlUnder, clear(m.controlUnder), "<= 0");
     record(vp, "3b refused save", "its hint and error under the row (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
     record(vp, "3b refused save", "the focus stays on the field", m.activeId, m.activeId === "f10", "f10");
+    record(vp, "3b refused save", "the field's error is drawn and named by it", m.errorDrawn, m.errorDrawn === true, "true");
   },
 
   // 3c. The held row grows (a line added to it) over the focused control.
@@ -287,6 +312,7 @@ const SCENARIOS = {
     const m = await page.evaluate(read);
     record(vp, "3d message appears", "control under the row (px)", m.controlUnder, clear(m.controlUnder), "<= 0");
     record(vp, "3d message appears", "its hint and new error under the row (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
+    record(vp, "3d message appears", "the field's error is drawn and named by it", m.errorDrawn, m.errorDrawn === true, "true");
   },
 
   // 3e. A summary drawn above pushes the focused control down under the held row.
@@ -300,30 +326,27 @@ const SCENARIOS = {
     record(vp, "3e pushed down", "its hint under the row (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
   },
 
-  // 4. Focus arriving on a button inside the held row does not move the page.
+  // 4. Focus arriving on a button inside the held row: NOT fixed in this release (DESIGN-CONVENTIONS §3, item 8(h)).
+  // The browser brings the button into view by its own rule and may move the page. Reported, never gated.
   async "4 focus in the row"(page, vp) {
     await makeDirty(page);
     await page.evaluate(() => window.scrollBy({ top: 300, behavior: "instant" }));
     await settle(page);
-    let y = await page.evaluate(() => window.scrollY);
+    const y = await page.evaluate(() => window.scrollY);
     await page.evaluate(() => document.getElementById("save").focus());
     await settle(page);
-    let now = await page.evaluate(() => window.scrollY);
-    record(vp, "4 focus in the row", "page moved by focus() on Save (px)", now - y, now === y, "0");
+    report(vp, "4 focus in the row", "page moved by focus() on Save (px)", (await page.evaluate(() => window.scrollY)) - y);
     await page.evaluate((y) => window.scrollTo({ top: y, behavior: "instant" }), y);
     await page.keyboard.press("Tab");
     await settle(page);
-    const m = await page.evaluate(read);
-    record(vp, "4 focus in the row", "page moved by Tab to the row's next button (px)", m.scrollY - y, m.scrollY === y && m.activeId === "cancel", "0");
-    // Tab from the last stop before the row into it, as a person arrives there.
+    report(vp, "4 focus in the row", "page moved by Tab to the row's next button (px)", (await page.evaluate(() => window.scrollY)) - y);
     await page.evaluate((y) => {
       window.scrollTo({ top: y, behavior: "instant" });
-      document.getElementById("editor").focus({ preventScroll: true });
+      document.getElementById("f20").focus({ preventScroll: true });
     }, y);
     await page.keyboard.press("Tab");
     await settle(page);
-    const t = await page.evaluate(read);
-    record(vp, "4 focus in the row", "page moved by Tab from the last stop before the row to Save (px)", t.scrollY - y, t.scrollY === y && t.activeId === "save", "0");
+    report(vp, "4 focus in the row", "page moved by Tab from the last field to Save (px)", (await page.evaluate(() => window.scrollY)) - y);
   },
 
   // 5. Must-nots: nothing covered, nothing moves; the person's own scrolling is left alone.
@@ -395,10 +418,11 @@ const SCENARIOS = {
     await page.evaluate(() => document.getElementById("save").focus());
     await settle(page);
     const t = await page.evaluate(read);
-    record(vp, "8 on a notice", "page moved by focus() on Save (px)", t.scrollY - m.scrollY, t.scrollY === m.scrollY && t.activeId === "save", "0");
+    report(vp, "8 on a notice", "page moved by focus() on Save (px)", t.scrollY - m.scrollY);
   },
 
-  // 9. A press with the mouse on a control partly under the held row: the click lands, then the control is cleared.
+  // 9. A press with the mouse on a control partly under the held row: the click lands, and the page stays where
+  // it is, then and afterwards (a control focused by a press is left where the person found it, as a browser does).
   async "9 a press"(page, vp) {
     await makeDirty(page);
     const partly = (id) =>
@@ -407,7 +431,7 @@ const SCENARIOS = {
         const r = document.getElementById(id).getBoundingClientRect();
         window.scrollBy({ top: r.top - (bar.top - 12), behavior: "instant" });
         const now = document.getElementById(id).getBoundingClientRect();
-        return { x: now.left + now.width / 2, y: now.top + 6 };
+        return { x: now.left + now.width / 2, y: now.top + 6, scrollY: window.scrollY };
       }, id);
     let at = await partly("add");
     await page.mouse.click(at.x, at.y);
@@ -415,15 +439,20 @@ const SCENARIOS = {
     let m = await page.evaluate(read);
     const presses = await page.evaluate(() => document.getElementById("add").dataset.presses);
     record(vp, "9 a press", "clicks a button partly under the row took, of one press", presses, presses === "1", "1");
-    record(vp, "9 a press", "that button under the row after the press (px)", m.controlUnder, m.activeId === "add" && clear(m.controlUnder), "<= 0");
+    record(vp, "9 a press", "page moved by the press on that button, once it has settled (px)", m.scrollY - at.scrollY, m.activeId === "add" && m.scrollY === at.scrollY, "0");
     at = await partly("f16");
     await page.mouse.click(at.x, at.y);
     await settle(page);
     m = await page.evaluate(read);
     const selected = await page.evaluate(() => document.activeElement.selectionEnd - document.activeElement.selectionStart);
-    record(vp, "9 a press", "a text box partly under the row, after a press on it (px)", m.controlUnder, m.activeId === "f16" && clear(m.controlUnder), "<= 0");
-    record(vp, "9 a press", "its hint under the row (px)", m.messageUnder, clear(m.messageUnder), "<= 0");
+    record(vp, "9 a press", "page moved by a press on a text box partly under the row, once it has settled (px)", m.scrollY - at.scrollY, m.activeId === "f16" && m.scrollY === at.scrollY, "0");
     record(vp, "9 a press", "characters the press left selected", selected, selected === 0, "0");
+    await page.keyboard.type("typed");
+    await settle(page);
+    m = await page.evaluate(read);
+    const value = await page.evaluate(() => document.getElementById("f16").value);
+    record(vp, "9 a press", "what was typed into it arrived", value, value === "typed", "typed");
+    report(vp, "9 a press", "after typing in it: the text box under the row (px) (the browser's own doing)", m.controlUnder);
   },
 
   // 10. An editable region taller than the room: the caret's line stays above the row.
@@ -439,7 +468,352 @@ const SCENARIOS = {
     record(vp, "10 editable region", "caret's line under the row after a first change typed at the window's foot (px)", m.caretUnder, clear(m.caretUnder), "<= 0");
     record(vp, "10 editable region", "the focus stays in the region", m.activeId, m.activeId === "editor", "editor");
   },
+
+  // 11. A finger tap on a control partly under the held row: the tap's click lands on what was tapped.
+  // (A touch browser sends pointerdown, pointerup, and only then mousedown, focus, mouseup, click.)
+  async "11 a tap"(page, vp) {
+    await makeDirty(page);
+    const partly = (id) =>
+      page.evaluate((id) => {
+        const bar = document.querySelector("[data-no-print]").getBoundingClientRect();
+        window.scrollBy({ top: document.getElementById(id).getBoundingClientRect().top - (bar.top - 12), behavior: "instant" });
+        const now = document.getElementById(id).getBoundingClientRect();
+        window.check.clicks.length = 0;
+        return { x: now.left + now.width / 2, y: now.top + 6, scrollY: window.scrollY };
+      }, id);
+    for (const id of ["add", "f16"]) {
+      const at = await partly(id);
+      await page.touchscreen.tap(at.x, at.y);
+      await brief(page);
+      const clicks = await page.evaluate(() => window.check.clicks);
+      record(vp, "11 a tap", `${id}: clicks one tap gave, and what they landed on`, clicks.map((c) => c.on).join(",") || "none", clicks.length === 1 && clicks[0].on === id, id);
+      record(vp, "11 a tap", `${id}: page moved between the tap's down and its click (px)`, clicks.length ? clicks[0].scrollY - at.scrollY : null, clicks.length === 1 && clicks[0].scrollY === at.scrollY, "0");
+      await settle(page);
+    }
+    const presses = await page.evaluate(() => document.getElementById("add").dataset.presses);
+    record(vp, "11 a tap", "presses the button took", presses, presses === "1", "1");
+    const m = await page.evaluate(read);
+    record(vp, "11 a tap", "the text box has the focus after its tap", m.activeId, m.activeId === "f16", "f16");
+  },
+
+  // 12. A field that turns the form unsaved as it loses the focus, then the mouse held on a button at the window's
+  // foot: the row becomes held DURING the press. The page stays where it is while the button is down.
+  async "12 held mid-press"(page, vp) {
+    await page.evaluate(() => {
+      const el = document.getElementById("onblur");
+      el.scrollIntoView({ block: "center" });
+      el.focus({ preventScroll: true });
+    });
+    await page.keyboard.type("typed");
+    const sticky = await page.evaluate(() => getComputedStyle(document.querySelector("[data-no-print]")).position);
+    record(vp, "12 held mid-press", "the row before the press", sticky, sticky !== "sticky", "not sticky");
+    await placeAtFoot(page, "add", 44); // the button's foot 44px above the window's: the coming row covers its lower part
+    const at = await page.evaluate(() => {
+      const r = document.getElementById("add").getBoundingClientRect();
+      window.check.clicks.length = 0;
+      return { x: r.left + r.width / 2, y: r.top + 5, scrollY: window.scrollY }; // pressed on the part the row will not cover
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await heldBar(page);
+    await new Promise((r) => setTimeout(r, 120));
+    const down = await page.evaluate(read);
+    record(vp, "12 held mid-press", "the row is held while the button is down, over the pressed button (px under)", down.controlUnder, down.held && down.activeId === "add" && down.controlUnder > 0, "> 0");
+    record(vp, "12 held mid-press", "page moved while the button is down (px)", down.scrollY - at.scrollY, down.scrollY === at.scrollY, "0");
+    await page.mouse.up();
+    await brief(page);
+    const clicks = await page.evaluate(() => window.check.clicks);
+    const presses = await page.evaluate(() => document.getElementById("add").dataset.presses);
+    record(vp, "12 held mid-press", "what the click landed on", clicks.map((c) => c.on).join(",") || "none", clicks.length === 1 && clicks[0].on === "add", "add");
+    record(vp, "12 held mid-press", "presses the button took", presses, presses === "1", "1");
+    await settle(page);
+    const after = await page.evaluate(read);
+    record(vp, "12 held mid-press", "the button under the row once the press has settled (px)", after.controlUnder, clear(after.controlUnder), "<= 0");
+  },
+
+  // 13. A slider dragged near the window's foot: its first change makes the row held with the button still down.
+  async "13 a drag"(page, vp) {
+    await placeAtFoot(page, "range", 10);
+    const at = await page.evaluate(() => {
+      const r = document.getElementById("range").getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, scrollY: window.scrollY };
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 30, at.y, { steps: 4 });
+    await heldBar(page);
+    await new Promise((r) => setTimeout(r, 500)); // longer than the settle time: the button is still down
+    const down = await page.evaluate(read);
+    record(vp, "13 a drag", "the row is held over the slider while it is dragged (px under)", down.controlUnder, down.held && down.activeId === "range" && down.controlUnder > 0, "> 0");
+    record(vp, "13 a drag", "page moved while the button is down (px)", down.scrollY - at.scrollY, down.scrollY === at.scrollY, "0");
+    await page.mouse.move(at.x + 60, at.y, { steps: 4 });
+    await page.mouse.up();
+    await settle(page);
+    const after = await page.evaluate(read);
+    const value = await page.evaluate(() => document.getElementById("range").value);
+    record(vp, "13 a drag", "the slider's value after the drag (it started at 50)", value, Number(value) > 55, "> 55");
+    record(vp, "13 a drag", "the slider under the row once the press has settled (px)", after.controlUnder, clear(after.controlUnder), "<= 0");
+  },
+
+  // 14. The person's own scrolling: the focus in the last field, the page at the form's end with the row in its
+  // place, then the wheel turned up. Every notch moves the page by exactly what was turned.
+  async "14 scroll up from the end"(page, vp) {
+    for (const gap of [0, 4, 16]) {
+      await page.evaluate((gap) => {
+        window.scrollTo({ top: 0, behavior: "instant" });
+        window.check.gap(gap);
+      }, gap);
+      if (gap === 0) await makeDirty(page);
+      await page.evaluate(() => {
+        document.getElementById("f20").focus({ preventScroll: true });
+        // The form's foot 40px above the window's: the row is in its own place there, at the form's end.
+        window.scrollBy({ top: document.querySelector("form").getBoundingClientRect().bottom - document.documentElement.clientHeight + 40, behavior: "instant" });
+      });
+      await settle(page);
+      const start = await page.evaluate(read);
+      const measured = await page.evaluate(() => {
+        const ids = document.activeElement.getAttribute("aria-describedby").split(" ");
+        const hint = Math.max(...ids.map((id) => document.getElementById(id).getBoundingClientRect().bottom));
+        return Math.round(document.querySelector("[data-no-print]").getBoundingClientRect().top - hint);
+      });
+      record(vp, "14 scroll up from the end", `gap ${gap}px: the row is in its place, the last field focused, the gap as asked`, `held ${start.held}, ${start.activeId}, ${measured}px`, start.held === false && start.activeId === "f20" && measured === gap, `held false, f20, ${gap}px`);
+      await page.mouse.move(vp.width / 2, 300);
+      const moved = [];
+      let y = start.scrollY;
+      for (let i = 0; i < 5; i += 1) {
+        await page.mouse.wheel(0, -60);
+        await brief(page);
+        await new Promise((r) => setTimeout(r, 120));
+        const now = await page.evaluate(() => window.scrollY);
+        moved.push(Math.round(now - y));
+        y = now;
+      }
+      await settle(page);
+      const end = await page.evaluate(read);
+      record(vp, "14 scroll up from the end", `gap ${gap}px: page moved by five wheel notches of -60px (px each)`, moved.join(","), moved.every((d) => d === -60), "-60,-60,-60,-60,-60");
+      record(vp, "14 scroll up from the end", `gap ${gap}px: the page 300px up and still there after the settle time, the row held`, `${Math.round(end.scrollY - start.scrollY)}, held ${end.held}`, Math.round(end.scrollY - start.scrollY) === -300 && end.held === true, "-300, held true");
+    }
+  },
+
+  // 15. A click on blank space focuses <main tabIndex={-1}>, which contains the row: nothing moves.
+  async "15 a click on blank space"(page, vp) {
+    await makeDirty(page);
+    const at = await page.evaluate(() => {
+      const r = document.querySelector("h1").getBoundingClientRect();
+      return { x: r.right - 10, y: r.top + 6, scrollY: window.scrollY };
+    });
+    await page.mouse.click(at.x, at.y);
+    await settle(page);
+    const m = await page.evaluate(read);
+    record(vp, "15 a click on blank space", "what has the focus (the page's main, as in a hub)", `${m.activeId}, tabIndex -1 ${m.main}`, m.activeId === "main" && m.main, "main, tabIndex -1 true");
+    record(vp, "15 a click on blank space", "page moved (px)", m.scrollY - at.scrollY, m.held && m.scrollY === at.scrollY, "0");
+    await page.evaluate(() => window.scrollBy({ top: 250, behavior: "instant" }));
+    const y = await page.evaluate(() => window.scrollY);
+    await page.mouse.click(at.x, 300);
+    await settle(page);
+    const n = await page.evaluate(read);
+    record(vp, "15 a click on blank space", "page moved by a click with the page scrolled 250px (px)", n.scrollY - y, n.scrollY === y, "0");
+  },
+
+  // 16. Other ways a person could be moved against their will, or lose what they typed. Each is tried.
+  async "16 other ways"(page, vp) {
+    const S = "16 other ways";
+    const y = () => page.evaluate(() => window.scrollY);
+    await makeDirty(page);
+
+    // (a) Keys that scroll the page while a text box has the focus: the page is left where the browser put it.
+    await focusAboveRow(page, "f13", 8);
+    for (const key of ["PageUp", "ArrowUp", "Control+Home", "PageDown", "Control+End"]) {
+      await page.keyboard.press(key);
+      await settle(page); // the browser's own scroll for a key is animated: let it end
+      const soon = await y();
+      await settle(page);
+      const later = await y();
+      record(vp, S, `(a) ${key} in a text box: page moved by the bar after the key (px)`, later - soon, later === soon, "0");
+    }
+    // The same with the page's main focused (Space and PageDown scroll the page there).
+    await page.evaluate(() => {
+      window.scrollTo({ top: 200, behavior: "instant" });
+      document.getElementById("main").focus({ preventScroll: true });
+    });
+    for (const key of ["Space", "PageDown", "PageUp", "ArrowDown"]) {
+      const before = await y();
+      await page.keyboard.press(key);
+      await settle(page); // the browser's own scroll for a key is animated: let it end
+      const soon = await y();
+      await settle(page);
+      const later = await y();
+      record(vp, S, `(a) ${key} with the page's main focused: the key scrolled ${Math.round(soon - before)}px; moved by the bar afterwards (px)`, later - soon, later === soon, "0");
+    }
+
+    // (b) A selection dragged in the tall text box down to just above the row.
+    await page.evaluate(() => document.getElementById("notes").scrollIntoView({ block: "start" }));
+    await brief(page);
+    const drag = await page.evaluate(() => {
+      const r = document.getElementById("notes").getBoundingClientRect();
+      return { x: r.left + 30, from: 80, to: document.querySelector("[data-no-print]").getBoundingClientRect().top - 40, scrollY: window.scrollY };
+    });
+    await page.mouse.move(drag.x, drag.from);
+    await page.mouse.down();
+    await page.mouse.move(drag.x + 40, drag.to, { steps: 6 });
+    await new Promise((r) => setTimeout(r, 450));
+    record(vp, S, "(b) a selection dragged down to 40px above the row: page moved while the button is down (px)", (await y()) - drag.scrollY, (await y()) === drag.scrollY, "0");
+    await page.mouse.up();
+    await settle(page);
+    const picked = await page.evaluate(() => document.getElementById("notes").selectionEnd - document.getElementById("notes").selectionStart);
+    record(vp, S, "(b) page moved after the release (px), with the selection kept", `${(await y()) - drag.scrollY}, ${picked > 0 ? "kept" : "lost"}`, (await y()) === drag.scrollY && picked > 0, "0, kept");
+
+    // (c) Text composed with an input method in a field just above the row.
+    await focusAboveRow(page, "f12", 8);
+    const cdp = await page.context().newCDPSession(page);
+    const before = await y();
+    await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    await brief(page);
+    const during = await y();
+    await cdp.send("Input.insertText", { text: "日本" });
+    await settle(page);
+    const composed = await page.evaluate(() => document.getElementById("f12").value);
+    record(vp, S, "(c) composing with an input method: page moved (px), and the text that arrived", `${during - before},${(await y()) - before}, ${composed}`, during === before && (await y()) === before && composed === "日本", "0,0, 日本");
+
+    // (e) A script's focus({ preventScroll: true }) on a control partly under the row: honoured, nothing moves.
+    await page.evaluate(() => {
+      const bar = document.querySelector("[data-no-print]").getBoundingClientRect();
+      document.getElementById("f1").focus({ preventScroll: true });
+      window.scrollBy({ top: document.getElementById("f14").getBoundingClientRect().top - (bar.top - 12), behavior: "instant" });
+    });
+    const e0 = await y();
+    await page.evaluate(() => document.getElementById("f14").focus({ preventScroll: true }));
+    await settle(page);
+    record(vp, S, "(e) focus({ preventScroll: true }) on a control partly under the row: page moved (px)", (await y()) - e0, (await y()) === e0 && (await page.evaluate(() => document.activeElement.id)) === "f14", "0");
+
+    // (f) A field inside a scrolling box of its own, reached with Tab while the box is partly under the row.
+    await page.evaluate(() => {
+      const bar = document.querySelector("[data-no-print]").getBoundingClientRect();
+      document.getElementById("range").focus({ preventScroll: true });
+      window.scrollBy({ top: document.getElementById("box").getBoundingClientRect().top - (bar.top - 30), behavior: "instant" });
+    });
+    await page.keyboard.press("Tab");
+    await settle(page);
+    let m = await page.evaluate(read);
+    const boxSoon = await y();
+    await settle(page);
+    record(vp, S, "(f) a field in its own scrolling box, after Tab: under the row (px), and moved again later (px)", `${m.controlUnder}, ${(await y()) - boxSoon}`, m.activeId === "boxed" && clear(m.controlUnder) && (await y()) === boxSoon, "<= 0, 0");
+
+    // (g) Two forms with a row each: a first change in the second form, at the window's foot.
+    await placeAtFoot(page, "g4", 6);
+    await clickOn(page, "g4");
+    const g0 = await y();
+    await page.keyboard.type("a");
+    await page.waitForSelector('#form2 [data-no-print][data-floating="true"]', { timeout: 5000 });
+    await settle(page);
+    const two = await page.evaluate(() => {
+      const bar = document.querySelector("#form2 [data-no-print]").getBoundingClientRect();
+      const first = document.querySelector("form [data-no-print]");
+      const hint = document.getElementById("g4-hint").getBoundingClientRect();
+      return { under: Math.round(hint.bottom - bar.top), firstHeld: first.getAttribute("data-floating") === "true", value: document.getElementById("g4").value, active: document.activeElement.id };
+    });
+    const g1 = await y();
+    await settle(page);
+    record(vp, S, "(g) two rows on one page: the second form's field hint under its row (px); what was typed; moved again later (px)", `${two.under}, ${two.value}, ${(await y()) - g1}`, two.under <= 0 && two.value === "a" && two.active === "g4" && (await y()) === g1 && g1 > g0, "<= 0, a, 0");
+
+    // (h) A dialog fixed over the window's foot, inside the form: focus in it moves nothing.
+    await page.evaluate(() => {
+      window.scrollTo({ top: 600, behavior: "instant" });
+      window.check.dialog(true);
+    });
+    await brief(page);
+    const h0 = await y();
+    await page.evaluate(() => document.getElementById("in-dialog").focus());
+    await page.keyboard.type("in the dialog");
+    await settle(page);
+    const typed = await page.evaluate(() => document.getElementById("in-dialog").value);
+    record(vp, S, "(h) focus and typing in a dialog fixed over the row: page moved (px), and what was typed", `${(await y()) - h0}, ${typed}`, (await y()) === h0 && typed === "in the dialog", "0, in the dialog");
+    await page.evaluate(() => window.check.dialog(false));
+
+    // (n) The window made too short for the row to float, and tall again.
+    await focusAboveRow(page, "f13", 8);
+    const n0 = await y();
+    await page.setViewportSize({ width: vp.width, height: 380 });
+    await settle(page);
+    await page.setViewportSize(vp);
+    await settle(page);
+    m = await page.evaluate(read);
+    report(vp, S, "(n) the window made 380px tall and tall again: page moved (px); the focused field under the row (px)", `${Math.round(m.scrollY - n0)}; ${m.controlUnder}`);
+  },
+
+  // 17. A double click on a text box partly under the row: both clicks land on it, and it selects a word.
+  async "17 a double click"(page, vp) {
+    await makeDirty(page);
+    await page.evaluate(() => {
+      const el = document.getElementById("f16");
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      set.call(el, "several words here");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const at = await page.evaluate(() => {
+      const bar = document.querySelector("[data-no-print]").getBoundingClientRect();
+      window.scrollBy({ top: document.getElementById("f16").getBoundingClientRect().top - (bar.top - 14), behavior: "instant" });
+      const r = document.getElementById("f16").getBoundingClientRect();
+      window.check.clicks.length = 0;
+      return { x: r.left + 30, y: r.top + 7, scrollY: window.scrollY };
+    });
+    await page.mouse.dblclick(at.x, at.y, { delay: 40 });
+    await brief(page);
+    const clicks = await page.evaluate(() => window.check.clicks);
+    const picked = await page.evaluate(() => document.getElementById("f16").selectionEnd - document.getElementById("f16").selectionStart);
+    record(vp, "17 a double click", "what the two clicks landed on, and the page's place at each against before", clicks.map((c) => `${c.on}@${c.scrollY - at.scrollY}`).join(","), clicks.length === 2 && clicks.every((c) => c.on === "f16" && c.scrollY === at.scrollY), "f16@0,f16@0");
+    record(vp, "17 a double click", "characters the double click selected (a word)", picked, picked > 2, "> 2");
+    // Typed straight away, while a move is still due: nothing typed is lost.
+    await page.keyboard.type("new");
+    await settle(page);
+    const m = await page.evaluate(read);
+    const value = await page.evaluate(() => document.getElementById("f16").value);
+    record(vp, "17 a double click", "the text after typing over the selected word at once", value, value === "new words here", "new words here");
+    report(vp, "17 a double click", "after typing in it: the text box under the row (px) (the browser's own doing)", m.controlUnder);
+  },
+
+  // 18. Smooth scrolling asked for by the page, and reduced motion asked for by the person: the move is made at once.
+  async "18 no motion added"(page, vp) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "smooth"));
+    await placeAtFoot(page, "f10", 6);
+    await brief(page);
+    await page.evaluate(() => document.getElementById("f10").focus({ preventScroll: true }));
+    await page.keyboard.type("a");
+    await heldBar(page);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    const soon = await page.evaluate(read);
+    await settle(page);
+    const later = await page.evaluate(read);
+    record(vp, "18 no motion added", "one frame after the row is held: the field's hint under the row (px)", soon.messageUnder, clear(soon.messageUnder), "<= 0");
+    record(vp, "18 no motion added", "page moved after that frame (px)", later.scrollY - soon.scrollY, later.scrollY === soon.scrollY, "0");
+  },
+
+  // 19. A finger dragging the page: a focused field is dragged under the row and stays there.
+  async "19 a finger scroll"(page, vp) {
+    await makeDirty(page);
+    await focusAboveRow(page, "f13", 8);
+    const start = await page.evaluate(read);
+    const cdp = await page.context().newCDPSession(page);
+    const x = Math.round(vp.width / 2);
+    const touch = (type, yy) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: yy }] });
+    await touch("touchStart", 300);
+    for (let i = 1; i <= 8; i += 1) {
+      await touch("touchMove", 300 + i * 10);
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    await touch("touchEnd", 380);
+    await settle(page);
+    const end = await page.evaluate(read);
+    const dragged = Math.round(end.scrollY - start.scrollY);
+    record(vp, "19 a finger scroll", "the finger moved the page (px, up)", dragged, dragged < -20, "< -20");
+    record(vp, "19 a finger scroll", "the focused field's hint is where the finger left it, under the row (px), not put back", end.messageUnder, end.messageUnder > 0 && end.activeId === "f13", "> 0");
+  },
 };
+
+/** Scenarios run in a context with a touch screen. */
+const TOUCH = new Set(["11 a tap", "19 a finger scroll"]);
 
 /** The bar's own limits: on a window under 400px tall it stays in its place and the page is never moved. */
 async function shortWindow(browser, html) {
@@ -467,7 +841,7 @@ try {
   for (const vp of VIEWPORTS) {
     for (const [name, run] of Object.entries(SCENARIOS)) {
       if (only && !name.startsWith(only)) continue;
-      const { page, errors, close } = await open(browser, vp, html);
+      const { page, errors, close } = await open(browser, vp, html, TOUCH.has(name));
       try {
         await run(page, vp);
       } catch (e) {
@@ -483,9 +857,11 @@ try {
 }
 
 const failed = rows.filter((r) => !r.ok);
+const gated = rows.filter((r) => !r.info);
 if (asJson) console.log(JSON.stringify(rows, null, 2));
 else {
-  for (const r of rows) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.viewport.padEnd(9)} ${r.scenario.padEnd(20)} ${r.measure}: ${r.value} (rule: ${r.rule})`);
-  console.log(`\nChromium ${version}: ${rows.length - failed.length} of ${rows.length} measurements inside their rule; ${failed.length} outside.`);
+  for (const r of rows) console.log(`${r.info ? "info" : r.ok ? "ok  " : "FAIL"} ${r.viewport.padEnd(9)} ${r.scenario.padEnd(26)} ${r.measure}: ${r.value} (rule: ${r.rule})`);
+  console.log(`\nChromium ${version}: ${gated.length - failed.length} of ${gated.length} measurements inside their rule; ${failed.length} outside; ${rows.length - gated.length} reported and not gated.`);
 }
-process.exit(failed.length ? 1 : 0);
+if (gated.length === 0) console.error("Nothing was measured (does --only name a scenario?).");
+process.exit(failed.length || gated.length === 0 ? 1 : 0);

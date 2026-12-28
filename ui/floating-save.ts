@@ -107,6 +107,8 @@ export function floatingSaveClearance(heights: Iterable<number>): number | null 
 // control, for a control taller than the room above the row, or for a control
 // the row comes to stand over (a first change, a refused save's messages, a
 // row that grows). For those the bar measures and scrolls the page itself.
+// Because this runs for every person on every long form, it moves the page at
+// three moments only (FloatingSaveBar has them) and never during a press.
 
 /** The top and bottom of a box, in px from the top of the window. */
 export type FloatingSaveSpan = { top: number; bottom: number };
@@ -139,6 +141,13 @@ export function floatingSaveCover(m: {
   described?: FloatingSaveSpan[];
   /** Asked only for a control taller than the room: where its caret's line is, or null when it has none. */
   caret?: () => FloatingSaveSpan | null;
+  /**
+   * For a focus that has just arrived. A browser that scrolls a control into view for its focus leaves it clear of
+   * the row (the root's scroll-padding); only its messages can be left under. So a control that is itself under the
+   * row took the focus without being scrolled, on purpose: a script's `focus({ preventScroll: true })`, or a press
+   * on it. With this set the answer for it is 0.
+   */
+  messagesOnly?: boolean;
 }): number {
   const edge = m.edgeTop ?? 0;
   const limit = m.barTop - FLOATING_SAVE_CLEARANCE_PX;
@@ -146,6 +155,7 @@ export function floatingSaveCover(m: {
   const under = (s: FloatingSaveSpan) => s.bottom > m.barTop + 0.5 && s.top < m.barBottom;
   let target = m.control;
   let covered = under(m.control);
+  if (m.messagesOnly && covered) return 0;
   if (m.control.bottom - m.control.top > room) {
     const caret = covered ? (m.caret?.() ?? null) : null;
     if (caret) {
@@ -254,24 +264,58 @@ export function floatingSaveCaret(el: Element): FloatingSaveSpan | null {
 }
 
 /**
+ * How far the row is held above its own place, in px: 0 when it is in its
+ * place (or cannot be told). The page may be scrolled down by this much and
+ * the row is still held; one px more and it would settle, and the next scroll
+ * up would hold it again. Its place is read from what follows it in its box,
+ * or, for a last child, from the box's own inner bottom edge.
+ */
+export function floatingSaveHeldBy(bar: HTMLElement): number {
+  const win = bar.ownerDocument.defaultView;
+  const parent = bar.parentElement;
+  if (!win || !parent) return 0;
+  const px = (v: string) => parseFloat(v) || 0;
+  const cs = win.getComputedStyle(bar);
+  let own: number | null = null;
+  for (let next = bar.nextElementSibling; next; next = next.nextElementSibling) {
+    const r = next.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) continue; // not drawn (a hidden input after the row)
+    // The least it can be: both margins and the box's row gap taken off (margins that collapse leave it lower still).
+    own = r.top - px(cs.marginBottom) - px(win.getComputedStyle(next).marginTop) - px(win.getComputedStyle(parent).rowGap);
+    break;
+  }
+  if (own === null) {
+    const pcs = win.getComputedStyle(parent);
+    own = parent.getBoundingClientRect().bottom - px(pcs.borderBottomWidth) - px(pcs.paddingBottom) - px(cs.marginBottom);
+  }
+  const by = own - bar.getBoundingClientRect().bottom;
+  return by > 0 ? by : 0;
+}
+
+/**
  * Scrolls the page so that what has the focus is clear of a held row, and
- * returns how far (0 when nothing moved). The bar calls it when it becomes
- * held, when it or the box it follows changes size, and when the focus or the
- * caret moves; never because the page was scrolled.
+ * returns how far (0 when nothing moved). `FloatingSaveBar` decides WHEN (see
+ * there): never because the page was scrolled, never during a press. With
+ * `messagesOnly` (a focus that has just arrived) only the messages of a
+ * control that is itself clear are counted (`floatingSaveCover`).
  *
  * It moves no focus. It scrolls at once (`behavior: "instant"`), so it adds
- * no motion of its own. It does nothing for a control inside the row, one
- * that comes after the row in the document, one beside the row rather than
- * over or under it, or one in a box fixed to the window (a dialog), which
- * scrolling the page does not move.
+ * no motion of its own. It never scrolls further than leaves the row held
+ * (`floatingSaveHeldBy`), and not at all when the row is in its own place.
+ * It does nothing for a control inside the row, one that contains the row
+ * (a focused `<main tabIndex={-1}>`, a focusable form), one that comes after
+ * the row in the document, one beside the row rather than over or under it,
+ * or one in a box fixed to the window (a dialog), which scrolling the page
+ * does not move.
  */
-export function clearFocusOfFloatingSave(bar: HTMLElement): number {
+export function clearFocusOfFloatingSave(bar: HTMLElement, options: { messagesOnly?: boolean } = {}): number {
   const doc = bar.ownerDocument;
   const win = doc.defaultView;
   const active = doc.activeElement;
   if (!win || !active || active === doc.body || active === doc.documentElement) return 0;
-  // Before the row in the document (Node.DOCUMENT_POSITION_PRECEDING): not what is inside the row, not what comes after it.
-  const before = (el: Element) => (bar.compareDocumentPosition(el) & 2) !== 0;
+  // Wholly before the row in the document: PRECEDING (2) without CONTAINS (8). Not what is inside the row, not what
+  // comes after it, and not an ancestor of it, which a browser also reports as preceding.
+  const before = (el: Element) => (bar.compareDocumentPosition(el) & 10) === 2;
   if (!before(active)) return 0;
   const b = bar.getBoundingClientRect();
   const c = active.getBoundingClientRect();
@@ -283,20 +327,110 @@ export function clearFocusOfFloatingSave(bar: HTMLElement): number {
     .filter((el): el is HTMLElement => el !== null && before(el))
     .map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0);
-  const by = floatingSaveCover({
+  const cover = floatingSaveCover({
     barTop: b.top,
     barBottom: b.bottom,
     edgeTop: parseFloat(win.getComputedStyle(doc.documentElement).scrollPaddingTop) || 0,
     control: c,
     described,
     caret: () => floatingSaveCaret(active),
+    messagesOnly: options.messagesOnly,
   });
+  if (cover <= 0) return 0;
+  const by = Math.min(cover, Math.floor(floatingSaveHeldBy(bar)));
   if (by <= 0) return 0;
   for (let el: Element | null = active; el && el !== doc.documentElement; el = el.parentElement) {
     if (win.getComputedStyle(el).position === "fixed") return 0;
   }
   win.scrollBy({ top: by, behavior: "instant" });
   return by;
+}
+
+// ── A press is never moved from under (v0.60.1) ────────────────────────────
+// A page that scrolls between the down of a press and its click sends the
+// click somewhere else: the button under the finger does nothing. So the bar
+// makes no move while a press is in flight, and a press is in flight from its
+// first down until FLOATING_SAVE_PRESS_SETTLE_MS after its last event. Both
+// the pointer events and the mouse events a browser sends for the same press
+// are heard: on touch the order is pointerdown, pointerup, and only then
+// mousedown, focus, mouseup, click, so "pointerup" is not the end of a press.
+// The wait after the last event also covers the second press of a double
+// click. One set of listeners serves every bar on the page.
+
+/** How long after the last event of a press the bar waits before a move that came due during it. */
+export const FLOATING_SAVE_PRESS_SETTLE_MS = 350;
+
+/**
+ * A press whose end was never heard (a native select's list or a context
+ * menu can swallow it) stops counting after this long, and at the next key
+ * pressed, so it cannot stop the clearing for good.
+ */
+export const FLOATING_SAVE_PRESS_LAPSE_MS = 10_000;
+
+const press = { down: false, downAt: 0, last: Number.NEGATIVE_INFINITY };
+const pressWatchers = new Set<() => void>();
+let unwatchPresses: (() => void) | null = null;
+
+/**
+ * 0 when no press is in flight; otherwise how long to wait, in ms, before
+ * asking again (a press still down is asked about again after the settle time).
+ */
+export function floatingSavePressWait(now: number = Date.now()): number {
+  if (press.down && now - press.downAt > FLOATING_SAVE_PRESS_LAPSE_MS) press.down = false;
+  if (press.down) return FLOATING_SAVE_PRESS_SETTLE_MS;
+  const left = press.last + FLOATING_SAVE_PRESS_SETTLE_MS - now;
+  return left > 0 ? Math.ceil(left) : 0;
+}
+
+/**
+ * Hear every press on the page for as long as a bar is mounted. `onCancel`
+ * is called when a press turns into something else (pointercancel: a finger
+ * that started to scroll the page, a drag): a move due during it is dropped.
+ * Returns the function that stops.
+ */
+export function watchFloatingSavePresses(onCancel: () => void, doc: Document = document): () => void {
+  pressWatchers.add(onCancel);
+  if (!unwatchPresses) {
+    const down = () => {
+      const now = Date.now();
+      press.down = true;
+      press.downAt = now;
+      press.last = now;
+    };
+    const up = () => {
+      press.down = false;
+      press.last = Date.now();
+    };
+    const cancel = () => {
+      press.down = false;
+      for (const watcher of pressWatchers) watcher();
+    };
+    const key = () => {
+      press.down = false; // a press whose end was never heard lapses here; the settle time after its last event still runs
+    };
+    const heard: [string, () => void][] = [
+      ["pointerdown", down],
+      ["mousedown", down],
+      ["pointerup", up],
+      ["mouseup", up],
+      ["click", up],
+      ["pointercancel", cancel],
+      ["keydown", key],
+    ];
+    for (const [type, listener] of heard) doc.addEventListener(type, listener, true);
+    unwatchPresses = () => {
+      for (const [type, listener] of heard) doc.removeEventListener(type, listener, true);
+    };
+  }
+  return () => {
+    pressWatchers.delete(onCancel);
+    if (pressWatchers.size === 0 && unwatchPresses) {
+      unwatchPresses();
+      unwatchPresses = null;
+      press.down = false;
+      press.last = Number.NEGATIVE_INFINITY;
+    }
+  };
 }
 
 /**
@@ -383,6 +517,8 @@ export function registerFloatingSave(key: symbol, height: number, root: HTMLElem
 
 /** Test seam: forget every registered bar without touching the root. */
 export function resetFloatingSaveForTests(): void {
+  press.down = false;
+  press.last = Number.NEGATIVE_INFINITY;
   heights.clear();
   noticeRoom = 0;
   saved = null;

@@ -3,7 +3,17 @@ import { readFileSync } from "node:fs";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FloatingSaveBar } from "../ui/FloatingSaveBar";
-import { clearFocusOfFloatingSave, floatingSaveCaret, floatingSaveCover, resetFloatingSaveForTests } from "../ui/floating-save";
+import {
+  FLOATING_SAVE_PRESS_LAPSE_MS,
+  FLOATING_SAVE_PRESS_SETTLE_MS,
+  clearFocusOfFloatingSave,
+  floatingSaveCaret,
+  floatingSaveCover,
+  floatingSaveHeldBy,
+  floatingSavePressWait,
+  resetFloatingSaveForTests,
+  watchFloatingSavePresses,
+} from "../ui/floating-save";
 import { compileThemeCss, flattenCss } from "./_tailwind";
 
 // Nothing that has the focus stays under a held Save row (v0.60.1). jsdom lays
@@ -59,6 +69,21 @@ describe("floatingSaveCover: how far the page moves", () => {
   it("whole px: rounds the move up, and the cap down", () => {
     expect(cover({ control: { top: 700.4, bottom: 740.6 } })).toBe(9);
     expect(cover({ control: { top: 3.7, bottom: 760 } })).toBe(3);
+  });
+
+  describe("messagesOnly: a focus that has just arrived", () => {
+    it("moves for a message under the row when the control is clear (the browser scrolled the control, not its message)", () => {
+      expect(cover({ messagesOnly: true, control: { top: 690, bottom: 730 }, described: [{ top: 734, bottom: 750 }] })).toBe(750 - LIMIT);
+    });
+    it("is 0 for a control that is itself under the row: it took the focus without being scrolled (preventScroll, a press)", () => {
+      expect(cover({ messagesOnly: true, control: { top: 720, bottom: 760 } })).toBe(0);
+      expect(cover({ messagesOnly: true, control: { top: 720, bottom: 760 }, described: [{ top: 764, bottom: 776 }] })).toBe(0);
+      expect(cover({ control: { top: 720, bottom: 760 }, described: [{ top: 764, bottom: 776 }] })).toBe(776 - LIMIT);
+    });
+    it("is 0 for a control taller than the room, caret or not", () => {
+      expect(cover({ messagesOnly: true, control: { top: -400, bottom: 1400 }, caret: () => ({ top: 750, bottom: 770 }) })).toBe(0);
+      expect(cover({ messagesOnly: true, control: { top: 300, bottom: 2000 } })).toBe(0);
+    });
   });
 
   describe("a control taller than the room above the row", () => {
@@ -165,10 +190,10 @@ afterEach(() => {
 });
 
 /** A form: a field with a hint and an error it names, a button after the row, and the row last in the form. */
-function Form({ active = true, fixed = false }: { active?: boolean; fixed?: boolean }) {
+function Form({ active = true, fixed = false, last = true }: { active?: boolean; fixed?: boolean; last?: boolean }) {
   return (
-    <div>
-      <form style={fixed ? { position: "fixed" } : undefined}>
+    <main id="main" tabIndex={-1}>
+      <form id="form" tabIndex={-1} style={fixed ? { position: "fixed" } : undefined}>
         <input id="name" aria-describedby="name-hint name-error missing" />
         <span id="name-hint">Hint.</span>
         <span id="name-error">Error.</span>
@@ -178,18 +203,23 @@ function Form({ active = true, fixed = false }: { active?: boolean; fixed?: bool
             Save
           </button>
         </FloatingSaveBar>
+        {!last && <input type="hidden" id="hidden" />}
+        {!last && <p id="follows">Follows the row.</p>}
       </form>
       <button id="after" type="button" aria-describedby="name-hint">
         After
       </button>
-    </div>
+    </main>
   );
 }
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const bar = () => $("save").parentElement as HTMLElement;
 
-/** The row at the window's foot, the field clear, its hint and error 8px above the row. */
+/** The row held at the window's foot, 1,200px above its own place; the field clear, its hint and error 8px above the row. */
 function layOut() {
+  // The form runs from above the window to 1,200px below its foot, where the row's own place is.
+  place($("main"), { top: -600, bottom: 2100 });
+  place($("form"), { top: -500, bottom: 2000 });
   place(bar(), BAR);
   place($("name"), { top: 660, bottom: 700 });
   place($("name-hint"), { top: 704, bottom: 716 });
@@ -238,6 +268,39 @@ describe("clearFocusOfFloatingSave: what is measured", () => {
     expect(clearFocusOfFloatingSave(bar())).toBe(10);
   });
 
+  it("never moves further than leaves the row held: by what the row is above its own place, and not at all in its place", () => {
+    place($("name"), { top: 720, bottom: 760 });
+    place($("name-hint"), { top: 764, bottom: 776 });
+    place($("name-error"), { top: 780, bottom: 792 });
+    $("name").focus();
+    place($("form"), { top: -500, bottom: 810.6 }); // the row is 10.6px above its own place
+    expect(floatingSaveHeldBy(bar())).toBeCloseTo(10.6);
+    expect(clearFocusOfFloatingSave(bar())).toBe(10);
+    expect(moved()).toEqual([{ top: 10, behavior: "instant" }]);
+    scrollBy.mockClear();
+    place($("form"), { top: -500, bottom: 800 }); // in its place
+    place($("name"), { top: 720, bottom: 760 });
+    expect(floatingSaveHeldBy(bar())).toBe(0);
+    expect(clearFocusOfFloatingSave(bar())).toBe(0);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+  it("the row's own place: the box's inner bottom edge for a last child, less its border, padding and the row's margin", () => {
+    $("form").style.paddingBottom = "20px";
+    $("form").style.borderBottom = "3px solid";
+    bar().style.marginBottom = "7px";
+    expect(floatingSaveHeldBy(bar())).toBe(1200 - 30);
+  });
+  it("the row's own place when something drawn follows it in the box: that thing's top, less both margins (a hidden input is passed over)", () => {
+    cleanup();
+    render(<Form last={false} />);
+    layOut();
+    place($("hidden"), { top: 0, bottom: 0, left: 0, right: 0 });
+    place($("follows"), { top: 900, bottom: 940 });
+    $("follows").style.marginTop = "12px";
+    bar().style.marginBottom = "8px";
+    expect(floatingSaveHeldBy(bar())).toBe(900 - 20 - 800);
+  });
+
   describe("does nothing", () => {
     const nothing = () => {
       expect(clearFocusOfFloatingSave(bar())).toBe(0);
@@ -256,6 +319,21 @@ describe("clearFocusOfFloatingSave: what is measured", () => {
     it("for a control after the row in the document, though its box and the message it names are lower than the row's top", () => {
       place($("name-hint"), { top: 764, bottom: 776 });
       $("after").focus();
+      nothing();
+    });
+    it("for an element that CONTAINS the row, though a browser reports it as preceding: a focused main or form", () => {
+      for (const id of ["main", "form"]) {
+        place($(id), { top: 100, bottom: 2600 }); // taller than the room, its top 100px down, no caret
+        $(id).focus();
+        expect(document.activeElement, id).toBe($(id));
+        expect(bar().compareDocumentPosition($(id)) & 2, id).toBe(2);
+        nothing();
+      }
+    });
+    it("for a message that contains the row", () => {
+      $("name").setAttribute("aria-describedby", "form");
+      place($("form"), { top: 650, bottom: 2000 });
+      $("name").focus();
       nothing();
     });
     it("for a control beside the row, not over or under it", () => {
@@ -346,154 +424,444 @@ describe("floatingSaveCaret: the caret's line in a textarea", () => {
   });
 });
 
-describe("FloatingSaveBar: when the page is scrolled", () => {
+describe("a press in flight (floatingSavePressWait)", () => {
+  const hear = (type: string) => void document.dispatchEvent(new Event(type, { bubbles: true }));
+  let stop = () => {};
+  let cancelled = 0;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    cancelled = 0;
+    stop = watchFloatingSavePresses(() => void (cancelled += 1));
+  });
+  afterEach(() => stop());
+
+  it("none before any press", () => {
+    expect(floatingSavePressWait()).toBe(0);
+  });
+  it("a mouse press: in flight from the down until the settle time after its click", () => {
+    hear("pointerdown");
+    hear("mousedown");
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+    vi.advanceTimersByTime(5000); // held down
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+    hear("pointerup");
+    hear("mouseup");
+    hear("click");
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+    vi.advanceTimersByTime(FLOATING_SAVE_PRESS_SETTLE_MS - 1);
+    expect(floatingSavePressWait()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(floatingSavePressWait()).toBe(0);
+  });
+  it("a touch tap: pointerup is not its end; the mouse events that follow it are the same press", () => {
+    hear("pointerdown");
+    hear("pointerup");
+    vi.advanceTimersByTime(40);
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS - 40);
+    hear("mousedown");
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+    hear("mouseup");
+    hear("click");
+    vi.advanceTimersByTime(FLOATING_SAVE_PRESS_SETTLE_MS - 1);
+    expect(floatingSavePressWait()).toBeGreaterThan(0);
+    vi.advanceTimersByTime(1);
+    expect(floatingSavePressWait()).toBe(0);
+  });
+  it("the second press of a double click falls inside the first one's settle time", () => {
+    for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) hear(t);
+    vi.advanceTimersByTime(200);
+    expect(floatingSavePressWait()).toBeGreaterThan(0);
+    for (const t of ["pointerdown", "mousedown"]) hear(t);
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+  });
+  it("pointercancel ends the press at once and tells every bar to drop what was due", () => {
+    hear("pointerdown");
+    vi.advanceTimersByTime(1000);
+    hear("pointercancel");
+    expect(cancelled).toBe(1);
+    expect(floatingSavePressWait()).toBe(0);
+  });
+  it("a press whose end is never heard lapses at the next key, or after ten seconds", () => {
+    hear("pointerdown");
+    vi.advanceTimersByTime(2000);
+    hear("keydown");
+    expect(floatingSavePressWait()).toBe(0);
+    hear("pointerdown");
+    vi.advanceTimersByTime(FLOATING_SAVE_PRESS_LAPSE_MS);
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+    vi.advanceTimersByTime(1);
+    expect(floatingSavePressWait()).toBe(0);
+  });
+  it("is heard from the capture phase, so a page that stops an event still counts", () => {
+    const stopIt = (e: Event) => e.stopPropagation();
+    document.body.addEventListener("pointerdown", stopIt);
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    document.body.removeEventListener("pointerdown", stopIt);
+    expect(floatingSavePressWait()).toBe(FLOATING_SAVE_PRESS_SETTLE_MS);
+  });
+  it("stops listening when the last bar is gone", () => {
+    stop();
+    hear("pointerdown");
+    expect(floatingSavePressWait()).toBe(0);
+  });
+});
+
+describe("FloatingSaveBar: when the page is moved, and when never", () => {
+  /** The field and its hint under the row: 44px to move. */
   const cover = () => {
     place($("name"), { top: 720, bottom: 760 });
     place($("name-hint"), { top: 764, bottom: 776 });
     place($("name-error"), { top: 0, bottom: 0 });
   };
   const BY = 776 - LIMIT;
-
-  it("when the row becomes held over the control that has the focus, and not before it is held", () => {
-    render(<Form />);
-    layOut();
-    cover();
-    act(() => $("name").focus());
-    expect(scrollBy).not.toHaveBeenCalled();
-    hold();
-    expect(moved()).toEqual([{ top: BY, behavior: "instant" }]);
-    expect(document.activeElement).toBe($("name"));
-  });
-  it("when a form turns unsaved: nothing while the row is in its place, once when it is held", () => {
-    const view = render(<Form active={false} />);
-    layOut();
-    cover();
-    act(() => $("name").focus());
-    view.rerender(<Form active />);
-    expect(scrollBy).not.toHaveBeenCalled();
-    hold();
-    expect(scrollBy).toHaveBeenCalledTimes(1);
-  });
-  it("when the held row, or the box it follows, changes size", () => {
-    render(<Form />);
-    layOut();
-    act(() => $("name").focus());
-    hold();
-    expect(scrollBy).not.toHaveBeenCalled();
-    const ro = FakeRO.all.filter((o) => !o.disconnected && o.observed.includes(bar()) && o.observed.includes(bar().parentElement as Element));
+  /** The field clear of the row, as a browser leaves it, and its hint under the row: 18px to move. */
+  const coverMessage = () => {
+    place($("name"), { top: 690, bottom: 730 });
+    place($("name-hint"), { top: 734, bottom: 750 });
+    place($("name-error"), { top: 0, bottom: 0 });
+  };
+  const BY_MESSAGE = 750 - LIMIT;
+  const hear = (type: string, on: EventTarget = document) => act(() => void on.dispatchEvent(new Event(type, { bubbles: true })));
+  /** The observer that watches the row's size and its box's (not the one that follows the row's height). */
+  const sizeWatch = () => {
+    const ro = FakeRO.all.filter((o) => !o.disconnected && o.observed.includes(bar()) && o.observed.includes($("form")));
     expect(ro).toHaveLength(1);
-    place(bar(), { top: 690, bottom: 800 }); // the row grew over the field
-    act(() => ro[0].cb());
-    expect(moved()).toEqual([{ top: 732 - (690 - 8), behavior: "instant" }]);
+    return ro[0];
+  };
+  const resized = () => act(() => sizeWatch().cb());
+  const frames = (n: number) => act(() => void vi.advanceTimersByTime(16 * n));
+  const settle = () => act(() => void vi.advanceTimersByTime(FLOATING_SAVE_PRESS_SETTLE_MS));
+  beforeEach(() => {
+    vi.useFakeTimers();
   });
-  it.each(["focusin", "selectionchange", "input"])("when %s is heard while it is held", (type) => {
-    render(<Form />);
+  /** A form on screen, the name field focused, jsdom's own late selectionchange let through. */
+  function open(props: { active?: boolean } = {}) {
+    const view = render(<Form {...props} />);
     layOut();
     act(() => $("name").focus());
-    hold();
-    cover();
-    act(() => void document.dispatchEvent(new Event(type, { bubbles: true })));
-    expect(moved()).toEqual([{ top: BY, behavior: "instant" }]);
-  });
-  it("never because the page was scrolled, resized or a key went down", () => {
-    render(<Form />);
-    layOut();
-    act(() => $("name").focus());
-    hold();
-    cover(); // the person scrolled the field under the row
-    act(() => {
-      window.dispatchEvent(new Event("scroll"));
-      document.dispatchEvent(new Event("scroll"));
-      window.dispatchEvent(new Event("resize"));
-      document.dispatchEvent(new Event("wheel", { bubbles: true }));
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
-    });
-    expect(scrollBy).not.toHaveBeenCalled();
-  });
-  it("not once the row is back in its place, or the form is saved: it has stopped listening", () => {
-    const view = render(<Form />);
-    layOut();
-    act(() => $("name").focus());
-    hold();
-    hold(false);
-    cover();
-    act(() => void document.dispatchEvent(new Event("focusin", { bubbles: true })));
-    act(() => FakeRO.all.forEach((o) => o.disconnected || o.cb()));
-    expect(scrollBy).not.toHaveBeenCalled();
-    hold();
-    expect(scrollBy).toHaveBeenCalledTimes(1);
-    view.rerender(<Form active={false} />);
-    act(() => void document.dispatchEvent(new Event("focusin", { bubbles: true })));
-    expect(scrollBy).toHaveBeenCalledTimes(1);
-  });
-  it("not on a window under 400px tall, where the row stays in its place", () => {
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 380 });
-    render(<Form />);
-    layOut();
-    cover();
-    act(() => $("name").focus());
-    expect(FakeIO.all.filter((o) => !o.disconnected)).toHaveLength(0);
-    act(() => void document.dispatchEvent(new Event("input", { bubbles: true })));
-    expect(scrollBy).not.toHaveBeenCalled();
-  });
+    act(() => void vi.advanceTimersByTime(50));
+    return view;
+  }
 
-  describe("while a pointer is pressed", () => {
-    const hear = (type: string) => act(() => void document.dispatchEvent(new Event(type, { bubbles: true })));
-    beforeEach(() => {
-      vi.useFakeTimers();
-      render(<Form />);
-      layOut();
-      act(() => $("name").focus());
-      act(() => void vi.advanceTimersByTime(50)); // jsdom's own selectionchange after a focus
-      hold();
+  describe("1. the row becomes held as the first thing after it starts to float", () => {
+    it("moves the page once it is held, not before, and moves no focus", () => {
+      open();
       cover();
       expect(scrollBy).not.toHaveBeenCalled();
+      hold();
+      expect(moved()).toEqual([{ top: BY, behavior: "instant" }]);
+      expect(document.activeElement).toBe($("name"));
     });
-    it("nothing moves (the click would land somewhere else); the move is made once the press ends, after its click", () => {
-      hear("pointerdown");
+    it("a form that turns unsaved: the same", () => {
+      const view = open({ active: false });
+      cover();
+      view.rerender(<Form active />);
+      expect(scrollBy).not.toHaveBeenCalled();
+      hold();
+      expect(scrollBy).toHaveBeenCalledTimes(1);
+    });
+    it("a row that started to float in its own place, and is then held because the page was scrolled: nothing", () => {
+      open();
+      hold(false); // the observer's first word: in its place
+      cover(); // the person scrolls up: the field goes under the row
+      hold();
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("never because the page was scrolled", () => {
+    it("held, back in its place, held again: the second time is the person's scrolling, and moves nothing", () => {
+      // Until the review of the first head this test expected a move here. That expectation was the defect: a
+      // person scrolling up from the form's end was scrolled back down.
+      open();
+      hold();
+      hold(false);
+      cover();
+      hold();
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+    it("a size observer's first word is not a change: with it, held by a scroll still moves nothing", () => {
+      open();
+      hold(false);
+      cover();
+      resized(); // first word: the sizes as they are
+      hold();
+      resized();
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+    it("no scroll, wheel, resize, key, selection or input is listened to for a move", () => {
+      open();
+      hold();
+      cover(); // the person scrolled the field under the row
+      act(() => {
+        window.dispatchEvent(new Event("scroll"));
+        document.dispatchEvent(new Event("scroll"));
+        window.dispatchEvent(new Event("resize"));
+        for (const t of ["wheel", "selectionchange", "input", "keyup", "compositionupdate"]) document.dispatchEvent(new Event(t, { bubbles: true }));
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+      });
+      settle();
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+    it("a move never un-holds the row: with the row 10px above its own place, the page moves 10px, not 18", () => {
+      open();
+      hold();
+      coverMessage();
+      place($("form"), { top: -500, bottom: 810 });
       hear("focusin");
-      hear("selectionchange");
+      expect(moved()).toEqual([{ top: 10, behavior: "instant" }]);
+    });
+  });
+
+  describe("2. the row, or the box it follows, changes size", () => {
+    it("while held: moves, for the row growing and for the box growing (a message appeared)", () => {
+      open();
+      hold();
+      resized(); // first word
       expect(scrollBy).not.toHaveBeenCalled();
-      hear("pointerup");
+      place(bar(), { top: 690, bottom: 800 }); // the row grew over the field
+      resized();
+      expect(moved()).toEqual([{ top: 732 - (690 - 8), behavior: "instant" }]);
+      scrollBy.mockClear();
+      place($("name-error"), { top: 700, bottom: 712 }); // a message appeared under the field, under the row
+      place($("form"), { top: -500, bottom: 2016 });
+      resized();
+      expect(moved()).toEqual([{ top: 712 - (690 - 8), behavior: "instant" }]);
+    });
+    it("a word from the observer with the sizes unchanged moves nothing", () => {
+      open();
+      hold();
+      resized();
+      cover();
+      resized();
+      resized();
       expect(scrollBy).not.toHaveBeenCalled();
-      act(() => void vi.advanceTimersByTime(0));
+    });
+    it("a size change that makes the row held (the box grew past the window's foot): moves, within two frames", () => {
+      open();
+      hold(false);
+      resized(); // first word
+      cover();
+      place($("form"), { top: -500, bottom: 2040 });
+      resized();
+      hold();
       expect(moved()).toEqual([{ top: BY, behavior: "instant" }]);
     });
-    it("a press during which nothing was due moves nothing when it ends", () => {
-      hear("pointerdown");
-      hear("pointerup");
-      act(() => void vi.advanceTimersByTime(50));
+    it("a size change, and the row held by a scroll three frames later: nothing", () => {
+      open();
+      hold(false);
+      resized();
+      place($("form"), { top: -500, bottom: 2040 });
+      resized();
+      frames(3);
+      cover();
+      hold();
       expect(scrollBy).not.toHaveBeenCalled();
     });
-    it("a press that became a scroll (pointercancel) drops the move: the page is the person's", () => {
-      hear("pointerdown");
-      hear("input");
-      hear("pointercancel");
-      act(() => void vi.advanceTimersByTime(50));
-      expect(scrollBy).not.toHaveBeenCalled();
-      // and what is heard next, with no press, is acted on as usual
+  });
+
+  describe("3. the focus moves while the row is held", () => {
+    it("moves for the message of a control that is itself clear", () => {
+      open();
+      hold();
+      coverMessage();
       hear("focusin");
+      expect(moved()).toEqual([{ top: BY_MESSAGE, behavior: "instant" }]);
+    });
+    it("moves nothing for a control that is itself under the row: it was focused without being scrolled (preventScroll, a press)", () => {
+      open();
+      hold();
+      cover();
+      hear("focusin");
+      settle();
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+    it("not once the row is back in its place, or the form is saved: it has stopped listening", () => {
+      const view = open();
+      hold();
+      hold(false);
+      cover();
+      hear("focusin");
+      expect(scrollBy).not.toHaveBeenCalled();
+      view.rerender(<Form active={false} />);
+      hear("focusin");
+      expect(FakeRO.all.filter((o) => !o.disconnected)).toHaveLength(0);
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+  });
+
+  it("not on a window under 400px tall, where the row stays in its place", () => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 380 });
+    open();
+    cover();
+    expect(FakeIO.all.filter((o) => !o.disconnected)).toHaveLength(0);
+    hear("focusin");
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  describe("never during a press", () => {
+    const MOUSE = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"];
+
+    it("a mouse press that moves the focus: nothing until the press has settled after its click, then one move", () => {
+      open();
+      hold();
+      coverMessage();
+      hear("pointerdown");
+      hear("mousedown");
+      hear("focusin");
+      hear("pointerup");
+      hear("mouseup");
+      hear("click");
+      act(() => void vi.advanceTimersByTime(FLOATING_SAVE_PRESS_SETTLE_MS - 1));
+      expect(scrollBy).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(1));
+      expect(moved()).toEqual([{ top: BY_MESSAGE, behavior: "instant" }]);
+    });
+    it("touch order (pointerdown, pointerup, then mousedown, focus, mouseup, click): nothing between the down and the click", () => {
+      open();
+      hold();
+      coverMessage();
+      hear("pointerdown");
+      hear("pointerup");
+      hear("mousedown");
+      hear("focusin");
+      expect(scrollBy).not.toHaveBeenCalled();
+      hear("mouseup");
+      expect(scrollBy).not.toHaveBeenCalled();
+      hear("click");
+      expect(scrollBy).not.toHaveBeenCalled();
+      settle();
+      expect(scrollBy).toHaveBeenCalledTimes(1);
+    });
+    it("touch order with the tap's mouse events late: a move due is still not made between pointerup and the click", () => {
+      open();
+      hold();
+      cover();
+      hear("pointerdown");
+      resized(); // first word
+      place(bar(), { top: 730, bottom: 800 });
+      resized(); // a move comes due during the press
+      hear("pointerup");
+      act(() => void vi.advanceTimersByTime(FLOATING_SAVE_PRESS_SETTLE_MS - 50));
+      hear("mousedown"); // the tap's own mouse events, 300ms late
+      act(() => void vi.advanceTimersByTime(200)); // the first timer fires here: a press is in flight again
+      expect(scrollBy).not.toHaveBeenCalled();
+      hear("mouseup");
+      hear("click");
+      expect(scrollBy).not.toHaveBeenCalled();
+      settle();
+      expect(scrollBy).toHaveBeenCalledTimes(1);
+    });
+    it("a press begun BEFORE the row is held (a field that turns the form unsaved as it loses the focus): the row held mid-press only marks the move due", () => {
+      const view = open({ active: false });
+      cover();
+      hear("pointerdown");
+      hear("mousedown");
+      view.rerender(<Form active />);
+      hold();
+      resized();
+      expect(scrollBy).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(5000)); // still down
+      expect(scrollBy).not.toHaveBeenCalled();
+      hear("pointerup");
+      hear("mouseup");
+      hear("click");
+      expect(scrollBy).not.toHaveBeenCalled();
+      settle();
+      expect(moved()).toEqual([{ top: BY, behavior: "instant" }]);
+    });
+    it("a press that became a scroll (pointercancel) drops the move: the page is the person's", () => {
+      const view = open({ active: false });
+      cover();
+      hear("pointerdown");
+      view.rerender(<Form active />);
+      hold();
+      hear("pointercancel");
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(scrollBy).not.toHaveBeenCalled();
+      coverMessage();
+      hear("focusin"); // what is heard next, with no press, is acted on as usual
+      expect(scrollBy).toHaveBeenCalledTimes(1);
+    });
+    it("a press during which nothing came due moves nothing when it ends", () => {
+      open();
+      hold();
+      cover();
+      for (const t of MOUSE) hear(t);
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(scrollBy).not.toHaveBeenCalled();
+    });
+    it("a second press begun before the first has settled keeps the move waiting", () => {
+      open();
+      hold();
+      coverMessage();
+      hear("pointerdown");
+      hear("focusin");
+      for (const t of MOUSE.slice(2)) hear(t);
+      act(() => void vi.advanceTimersByTime(200));
+      for (const t of MOUSE) hear(t); // the second press of a double click
+      act(() => void vi.advanceTimersByTime(FLOATING_SAVE_PRESS_SETTLE_MS - 1));
+      expect(scrollBy).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(1));
       expect(scrollBy).toHaveBeenCalledTimes(1);
     });
     it("a move still due when the row stops being held is dropped", () => {
+      open();
+      hold();
+      coverMessage();
       hear("pointerdown");
       hear("focusin");
-      hear("pointerup");
+      for (const t of MOUSE.slice(2)) hear(t);
       hold(false);
-      act(() => void vi.advanceTimersByTime(50));
+      act(() => void vi.advanceTimersByTime(5000));
       expect(scrollBy).not.toHaveBeenCalled();
+    });
+    it("a press whose end is never heard (a native list, a context menu) does not stop the clearing for good: it lapses at the next key", () => {
+      open();
+      hold();
+      cover();
+      coverMessage();
+      hear("pointerdown");
+      act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
+      hear("focusin");
+      settle();
+      expect(scrollBy).toHaveBeenCalledTimes(1);
+    });
+    it("a move of everything that is due is not narrowed by a focus that arrives during the same press", () => {
+      const view = open({ active: false });
+      cover();
+      hear("pointerdown");
+      view.rerender(<Form active />);
+      hold(); // due: the control and its messages
+      hear("focusin"); // the press moved the focus too
+      for (const t of MOUSE.slice(2)) hear(t);
+      settle();
+      expect(moved()).toEqual([{ top: BY, behavior: "instant" }]);
+    });
+    it("a bar that is not held, or not active, hears presses all the same, and stops when it is taken off the page", () => {
+      const add = vi.spyOn(document, "addEventListener");
+      const remove = vi.spyOn(document, "removeEventListener");
+      const view = render(<Form active={false} />);
+      const types = (calls: unknown[][]) => calls.map((c) => c[0]).filter((t) => ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "pointercancel", "keydown"].includes(t as string));
+      expect(types(add.mock.calls).sort()).toEqual(["click", "keydown", "mousedown", "mouseup", "pointercancel", "pointerdown", "pointerup"]);
+      view.unmount();
+      expect(types(remove.mock.calls).sort()).toEqual(["click", "keydown", "mousedown", "mouseup", "pointercancel", "pointerdown", "pointerup"]);
     });
   });
 });
 
-describe("focus arriving inside the held row (brand/theme.css)", () => {
-  it("what is in a held row takes the root's scroll-padding back off, by a quarter of the window + 8px, with no specificity", async () => {
+describe("focus arriving on a button inside the held row: not in this release", () => {
+  it("the theme has no scroll-margin rule (one tried for it did not hold on every browser build)", async () => {
     const rules = flattenCss(await compileThemeCss([])).filter((r) => r.decls.some((d) => d.startsWith("scroll-margin")));
-    expect(rules.map((r) => [r.selector, r.decls])).toEqual([[':where([data-floating="true"] *)', ["scroll-margin-bottom: calc(-25vh - 8px)"]]]);
+    expect(rules).toEqual([]);
+    expect(readFileSync("brand/theme.css", "utf8")).not.toContain("data-floating");
   });
-  it("a quarter of the window is the tallest a floating row can be, and 8px the room kept above it", () => {
-    const src = readFileSync("ui/floating-save.ts", "utf8");
-    expect(src).toContain("export const FLOATING_SAVE_MAX_SHARE = 0.25;");
-    expect(src).toContain("export const FLOATING_SAVE_CLEARANCE_PX = 8;");
+  it("a control inside the row is never what is cleared", () => {
+    render(<Form />);
+    layOut();
+    place($("save"), { top: 752, bottom: 788 });
+    $("save").focus();
+    expect(clearFocusOfFloatingSave(bar())).toBe(0);
   });
 });

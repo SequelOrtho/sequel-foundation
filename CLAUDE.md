@@ -547,8 +547,9 @@ Six session follow-ups logged 2026-12-17 to 2026-12-26. Each is an engineering c
 
 ## Lessons learned (Dec 2026, the focus kept clear of the Save row: v0.60.1)
 
-DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8, has the rule, the numbers and the limits. **Engineering choices, not owner rulings.**
+DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8: the rule and its limits. **Engineering choices, not owner rulings.**
 
-- **Scroll-padding acts only when the browser scrolls,** so while held the bar scrolls the page itself (`clearFocusOfFloatingSave`).
-- **Padding at the foot catches what is held at the foot:** Tab to Save moved the page half a window. A negative scroll margin in the theme undoes it.
-- **Never move a page under a press:** the click is lost. The move waits for the press to end.
+- **Scroll-padding acts only when the browser scrolls,** so while held the bar scrolls the page itself, at three moments only.
+- **An observer is a scroll listener too.** The IntersectionObserver reports a scroll, and the page fought one. A move needs a cause that is not the person's scrolling.
+- **A press runs from its first down to its click; on touch `pointerup` comes before `mousedown`.** A page moved in between loses the click.
+- **Not fixed:** focus on a button inside the held row can move the page (item 8(h)).

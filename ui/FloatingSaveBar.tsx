@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { NOTICE_ROOM_VAR, clearFocusOfFloatingSave, currentNoticeRoom, floatingSaveBarClasses, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave } from "./floating-save";
+import { NOTICE_ROOM_VAR, clearFocusOfFloatingSave, currentNoticeRoom, floatingSaveBarClasses, floatingSavePressWait, floatingSaveRoom, isStuckAtBottom, isTextEntry, onNoticeRoom, overflowTrapsSticky, registerFloatingSave, watchFloatingSavePresses } from "./floating-save";
 
 // The Save row follows you while there is something to save (DESIGN-CONVENTIONS
 // §3, v0.50.0). Wrap a form's own commit row, as the LAST child of the box it
@@ -28,8 +28,13 @@ import { NOTICE_ROOM_VAR, clearFocusOfFloatingSave, currentNoticeRoom, floatingS
 // what has the focus is clear of it: the control it has just come to stand
 // over (a first change, a refused save), the messages the control's
 // aria-describedby names, and the caret's line in a control taller than the
-// room (`clearFocusOfFloatingSave`). A hub writes no code for it. Focus
-// arriving on a button inside the held row moves nothing (brand/theme.css).
+// room (`clearFocusOfFloatingSave`; when, and when never, is beside the
+// effects below). A hub writes no code for it.
+//
+// NOT fixed: focus arriving on a button INSIDE the held row. The row's
+// buttons sit inside that scroll-padding, so a browser may scroll the page
+// when one takes the focus (Tab to Save, a script's focus()), by its own
+// rule. DESIGN-CONVENTIONS §3, item 8(h).
 //
 // While a notice stays at the foot of the window (a session's last-hour line) it
 // rides on that notice's top edge instead: an inline
@@ -151,13 +156,16 @@ export function FloatingSaveBar({
       (entries) => {
         const e = entries[entries.length - 1];
         if (!e) return;
-        setStuck(
-          isStuckAtBottom({
-            intersectionRatio: e.intersectionRatio,
-            bottom: e.boundingClientRect.bottom,
-            rootBottom: e.rootBounds?.bottom ?? window.innerHeight - notice - 1,
-          }),
-        );
+        const now = isStuckAtBottom({
+          intersectionRatio: e.intersectionRatio,
+          bottom: e.boundingClientRect.bottom,
+          rootBottom: e.rootBounds?.bottom ?? window.innerHeight - notice - 1,
+        });
+        // Why it is held decides whether the page may be moved (below): only when this is the first word since the
+        // row started to float, or its size has just changed. Anything else is the person's own scrolling.
+        moveWhenHeld.current = now && !heldNow.current && (startedFloating.current || sizeChanged.current !== 0);
+        startedFloating.current = false;
+        setStuck(now);
       },
       { rootMargin: `0px 0px ${-1 - notice}px 0px`, threshold: [0, 1] },
     );
@@ -165,60 +173,118 @@ export function FloatingSaveBar({
     return () => io.disconnect(); // `stuck` stands until the next observer speaks: a notice that comes or grows is no gap in it
   }, [floating, notice]);
 
-  // While held: what has the focus is never left under the row (v0.60.1). The
-  // scroll-padding above covers a control the browser scrolls into view; this
-  // covers the rest: the control the row has just come to stand over, the
-  // messages its aria-describedby names, and the caret's line in a control
-  // taller than the room. It runs when the row becomes held, when the row or
-  // the box it follows changes size, and when the focus or the caret moves.
-  // There is no scroll listener: where the person scrolls the page to is left
-  // alone. (Declared before the effect below so that the ResizeObserver made
-  // last is still the one that follows the bar's height.) While a pointer is pressed nothing moves (the page would slide from
-  // under the press and the click would land elsewhere); a move that was due
-  // is made once the press ends.
+  // What has the focus is not left under the held row (v0.60.1). The
+  // scroll-padding below covers a control the browser itself scrolls into
+  // view; `clearFocusOfFloatingSave` covers the control the row has just come
+  // to stand over, the messages its aria-describedby names, and the caret's
+  // line in a control taller than the room. This runs for every person on
+  // every long form, so the page is moved at three moments only:
+  //   1. the row becomes held as the first thing after it starts to float (a
+  //      first change, a refused save: the row has just appeared over the page);
+  //   2. the row, or the box it follows, changes size while the row is held, or
+  //      changes size and the row becomes held within two frames (the row grew;
+  //      a message appeared);
+  //   3. the focus moves while the row is held, to a control the browser has
+  //      left clear of the row whose message is under it. (A control that is
+  //      itself under the row then took the focus without being scrolled, by
+  //      a script's `focus({ preventScroll: true })` or a press on it: it is
+  //      left where it is, as the browser left it.)
+  // Never because the page was scrolled: a row that becomes held because the
+  // person scrolled (it had been seen in its place) moves nothing, and there
+  // is no scroll, selection or input listener. Never during a press: a move
+  // that comes due while one is in flight waits until the press has settled
+  // (`floatingSavePressWait`), is dropped if the press turned into a scroll,
+  // and is dropped if the row is no longer held by then. (Declared before the
+  // effect that follows the bar's height, so the ResizeObserver made last is
+  // still that one.)
+  const heldNow = useRef(false);
+  const startedFloating = useRef(false); // set when the row starts to float; taken by the observer's first word
+  const sizeChanged = useRef(0); // a count; non-zero for two frames after the row or its box changed size
+  const moveWhenHeld = useRef(false);
+  const due = useRef<false | "all" | "messages">(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sizes = useRef(new Map<Element, string>());
+  const drop = useRef(() => {
+    due.current = false;
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  });
+  const ask = useRef((what: "all" | "messages") => {
+    // What is already due is not narrowed by a focus that arrives after it.
+    const wanted = due.current === "all" ? "all" : what;
+    const wait = floatingSavePressWait();
+    if (wait === 0) {
+      due.current = false;
+      if (heldNow.current && ref.current) clearFocusOfFloatingSave(ref.current, { messagesOnly: wanted === "messages" });
+      return;
+    }
+    due.current = wanted;
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      if (due.current) ask.current(due.current); // asks again: a new press may be in flight
+    }, wait);
+  });
+
+  // Presses are heard for as long as the bar is mounted, held or not: a press
+  // that began before the row was held must still be known when it is.
+  useEffect(() => watchFloatingSavePresses(drop.current), []);
+
   useLayoutEffect(() => {
+    startedFloating.current = floating;
+    if (!floating) moveWhenHeld.current = false;
+  }, [floating]);
+
+  // The row's size and its box's, while it floats. A new observer's first
+  // word is its current size, not a change: only a size that differs from
+  // the last one known counts.
+  useEffect(() => {
     const el = ref.current;
-    if (!held || !el) return;
-    let pressed = false;
-    let due = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const clear = () => {
-      if (pressed) due = true;
-      else clearFocusOfFloatingSave(el);
-    };
-    const down = () => {
-      pressed = true;
-    };
-    const up = () => {
-      pressed = false;
-      if (!due) return;
-      due = false;
-      timer = setTimeout(() => clearFocusOfFloatingSave(el), 0); // after the click the press ends with
-    };
-    // A press that turns into a scroll (a finger dragging the page) ends here: the page is the person's to move.
-    const cancel = () => {
-      pressed = false;
-      due = false;
-    };
-    clear();
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(clear);
-    ro?.observe(el);
-    if (el.parentElement) ro?.observe(el.parentElement);
-    document.addEventListener("focusin", clear);
-    document.addEventListener("selectionchange", clear);
-    document.addEventListener("input", clear);
-    document.addEventListener("pointerdown", down, true);
-    document.addEventListener("pointerup", up, true);
-    document.addEventListener("pointercancel", cancel, true);
+    if (!floating || !el || typeof ResizeObserver === "undefined") return;
+    const watched = el.parentElement ? [el, el.parentElement] : [el];
+    const ro = new ResizeObserver(() => {
+      let changed = false;
+      for (const w of watched) {
+        const r = w.getBoundingClientRect();
+        const size = `${r.width}x${r.height}`;
+        const known = sizes.current.get(w);
+        if (known !== undefined && known !== size) changed = true;
+        sizes.current.set(w, size);
+      }
+      if (!changed) return;
+      if (heldNow.current) {
+        ask.current("all");
+        return;
+      }
+      const mine = (sizeChanged.current += 1);
+      const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f: () => void) => setTimeout(f, 16);
+      frame(() =>
+        frame(() => {
+          if (sizeChanged.current === mine) sizeChanged.current = 0;
+        }),
+      );
+    });
+    for (const w of watched) ro.observe(w);
     return () => {
-      ro?.disconnect();
-      if (timer !== null) clearTimeout(timer);
-      document.removeEventListener("focusin", clear);
-      document.removeEventListener("selectionchange", clear);
-      document.removeEventListener("input", clear);
-      document.removeEventListener("pointerdown", down, true);
-      document.removeEventListener("pointerup", up, true);
-      document.removeEventListener("pointercancel", cancel, true);
+      ro.disconnect();
+      sizeChanged.current = 0;
+    };
+  }, [floating]);
+
+  useLayoutEffect(() => {
+    heldNow.current = held;
+    if (!held) return;
+    if (moveWhenHeld.current) {
+      moveWhenHeld.current = false;
+      ask.current("all");
+    }
+    const moved = () => ask.current("messages");
+    const dropDue = drop.current;
+    document.addEventListener("focusin", moved);
+    return () => {
+      document.removeEventListener("focusin", moved);
+      heldNow.current = false;
+      dropDue(); // a move still due when the row stops being held is not made
     };
   }, [held]);
 
