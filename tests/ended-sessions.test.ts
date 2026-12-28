@@ -27,7 +27,7 @@ import {
 // round, an answer kept between requests, a failed read that signs people out or
 // fills the log, a slow read taken for a failed one, an old session refused by
 // the release, and any change at all in a hub that wires none of it.
-// Since the next release the list is given ten seconds: the wrong versions are a
+// Since v0.60.0 the list is given ten seconds: the wrong versions are a
 // read with no limit (a page waits for as long as the table does not answer), a
 // shorter limit, a limit that remembers the list was silent, a late answer or
 // failure heard twice, and a hub that is never told the list was not read.

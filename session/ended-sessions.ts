@@ -13,8 +13,8 @@
 // 4. A list that can't be read ends nobody's session: people carry on, and it is
 //    logged. (Owner's ruling; a named exception to "an outage never widens
 //    access", for this list only.) A list that has not answered within
-//    ENDED_SESSIONS_READ_LIMIT_MS counts as one that can't be read (the next
-//    release; DESIGN-CONVENTIONS §4 has the owner's words). Until then a slow
+//    ENDED_SESSIONS_READ_LIMIT_MS counts as one that can't be read
+//    (v0.60.0; DESIGN-CONVENTIONS §4 has the owner's words). Until then a slow
 //    list is waited for.
 // 5. A session lives seven days from its sign-in, however busy, so the list can
 //    forget a row after 31.
@@ -176,7 +176,7 @@ export type EndedSessionsCheck = {
 };
 
 /**
- * How long one request waits for the list (the next release). Past it the list
+ * How long one request waits for the list (v0.60.0). Past it the list
  * counts as not read: the person carries on and it is logged, as for a read that
  * failed. Ten seconds, so that a database waking from idle is still waited for.
  * One number for every hub; each request waits its own, and nothing remembers

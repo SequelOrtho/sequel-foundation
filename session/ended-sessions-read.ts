@@ -1,5 +1,5 @@
-// The read of a hub's list of ended sessions over connections of its own (the
-// next release; DESIGN-CONVENTIONS §4 "The list is given ten seconds"). Lifted
+// The read of a hub's list of ended sessions over connections of its own
+// (v0.60.0; DESIGN-CONVENTIONS §4 "The list is given ten seconds"). Lifted
 // from the Scheduler Hub's store. Pure like ./policy, which re-exports it: no
 // node:*, and no database driver of this package's. The hub hands in the pool,
 // made with its own `pg`:

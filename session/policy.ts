@@ -65,7 +65,7 @@ export {
   withSecondsLeft,
 } from "./ended-sessions";
 export type { EndedSession, EndedSessionReason, EndedSessionStore, EndedSessionsCheck } from "./ended-sessions";
-// The read of the list over connections of its own (the next release). No driver here: the hub hands in its pool.
+// The read of the list over connections of its own (v0.60.0). No driver here: the hub hands in its pool.
 export { ENDED_SESSIONS_READ_POOL, endedSessionsRead } from "./ended-sessions-read";
 export type { EndedSessionsPool } from "./ended-sessions-read";
 

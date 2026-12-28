@@ -1,4 +1,4 @@
-// The read of the list over connections of its own (the next release). The wrong
+// The read of the list over connections of its own (v0.60.0). The wrong
 // versions: a read left in the database after the check stopped waiting for it,
 // a connection the database never answers on kept in the pool, a lost
 // connection that stops the process, a time read in the machine's zone, a
