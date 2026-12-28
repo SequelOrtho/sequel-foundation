@@ -84,7 +84,7 @@ export {
   onRouterTransitionStart,
 } from "./nav-progress";
 export type { NavProgressPhase, NavProgressSnapshot, NavClickInfo, RouterTransitionInfo } from "./nav-progress";
-// The mark for a plain <a> that answers with a file: the bar starts nothing for it.
+// The mark for a plain <a> whose answer is sent as an attachment: the bar starts nothing for it.
 export { NAV_PROGRESS_ATTR, NAV_PROGRESS_OFF } from "./nav-progress-off";
 export { LinkPendingHint } from "./LinkPendingHint";
 // Header brand link (logo + title → Home) with the standard departure toast.

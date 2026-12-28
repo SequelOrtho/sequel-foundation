@@ -557,6 +557,6 @@ DESIGN-CONVENTIONS §3 "The Save row follows you…", items 3 and 8: the rule an
 
 ## Lessons learned (Dec 2026, the top bar and file links: v0.60.2)
 
-A plain `<a>` that answers with a file carries `{...NAV_PROGRESS_OFF}`, never `download` (DESIGN-CONVENTIONS "Navigation shows pending state too"). **An engineering choice, not an owner ruling.**
+Only a plain `<a>` whose answer is an attachment (`Content-Disposition: attachment`) carries `{...NAV_PROGRESS_OFF}`, never `download`; never a file shown in the tab, a `<Link>` or a link to a page (DESIGN-CONVENTIONS "Navigation shows pending state too"). **An engineering choice, not an owner ruling.**
 
 - **A constant a server component spreads lives outside `"use client"`** (`ui/nav-progress-off.ts`): from a client module the spread adds nothing.

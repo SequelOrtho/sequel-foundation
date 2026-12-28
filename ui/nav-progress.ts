@@ -121,7 +121,7 @@ export type NavClickInfo = {
   targetAttr: string | null;
   /** Whether the anchor carries a download attribute. */
   hasDownload: boolean;
-  /** The anchor's data-nav-progress attribute, if any: "off" (NAV_PROGRESS_OFF) says it answers with a file. */
+  /** The anchor's data-nav-progress attribute, if any: "off" (NAV_PROGRESS_OFF) says its answer is an attachment. */
   navProgressAttr?: string | null;
   button: number;
   metaKey: boolean;
@@ -172,7 +172,7 @@ export function clickStartsNavigation(info: NavClickInfo): boolean {
     return false;
   }
   if (info.hasDownload) return false;
-  // Marked as answering with a file: no page change follows to end the bar.
+  // Marked as answering with an attachment: no page change follows to end the bar.
   if (info.navProgressAttr === NAV_PROGRESS_OFF[NAV_PROGRESS_ATTR]) return false;
   if (info.targetAttr && info.targetAttr !== "_self") return false;
   if (!info.href) return false;
