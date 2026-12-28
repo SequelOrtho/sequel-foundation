@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { NAV_PROGRESS_ATTR, NAV_PROGRESS_OFF } from "./nav-progress-off";
 import { DISCARD_LINK_ATTR } from "./unsaved-guard";
 
 // Asks before a person leaves unsaved edits for another page of the app
@@ -20,7 +21,13 @@ import { DISCARD_LINK_ATTR } from "./unsaved-guard";
 // opens another tab, a download and a link to another site are left alone
 // (the page stays, or the browser's own prompt answers), and so is one marked
 // DISCARD_LINK_ATTR (Sign In Again on the signed-out screen: there is no
-// session left to save with). A link to a place on
+// session left to save with). A link marked as answering with an
+// attachment (NAV_PROGRESS_OFF, v0.60.2) is left to the browser too, as a
+// download is: when an attachment comes, the page stays and the edits with it.
+// If the answer is anything but an attachment (a sign-in page, an error page, a
+// JSON error, a file shown in the tab), the page unloads; what asks then is the
+// browser's own question, only where the editor also registers useUnsavedGuard,
+// and it asks at the press, whether or not a file comes. A link to a place on
 // the same page (the skip link) is followed without a new history entry.
 //
 // Back: while there are unsaved edits, and only then, the page has a second
@@ -47,6 +54,8 @@ export function inAppLeaveHref(e: MouseEvent, here: { origin: string; pathname: 
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null;
   const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
   if (!a || a.hasAttribute("download") || a.hasAttribute(DISCARD_LINK_ATTR) || (a.target && a.target !== "_self")) return null;
+  // Marked as answering with an attachment: when one comes, the page stays. Handed to the router instead, it would start the top bar with nothing to end it.
+  if (a.getAttribute(NAV_PROGRESS_ATTR) === NAV_PROGRESS_OFF[NAV_PROGRESS_ATTR]) return null;
   let url: URL;
   try {
     url = new URL(a.getAttribute("href") ?? "", here.href);

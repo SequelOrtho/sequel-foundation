@@ -16,9 +16,9 @@
 // something that is missing or has no height is null, and null is never inside
 // a rule (scripts/floating-save-check-rules.mjs); a run with no gated row exits 1.
 // Known gaps (DESIGN-CONVENTIONS §3, item 8(o)): it does not gate every state a
-// scenario rests on. Five rows judge "clear of the row" without reading again,
-// at that reading, that the row is still held (1 typing on the last line, 2
-// after Tab, 12, 13 and 16(f)). "Drawn" is height only. A
+// scenario rests on. Six rows, in five places, judge "clear of the row" without
+// reading again, at that reading, that the row is still held (1 typing on the
+// last line, 2 after Tab, which is two rows, 12, 13 and 16(f)). "Drawn" is height only. A
 // summary drawn above a focused field and a second form's row are not checked
 // here: scenarios 3e and 16(g) were removed because each passed without
 // gating its own state.

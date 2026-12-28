@@ -10,6 +10,7 @@ import {
   startNavProgress,
   useNavProgress,
 } from "./nav-progress";
+import { NAV_PROGRESS_ATTR } from "./nav-progress-off";
 
 // Global route-transition indicator: a thin brand-blue bar fixed to the top of
 // the viewport that starts when a navigation inside the app begins and
@@ -27,6 +28,11 @@ import {
 // This component's own listeners cover a plain <a>, and back and forward. They
 // cannot cover a <Link>: Next prevents that click's default to navigate itself,
 // and to a listener that looks the same as a click a handler cancelled.
+//
+// A plain <a> whose answer is sent as an attachment carries
+// {...NAV_PROGRESS_OFF} (v0.60.2, ui/nav-progress-off.ts, which says what must
+// not): no page change follows it, so nothing would end the bar before its
+// fail-safe.
 //
 // Fetch-then-push flows (create → router.push) can call startNavProgress()
 // imperatively next to the fetch; the pathname change completes it the same
@@ -68,6 +74,7 @@ function NavProgressBinding() {
         href: anchor.getAttribute("href"),
         targetAttr: anchor.getAttribute("target"),
         hasDownload: anchor.hasAttribute("download"),
+        navProgressAttr: anchor.getAttribute(NAV_PROGRESS_ATTR),
         button: e.button,
         metaKey: e.metaKey,
         ctrlKey: e.ctrlKey,
