@@ -34,8 +34,8 @@ import { onUnsavedChange, onlySavedSince, savingIsReported, unsavedState, watchF
 //     send or not sent when the question opened, whatever becomes of it later;
 //     an editor that left the page, or changed its key, before its answer; and
 //     a saved answer with something to read (useUnsavedGuard's `toRead`);
-//   - how the Sign Out then goes (the hold, the flush, the wait), and what
-//     stops it (the signed-out screen; another save refused): SignOutForm.
+//   - how the Sign Out then goes (the hold, the flush), and what stops it (the
+//     signed-out screen; another save under way or refused): SignOutForm.
 //
 // The description is a live region from the moment the question opens on a page
 // where an editor passes `saving`, so a change of words either way is a change

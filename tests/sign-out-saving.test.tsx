@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_OUT_SAVE_WAIT_MS, SessionWatch, SignOutForm, onBeforeSignOut } from "../session";
 import { resetSigningOutForTests } from "../session/channel";
 import { endSignOutWaitsForTests } from "../session/SignOutForm";
-import { SAVE_SETTLE_MS, resetSavesForTests, trackSave } from "../session/saves";
+import { SAVE_LAPSE_MS, SAVE_SETTLE_MS, resetSavesForTests, trackSave } from "../session/saves";
 import { resetSessionEndForTests } from "../session/session-end";
 import { SIGN_OUT_FORM_ATTR, SIGN_OUT_RESUME_GRACE_MS, resetUnreadBadgeForTests } from "../ui/UnreadBadge";
 import { resetUnsavedGuard, unsavedState, useUnsavedGuard } from "../ui/unsaved-guard";
@@ -247,22 +247,31 @@ describe("the answer arrives while the question is up", () => {
     expect(server).toHaveBeenCalledTimes(1);
   });
 
-  it("saved, and the page then sends its next save: that one is waited for, and what a page holds is sent first", async () => {
+  it("saved, and what a page holds is sent first, as at any press with nothing unsaved; a flush that sends nothing changes nothing", async () => {
     const flush = vi.fn();
     const off = onBeforeSignOut(flush);
     render(<Page />);
     await typeAndSend();
     await press("Sign Out");
     await answer(0, 200);
-    expect(flush).toHaveBeenCalledTimes(1); // as at any press with nothing unsaved
-    await pass(SAVE_SETTLE_MS - 50);
-    void window.fetch("/api/next", { method: "POST" });
-    await pass(2000);
-    expect(posted).toEqual([]);
-    await answer(1, 200);
+    expect(flush).toHaveBeenCalledTimes(1);
     await pass(SAVE_SETTLE_MS);
     expect(posted).toEqual(["/auth/sign-out"]);
     off();
+  });
+
+  it("the tab is closed just after the post, on a page that has turned unsaved: the page-leaving request goes too", async () => {
+    const beacon = vi.fn((_url: string) => true);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { sendBeacon: beacon }));
+    render(<Page />);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+    await act(async () => void fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "one more" } }));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(beacon.mock.calls.map(([url]) => url)).toEqual(["/auth/sign-out?page-went=1"]);
   });
 
   it("two forms being sent: the first answer changes nothing, the second finishes it", async () => {
@@ -430,9 +439,14 @@ describe("two editors being sent, one of them refused, and then only the other i
     return view;
   }
   async function otherSavedAndNobodySignedOut() {
+    const flush = vi.fn();
+    const off = onBeforeSignOut(flush);
     expect(question()).toEqual(SAVING_OUT); // as in v0.58.4: what is left is being sent
     await answer(1, 200);
     expect(question()).toBeNull();
+    expect(button("Sign Out").getAttribute("aria-busy")).toBeNull(); // no Sign Out began, not even one called off
+    expect(flush).not.toHaveBeenCalled();
+    off();
     await pass(SIGN_OUT_SAVE_WAIT_MS + SIGN_OUT_RESUME_GRACE_MS);
     expect(posted).toEqual([]);
     expect(button("Sign Out").getAttribute("aria-busy")).toBeNull();
@@ -533,6 +547,17 @@ describe("the session ends in another tab while the question is up", () => {
     expect(screenShows()).toBe(true);
   });
 
+  it("NOT a Sign Out the person pressed: that one is still posted when its wait ends", async () => {
+    render(<Page />);
+    void window.fetch("/api/other", { method: "POST" });
+    await press("Sign Out");
+    await signedOutElsewhere();
+    expect(screenShows()).toBe(true);
+    await answer(0, 200);
+    await pass(SAVE_SETTLE_MS);
+    expect(posted).toEqual(["/auth/sign-out"]);
+  });
+
   it("nor when it ends in the hold after the save landed, also if the tab is then closed", async () => {
     const beacon = vi.fn(() => true);
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { sendBeacon: beacon }));
@@ -548,8 +573,9 @@ describe("the session ends in another tab while the question is up", () => {
   });
 });
 
-// The owner's ruling, 2026-12-28 (session/SignOutForm.tsx, watchForWork): the person is told. How is decided here.
-describe("another save is refused or fails after the Sign Out has started by itself", () => {
+// The owner's ruling, 2026-12-28 (session/SignOutForm.tsx, watchForWork): the person is told. How is decided here:
+// with anything else under way nobody is signed out, so the page is there to say how it was answered.
+describe("another save is under way when the last edit is saved, or begins or fails in the hold", () => {
   /** A save of the page's own that no guard knows about, saying what it was answered. */
   function Autosave() {
     const [said, setSaid] = useState("");
@@ -566,14 +592,19 @@ describe("another save is refused or fails after the Sign Out has started by its
     );
   }
   const page = (extra: ReactNode = null) => <><Page /><Autosave />{extra}</>;
+  /** The entry is saved while the other save has no answer: the question closes, and no Sign Out has begun. */
   async function landedWithOneUnderWay(view = page()) {
+    const flush = vi.fn();
+    const off = onBeforeSignOut(flush);
     render(view);
     await press("Save other"); // 0
     await typeAndSend(); // 1
     await press("Sign Out");
     await answer(1, 200);
     expect(question()).toBeNull();
-    expect(button("Signing Out…")).toBeTruthy();
+    expect(button("Sign Out").getAttribute("aria-busy")).toBeNull();
+    expect(flush).not.toHaveBeenCalled();
+    off();
   }
   async function calledOff() {
     const out = button("Sign Out");
@@ -583,17 +614,20 @@ describe("another save is refused or fails after the Sign Out has started by its
     expect(posted).toEqual([]);
   }
 
-  it.each([["during the 150 ms hold", 50], ["during the five-second wait", 3000]])("refused %s: called off at once, and its words are there", async (_, ms) => {
+  it.each([
+    ["refused", new Response("{}", { status: 409 }), "Not saved."],
+    ["saved", new Response("{}"), "Kept."],
+  ])("under way, then %s: nobody is signed out, and the page says how it was answered", async (_, res, words) => {
     await landedWithOneUnderWay();
-    await pass(ms);
-    await answer(0, 409);
-    expect(screen.getByText("Not saved.")).toBeTruthy();
+    await pass(3000);
+    await act(async () => answers[0](res));
+    expect(screen.getByText(words)).toBeTruthy();
     await calledOff();
     await press("Sign Out"); // and the next press is an ordinary one
     expect(posted).toEqual(["/auth/sign-out"]);
   });
 
-  it("the request fails: called off", async () => {
+  it("under way, then the request fails: the same", async () => {
     let fail!: (e: Error) => void;
     server.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
     render(page());
@@ -601,13 +635,25 @@ describe("another save is refused or fails after the Sign Out has started by its
     await typeAndSend();
     await press("Sign Out");
     await answer(0, 200);
+    expect(button("Sign Out")).toBeTruthy();
     await pass(1000);
     await act(async () => fail(new TypeError("Failed to fetch")));
     expect(screen.getByText("Not saved.")).toBeTruthy();
     await calledOff();
   });
 
-  it("two editors saved, then a third save refused: called off", async () => {
+  it("never answered: nobody is signed out, also once it has stopped counting for a press", async () => {
+    render(page());
+    await press("Save other");
+    await pass(SAVE_LAPSE_MS + 1000);
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(1, 200);
+    expect(question()).toBeNull();
+    await calledOff();
+  });
+
+  it("two editors saved, a third save under way and then refused: nobody", async () => {
     render(page(<EntryForm guard="second" />));
     await press("Save other"); // 0
     for (const input of screen.getAllByLabelText("Entry")) {
@@ -618,31 +664,36 @@ describe("another save is refused or fails after the Sign Out has started by its
     await answer(1, 200);
     expect(question()).toEqual(SAVING_OUT);
     await answer(2, 200);
-    expect(button("Signing Out…")).toBeTruthy();
-    await pass(1000);
+    expect(question()).toBeNull();
     await answer(0, 500);
     await calledOff();
   });
 
-  it("refused in the body of a 200, by a form that is unsaved again: called off", async () => {
-    function Next() {
-      const [state, setState] = useState<"" | "sending" | "refused">("");
-      useUnsavedGuard("next", state !== "", { saving: state === "sending" });
-      const send = async () => {
-        setState("sending");
-        await fetch("/api/next", { method: "POST" });
-        setState("refused");
-      };
-      return <button onClick={() => void send()}>Send next</button>;
-    }
-    render(page(<Next />));
+  it.each([200, 409])("one begins in the hold and is answered %s within it: called off at once, and nothing goes later", async (status) => {
+    render(page());
     await typeAndSend(); // 0
     await press("Sign Out");
     await answer(0, 200);
-    await act(async () => void fireEvent.click(screen.getByText("Send next"))); // the page's next save, 1
-    await pass(1000);
     expect(button("Signing Out…")).toBeTruthy();
-    await answer(1, 200);
+    await pass(50);
+    await act(async () => void fireEvent.click(screen.getByText("Save other"))); // 1
+    expect(button("Sign Out")).toBeTruthy();
+    await answer(1, status);
+    await calledOff();
+  });
+
+  it("one the count cannot see (sent without fetch) is known by its editor's guard", async () => {
+    function Uncounted() {
+      const [sending, setSending] = useState(false);
+      useUnsavedGuard("uncounted", sending, { saving: sending });
+      return <button onClick={() => setSending(true)}>Send uncounted</button>;
+    }
+    render(page(<Uncounted />));
+    await typeAndSend();
+    await press("Sign Out");
+    await answer(0, 200);
+    await act(async () => void fireEvent.click(screen.getByText("Send uncounted")));
+    expect(unsavedState()).toBe("saving");
     await calledOff();
   });
 
@@ -681,19 +732,25 @@ describe("another save is refused or fails after the Sign Out has started by its
     await calledOff();
   });
 
-  it.each([200, 303])("answered %s: that is no refusal, and the Sign Out goes", async (status) => {
-    await landedWithOneUnderWay();
-    await pass(1000);
+  it.each([[200, 1], [303, 1], [409, 0]])("answered %s behind the question: a redirect is no refusal", async (status, posts) => {
+    render(page());
+    await press("Save other");
+    await typeAndSend();
+    await press("Sign Out");
     await act(async () => answers[0](new Response(null, { status })));
-    await pass(SAVE_SETTLE_MS);
-    expect(posted).toEqual(["/auth/sign-out"]);
+    await answer(1, 200);
+    await pass(SIGN_OUT_SAVE_WAIT_MS);
+    expect(posted).toHaveLength(posts);
   });
 
-  it("never answered: it goes at five seconds, as for a press (on the owner's list)", async () => {
-    await landedWithOneUnderWay();
-    await pass(SIGN_OUT_SAVE_WAIT_MS - 1);
-    expect(posted).toEqual([]);
-    await pass(1);
+  it("a save refused before the question opened does not count against it", async () => {
+    render(<Page />);
+    await typeAndSend();
+    await answer(0, 409);
+    await press("Send");
+    await press("Sign Out");
+    await answer(1, 200);
+    await pass(SAVE_SETTLE_MS);
     expect(posted).toEqual(["/auth/sign-out"]);
   });
 
@@ -716,7 +773,7 @@ describe("another save is refused or fails after the Sign Out has started by its
   });
 });
 
-it("the page's fetch was replaced while the question was up: the next save is counted again, and waited for", async () => {
+it("the page's fetch was replaced while the question was up: the next save is counted again, and calls the Sign Out off", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   render(<Page />);
   await typeAndSend();
@@ -724,11 +781,8 @@ it("the page's fetch was replaced while the question was up: the next save is co
   window.fetch = server as unknown as typeof fetch;
   await answer(0, 200);
   void window.fetch("/api/next", { method: "POST" });
-  await pass(2000);
+  await pass(SIGN_OUT_SAVE_WAIT_MS);
   expect(posted).toEqual([]);
-  await answer(1, 200);
-  await pass(SAVE_SETTLE_MS);
-  expect(posted).toEqual(["/auth/sign-out"]);
   expect(warn).toHaveBeenCalledTimes(1);
   warn.mockRestore();
 });

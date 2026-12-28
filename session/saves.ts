@@ -3,9 +3,11 @@
 //
 // A hub that ends a session on the server refuses every later request made
 // with it. A save sent just before Sign Out is pressed, and handled after it,
-// was refused, and the edit went with the page. So the Sign Out button waits,
+// was refused, and the edit went with the page. So a press of Sign Out waits,
 // for a bounded time counted from the press, until the page's saves have been
-// answered, and then signs out whatever the answers were.
+// answered, and then signs out whatever the answers were. A Sign Out finished
+// by a save that landed under its question (v0.58.5) waits for no save: it
+// asks here whether any is under way (savesUnanswered), and then does not go.
 //
 // Three ways a save becomes known here:
 //   - `trackSameOriginWrites()` (SessionWatch calls it): every request the page
@@ -21,7 +23,7 @@
 // nothing is counted and nothing is kept, so one person's request can never
 // wait on another's.
 
-/** The longest Sign Out waits for saves, counted from the press (or from the answer that finished a Sign Out under its question). */
+/** The longest Sign Out waits for saves, counted from the press. */
 export const SIGN_OUT_SAVE_WAIT_MS = 5000;
 
 /**
@@ -67,9 +69,13 @@ type Registry = {
   /** Each save still counted: when it began, and a promise that resolves when it is answered. */
   saves: Map<object, { began: number; gone: Promise<void>; done: () => void }>;
   flushes: Set<Flush>;
-  /** How many saves were refused or failed, and who asked to hear of it. Optional: another copy of this module may have made the registry. */
+  // Optional, these three: another copy of this module may have made the registry.
+  /** Every save not answered yet, also one that has stopped counting in `saves`. */
+  unanswered?: Set<object>;
+  /** How many saves were refused or failed. */
   failed?: number;
-  onFailed?: Set<() => void>;
+  /** Told when a save begins, and when one is refused or fails. */
+  onNews?: Set<() => void>;
   fetchWrap: FetchWrap | null;
 };
 
@@ -109,19 +115,25 @@ export function trackSave<P extends PromiseLike<unknown>>(save: P): P {
     answered();
   };
   reg.saves.set(entry, { began: Date.now(), gone, done });
+  const unanswered = (reg.unanswered ??= new Set());
+  unanswered.add(entry);
+  tellNews(reg);
   try {
     // Both arms handled here, so this adds no unhandled rejection of its own.
     save.then(
       (answer) => {
+        unanswered.delete(entry);
         done();
         if (isRefusal(answer)) saveFailed(reg);
       },
       () => {
+        unanswered.delete(entry);
         done();
         saveFailed(reg);
       },
     );
   } catch {
+    unanswered.delete(entry);
     done();
   }
   return save;
@@ -137,27 +149,41 @@ function isRefusal(answer: unknown): boolean {
 
 function saveFailed(reg: Registry): void {
   reg.failed = (reg.failed ?? 0) + 1;
-  for (const listener of Array.from(reg.onFailed ?? [])) listener();
+  tellNews(reg);
+}
+
+function tellNews(reg: Registry): void {
+  for (const listener of Array.from(reg.onNews ?? [])) listener();
 }
 
 /**
  * How many counted saves this page has had refused or failed, a flush that
  * threw included. Only an answer that says so is known: one that refuses in
- * the body of a 200 is not.
+ * the body of a 200 is not. A request the page aborted itself counts: a
+ * timeout made by hand rejects in the same way, and is a real failure.
  */
 export function savesFailed(): number {
   return registry()?.failed ?? 0;
 }
 
-/** Calls back when savesFailed goes up; returns the function that stops it. */
-export function onSaveFailed(listener: () => void): () => void {
+/** Calls back when a save begins, and when savesFailed goes up; returns the function that stops it. */
+export function onSaveNews(listener: () => void): () => void {
   const reg = registry();
   if (!reg) return () => {};
-  const listeners = (reg.onFailed ??= new Set());
+  const listeners = (reg.onNews ??= new Set());
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
+}
+
+/**
+ * How many saves have had no answer yet, however long ago they began: unlike
+ * savesInFlight it does not stop counting one after SAVE_LAPSE_MS. For a Sign
+ * Out that nobody pressed again, which must never go over one.
+ */
+export function savesUnanswered(): number {
+  return Math.max(registry()?.unanswered?.size ?? 0, savesInFlight());
 }
 
 /** How many saves are under way now. */
@@ -394,7 +420,8 @@ export function resetSavesForTests(): void {
   for (const { done } of Array.from(reg.saves.values())) done();
   reg.flushes.clear();
   reg.failed = 0;
-  reg.onFailed?.clear();
+  reg.onNews?.clear();
+  reg.unanswered?.clear();
   if (reg.fetchWrap) {
     if (window.fetch === reg.fetchWrap.wrapper) window.fetch = reg.fetchWrap.original;
     reg.fetchWrap.users.clear();
