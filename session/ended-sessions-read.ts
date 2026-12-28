@@ -51,9 +51,10 @@
 //
 // Not counted: the time a question takes to reach the database (above); and a
 // clock set back while the read waits for its connection or while a round trip
-// is under way, which reads as a wait or a round trip that took no time (a
-// clock set back never gives more than the whole limit, but the database's
-// stop is then later than the bound above by as long as that time was).
+// is under way: that wait or round trip then reads as shorter than it was (as
+// no time at all, if the clock went back by at least as much). A clock set
+// back never gives more than the whole limit, but the database's stop can then
+// be later than the bound above, by no more than the time that was not counted.
 //
 // On a platform that freezes the server once it has answered, the driver's drop
 // and the wait's end are timers of the server's and may not run until it runs
