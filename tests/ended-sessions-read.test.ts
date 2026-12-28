@@ -2,7 +2,9 @@
 // versions: a read left in the database after the check stopped waiting for it,
 // a connection the database never answers on kept in the pool, a lost
 // connection that stops the process, a time read in the machine's zone, a
-// pattern match, and a read given back to the pool inside its transaction.
+// pattern match, a read given back to the pool inside its transaction, and a
+// list asked after its limit (or with a whole new allowance) because the round
+// trip before it was slow.
 // The real-database half needs UNDO_PG_URL (CI sets it; skipped locally without).
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -124,6 +126,48 @@ describe("the list's own pool", () => {
       }
     } finally {
       vi.useRealTimers();
+    }
+  });
+  it("a slow BEGIN is counted: the database's stop is set again with what is left, the list's question gets the driver's limit from what is left, and a quick one sets nothing again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const SELECT = `SELECT "key", "endedAt" AT TIME ZONE 'UTC' AS "endedAt" FROM "EndedSession" WHERE "key" = ANY($1::text[]) [["session:a"]]`;
+    /** A read whose questions each move the clock on by the time given for them, in order. */
+    const read = async (took: number[]) => {
+      const times = [...took];
+      const { made, done, limits } = standIn(async () => (vi.setSystemTime(Date.now() + (times.shift() ?? 0)), { rows: [] }));
+      await endedSessionsRead(made).find(["session:a"]);
+      await turn();
+      return { done, limits };
+    };
+    // BEGIN took four seconds: both of the list's limits are four seconds smaller.
+    const slow = await read([4_000]);
+    expect(slow.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", "SET LOCAL statement_timeout = 6500", SELECT, "COMMIT", "given back"]);
+    expect(slow.limits).toEqual([11_000, 7_000, 7_000]);
+    // The setting that followed was slow too: set once more, and the list is asked with what is left then.
+    const twice = await read([4_000, 300, 250]);
+    expect(twice.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", "SET LOCAL statement_timeout = 6500", "SET LOCAL statement_timeout = 6200", SELECT, "COMMIT", "given back"]);
+    expect(twice.limits).toEqual([11_000, 7_000, 6_700, 6_450]);
+    // A quarter of a second is kept (the stated bound); a millisecond more is not.
+    const quick = await read([250]);
+    expect(quick.done).toEqual(["BEGIN; SET LOCAL statement_timeout = 10500", SELECT, "COMMIT", "given back"]);
+    expect(quick.limits).toEqual([11_000, 10_750]);
+    expect((await read([251])).done[1]).toBe("SET LOCAL statement_timeout = 10249");
+    // A clock set back during BEGIN gives no more than the whole limit.
+    expect((await read([-60_000])).limits).toEqual([11_000, 11_000]);
+  });
+  it("a read whose BEGIN, or the setting after it, is answered only after its ten seconds never asks the list: the connection is dropped, not given back, and it fails by the limit's name", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    for (const took of [[10_000], [10_300], [4_000, 6_000], [9_000, 400, 600]]) {
+      const times = [...took];
+      const { made, done } = standIn(async () => (vi.setSystemTime(Date.now() + (times.shift() ?? 0)), { rows: [] }));
+      await expect(endedSessionsRead(made).find(["session:a"]), String(took)).rejects.toBeInstanceOf(EndedSessionsReadTimeout);
+      await turn();
+      expect(done.some((text) => text.startsWith("SELECT")), String(took)).toBe(false);
+      expect(done.at(-1), String(took)).toBe("dropped");
+      expect(done, String(took)).not.toContain("given back");
+      expect(done, String(took)).not.toContain("COMMIT");
     }
   });
 });
@@ -304,6 +348,83 @@ describe.skipIf(!URL)("the list's own pool, reads arriving a little apart (real 
         await holder.query("ROLLBACK").catch(() => {});
         await holder.end();
         await list.close();
+        await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        await admin.end();
+        vi.restoreAllMocks();
+      }
+    },
+    30_000,
+  );
+});
+
+describe.skipIf(!URL)("the list's own pool, a BEGIN held back on its way (real Postgres)", () => {
+  // The stated bound: the database's stop of the list's question falls no later
+  // than 751 ms after the limit. A second here: the bound, and room for this
+  // test's own look every 50 ms.
+  const BOUND_MS = 1_000;
+  it(
+    "a locked list, and BEGIN held in the client for 9 s and for 10.3 s: each check carries on at ten seconds, the first read is gone from the database within the bound, and the second never asks the list",
+    async () => {
+      const admin = new pg.Client({ connectionString: URL });
+      await admin.connect();
+      const schema = `${SCHEMA}_held`;
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE; CREATE SCHEMA ${schema}; CREATE TABLE ${schema}."EndedSession" ("key" TEXT PRIMARY KEY, "endedAt" TIMESTAMP(3) NOT NULL, "reason" TEXT NOT NULL)`);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const holder = new pg.Client({ connectionString: URL });
+      await holder.connect();
+      /** A pool whose BEGIN leaves the client only after `held` ms, as behind a pooler with no free connection. Named, so its reads can be told apart on the server. */
+      const heldBack = (held: number) => {
+        const pool = new pg.Pool({ connectionString: URL, options: `-c search_path=${schema}`, application_name: `held-${held}`, ...ENDED_SESSIONS_READ_POOL });
+        const list = endedSessionsRead(() => ({
+          on: pool.on.bind(pool) as EndedSessionsPool["on"],
+          end: () => pool.end(),
+          connect: async () => {
+            const connection = await pool.connect();
+            const query = connection.query.bind(connection) as (question: unknown) => Promise<{ rows: unknown[] }>;
+            return {
+              on: (event, listener) => connection.on(event, listener as (error: Error) => void),
+              release: (error) => connection.release(error),
+              query: async (question) => {
+                if (typeof question !== "string" && question.text.startsWith("BEGIN")) await new Promise((resolve) => setTimeout(resolve, held));
+                return query(question);
+              },
+            };
+          },
+        }));
+        const jwt = holdSignOut(
+          { readCookie: () => undefined, endedSessions: { store: { end: async () => {}, find: list.find }, addresses: () => [], perRequest: () => ({}) } },
+          ({ token }: { token: Record<string, unknown> }) => token,
+        );
+        return { pool, list, jwt, held };
+      };
+      const cases = [heldBack(9_000), heldBack(10_300)];
+      try {
+        await holder.query(`BEGIN; LOCK TABLE ${schema}."EndedSession" IN ACCESS EXCLUSIVE MODE`);
+        const began = Date.now();
+        const carriedOn = cases.map(({ jwt, held }) => jwt({ token: { sid: `held-${held}`, signedInAt: began - 60_000 } }).then((answer: unknown) => ({ answer, waited: Date.now() - began })));
+        /** When, counted from the asking, each pool's read of the list was seen on the server. */
+        const seen: Record<string, number[]> = { "held-9000": [], "held-10300": [] };
+        while (Date.now() - began < ENDED_SESSIONS_READ_LIMIT_MS + 2_500) {
+          const there = await admin.query(`SELECT application_name FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle' AND query LIKE '%FROM "EndedSession" WHERE%'`);
+          for (const { application_name } of there.rows) seen[application_name]?.push(Date.now() - began);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        for (const { answer, waited } of await Promise.all(carriedOn)) {
+          expect(answer).not.toBeNull(); // nobody is signed out
+          expect(waited).toBeGreaterThanOrEqual(ENDED_SESSIONS_READ_LIMIT_MS - 50);
+          expect(waited).toBeLessThan(ENDED_SESSIONS_READ_LIMIT_MS + 450);
+        }
+        // Held for nine seconds: the list is asked with the second that is left, and stopped by the database within the bound.
+        expect.soft(seen["held-9000"].length).toBeGreaterThan(0);
+        expect.soft(Math.min(...seen["held-9000"])).toBeGreaterThanOrEqual(9_000);
+        expect.soft(Math.max(...seen["held-9000"])).toBeLessThan(ENDED_SESSIONS_READ_LIMIT_MS + BOUND_MS);
+        // Held past the limit: the list is never asked.
+        expect.soft(seen["held-10300"]).toEqual([]);
+        for (const { pool } of cases) expect([pool.totalCount, pool.waitingCount]).toEqual([0, 0]); // dropped, not kept
+      } finally {
+        await holder.query("ROLLBACK").catch(() => {});
+        await holder.end();
+        for (const { list } of cases) await list.close();
         await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
         await admin.end();
         vi.restoreAllMocks();
