@@ -63,7 +63,7 @@ Three documents carry the accumulated know-how; read them before building anythi
    ```jsonc
    // package.json
    "dependencies": {
-     "@sequel/foundation": "github:SequelOrtho/sequel-foundation#v0.60.4"
+     "@sequel/foundation": "github:SequelOrtho/sequel-foundation#v0.60.5"
    }
    ```
 
