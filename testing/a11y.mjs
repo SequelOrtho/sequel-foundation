@@ -76,64 +76,25 @@ export function sameOriginLinks(hrefs, pageUrl) {
 export function isBrokenLink(result) {
     return Boolean(result.error) || result.status >= 400 || result.status === 0;
 }
-/** The first line of what was thrown; Playwright puts its call log on the lines after it. */
-function firstLineOf(e) {
-    const text = e instanceof Error ? e.message : String(e);
-    return text.split(/\r?\n/, 1)[0];
-}
-/**
- * True when a thrown value is a connection reset: the server closed a kept-alive
- * connection as the request was written to it. Matched narrowly. A `code` on
- * the error, or else on its `cause`, decides alone: a reset only when it is
- * exactly "ECONNRESET". With no code, the FIRST line of the message decides:
- * a reset only when it holds the word ECONNRESET or the words "socket hang up"
- * (Playwright hands the message on without the code:
- * "apiRequestContext.get: read ECONNRESET"). A timeout, a refused connection
- * (ECONNREFUSED), a failed name lookup and every other error are not resets.
- */
-export function isConnectionReset(e) {
-    const codeOf = (x) => (x !== null && typeof x === "object" && typeof x.code === "string" ? x.code : undefined);
-    const code = codeOf(e) ?? codeOf(e !== null && typeof e === "object" ? e.cause : undefined);
-    if (code !== undefined)
-        return code === "ECONNRESET";
-    return /\bECONNRESET\b|\bsocket hang up\b/.test(firstLineOf(e));
-}
 /**
  * Fetches each link (following redirects) a few at a time and returns the
  * broken ones. `fetcher` returns the final status; with Playwright, whose
  * `page.request` carries the signed-in test session (plain `fetch` does not):
  * `async (url) => ({ status: (await page.request.get(url)).status() })`.
- *
- * A fetcher that throws a connection reset (`isConnectionReset`) is asked for
- * that link once more (v0.60.6), and the second ask decides: its status is
- * taken as it is, and a second throw is the broken link. Nothing else is asked
- * twice: an answer with a status, whatever the status, stands the first time,
- * and so does any other error. So the documented fetcher needs no retry of
- * its own (`maxRetries` on the GET would make up to four asks).
- * `{ retryReset: false }` turns the second ask off.
  */
-export async function findBrokenLinks(urls, fetcher, { concurrency = 4, retryReset = true } = {}) {
+export async function findBrokenLinks(urls, fetcher, { concurrency = 4 } = {}) {
     const results = [];
     let next = 0;
-    const failed = (url, e, note = "") => ({ url, status: 0, error: (e instanceof Error ? e.message : String(e)) + note });
-    async function ask(url) {
-        try {
-            return { url, status: (await fetcher(url)).status };
-        }
-        catch (e) {
-            if (!retryReset || !isConnectionReset(e))
-                return failed(url, e);
-        }
-        try {
-            return { url, status: (await fetcher(url)).status };
-        }
-        catch (e) {
-            return failed(url, e, " (asked twice: the first ask ended in a connection reset)");
-        }
-    }
     async function worker() {
         while (next < urls.length) {
-            results.push(await ask(urls[next++]));
+            const url = urls[next++];
+            try {
+                const res = await fetcher(url);
+                results.push({ url, status: res.status });
+            }
+            catch (e) {
+                results.push({ url, status: 0, error: e instanceof Error ? e.message : String(e) });
+            }
         }
     }
     await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, urls.length)) }, worker));
