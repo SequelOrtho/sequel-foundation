@@ -23,3 +23,16 @@ export declare function fallbackChromiumPath(pinnedPath: string | undefined, opt
  * is on the machine (a Claude Code cloud session), else `{}`.
  */
 export declare function chromiumLaunchOptions(pinnedPath: string | undefined, options?: ChromiumFallbackOptions): { executablePath?: string };
+/**
+ * The keep-alive timeout of the server a browser check starts, in
+ * milliseconds: one hour, longer than a whole run (DESIGN-CONVENTIONS §8
+ * "The browser check's server keeps its connections for the whole run").
+ */
+export declare const CHECK_SERVER_KEEP_ALIVE_MS: number;
+/**
+ * The flag for the `next start` of Playwright's `webServer` command, and of
+ * nothing else: "--keepAliveTimeout 3600000".
+ *
+ *   webServer: { command: `npx next start -p 3100 ${keepAliveFlag()}`, … }
+ */
+export declare function keepAliveFlag(): string;
