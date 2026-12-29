@@ -18,7 +18,7 @@ This file is the part every session loads. Its long entries live under `docs/cla
 
 - `npm test` — vitest (node env by default; component tests opt into jsdom with a `// @vitest-environment jsdom` pragma).
 - `npm run typecheck` — tsc. CI runs both plus an iCloud-conflict-copy guard; keep them green locally before pushing.
-- `npm run check:browser` — the floating Save row in headless Chromium. Local only: Playwright is not a dependency, so CI does not run it.
+- `npm run check:browser` — the floating Save row in headless Chromium. Local only: Playwright is not a dependency, so CI does not run it. `node scripts/theme-stamp-browser-check.mjs`: the first theme stamp, likewise.
 
 ## Releasing
 
@@ -573,7 +573,7 @@ No shipped code changed. The owner's standing rule of 2026-12-28 is in docs/WORK
 
 Notes only: no shipped code, test or workflow changed. DESIGN-CONVENTIONS §4 "A browser runs only what the hub says a response is" and ADOPTING "At the v0.60.4 pin", step 1, said no deploy had shown the platform half; they now say what one did. **Engineering choices, not owner rulings,** except that the header check itself was allowed by the owner on 2026-12-28, as the coordinating session reported it (none of his words were handed on, so none are quoted).
 
-- **Shown, and by whom.** On 2026-12-28 one hub that had taken the three places was deployed on the hosting platform, and the coordinating session made that one check: six unauthenticated GET requests to that hub's own platform address: five read for their headers, and one that fetched the sign-in page's body to find a build file's address, whose headers were not recorded. All five carried the header: the proxy's signed-out 307 for a guarded page, the proxy's signed-out 401 for a guarded API route, the sign-in page (200), one file under `/_next/static/chunks/` (200, with a cache status naming the platform's edge), and a guarded page's address with a closing slash, which the proxy answered with its 307 and the header (Next's own path-tidying 308 did not occur there for that guarded path). The check read only whether the header was there; which of the three places set it on each answer follows from the plugin's source, not from the check.
+- Shown, and by whom. On 2026-12-28 one hub that had taken the three places was deployed on the hosting platform, and the coordinating session made that one check: six… → `lessons-learned-s40-03`
 - **Not checked on any deploy:** an image resized under `/_next/image`; Next's bare 500; any signed-in page or signed-in API answer; whether the path-tidying 308 occurs on the platform for a doubled slash or for a path the proxy lets through.
 - **Two more answers without the header, seen under `next start` only:** Next's bare 500 and the HTTP server's own refusals before Next is reached (400, 417, 431). §4 lists them; the list is what has been found, not a claim that there are no others.
 
@@ -585,3 +585,7 @@ A hub's browser check starts `next start` with a keep-alive timeout longer than 
 - **Never answer such a failure with a retry.** One in the link helper was built and withdrawn before release: some hubs of the family already ran with the flag.
 - **The cost.** The test server differs from a default `next start` in this one setting.
 - **Not verified:** whether CI's Node has the same 1 s buffer; the rate on a real runner.
+
+## Lessons learned (Dec 2026, the first theme stamp and a scan at rest: v0.61.0)
+
+- A theme stamped after the page is painted fades every control, and a scan can read the fade. ThemeToggle stamps before the paint and holds transitions off for that one stamp… → `lessons-learned-s17-02`

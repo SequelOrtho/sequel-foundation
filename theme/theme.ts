@@ -56,5 +56,12 @@ export function themeInitScript(storageKey: string = DEFAULT_THEME_STORAGE_KEY):
   )});if(m!=="light"&&m!=="dark")m="system";var d=m==="dark"||(m==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";}catch(e){}})();`;
 }
 
+// The attribute <html> carries for the ONE stamp ThemeToggle makes at mount on
+// a page where the inline script above did not run (a page Next draws in the
+// browser). brand/theme.css answers it with `transition: none`, so that stamp
+// is not drawn as a fade from the light colours; ThemeToggle takes it off two
+// frames later. Never set on a page the script stamped, nor by a theme switch.
+export const THEME_STAMP_HOLD_ATTRIBUTE = "data-theme-stamping";
+
 // Convenience for apps on the default key.
 export const THEME_INIT_SCRIPT = themeInitScript();

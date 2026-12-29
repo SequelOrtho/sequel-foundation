@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import {
   DEFAULT_THEME_STORAGE_KEY,
+  THEME_STAMP_HOLD_ATTRIBUTE,
   THEME_MODE_HINT,
   THEME_MODE_LABEL,
   isThemeMode,
@@ -35,9 +36,40 @@ function subscribe(listener: () => void) {
   };
 }
 
+function resolved(mode: ThemeMode): "light" | "dark" {
+  return resolveTheme(mode, window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+
 function apply(mode: ThemeMode) {
-  const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  document.documentElement.dataset.theme = resolveTheme(mode, systemDark);
+  document.documentElement.dataset.theme = resolved(mode);
+}
+
+// Transitions held off for one stamp (v0.61.0). <html> takes
+// THEME_STAMP_HOLD_ATTRIBUTE, which brand/theme.css answers with
+// `transition: none`, and loses it at the start of the second frame after: the
+// first frame is drawn in the stamped theme with the hold on, so taking the
+// hold off changes no colour and starts no fade. (Taken off in the first
+// frame's callback, that frame's style pass could meet the new theme with
+// transitions back on. That was not seen on the check's page; two frames is
+// the order that does not depend on it.) The release is the module's, not a
+// component's: it runs whether or not the toggle is still mounted, so an
+// unmount leaves nothing behind, and React strict mode's second run of the
+// effect finds the theme already right and neither sets nor clears anything.
+// In a tab that is not shown no frame comes, and the attribute waits for one.
+// Each hold releases itself; when two overlap, the later one's release is the
+// one that takes the attribute off.
+let lastHold = 0;
+function holdTransitionsForThisStamp() {
+  const root = document.documentElement;
+  const mine = (lastHold += 1);
+  root.setAttribute(THEME_STAMP_HOLD_ATTRIBUTE, "");
+  const nextFrame: (cb: () => void) => unknown =
+    typeof window.requestAnimationFrame === "function" ? (cb) => window.requestAnimationFrame(cb) : (cb) => window.setTimeout(cb, 16);
+  nextFrame(() =>
+    nextFrame(() => {
+      if (mine === lastHold) root.removeAttribute(THEME_STAMP_HOLD_ATTRIBUTE);
+    }),
+  );
 }
 
 const ICON: Record<ThemeMode, string> = { light: "☀️", dark: "🌙", system: "🖥️" };
@@ -69,15 +101,31 @@ export function ThemeToggle({
     () => "system" as ThemeMode,
   );
 
-  // Stamp the resolved theme on mount as well as on change. The inline
-  // pre-hydration script normally does this first, but a page Next renders
-  // in the browser — a `forbidden()` / `notFound()` thrown by a page with no
-  // loading.tsx arrives as an empty shell — never runs that script, and the
-  // 403/404 page then drew light components on a dark ground (v0.26.1).
-  // Idempotent when the script did run. While in system mode, also follow
-  // live browser-appearance changes.
+  // Stamp the resolved theme on mount. The inline pre-hydration script
+  // normally does this first, but a page Next renders in the browser — a
+  // `forbidden()` / `notFound()` thrown by a page with no loading.tsx arrives
+  // as an empty shell — never runs that script, and the 403/404 page then
+  // drew light components on a dark ground (v0.26.1).
+  //
+  // In a layout effect, so the stamp lands before the browser paints what
+  // React has just put in the page; as a passive effect it could come after
+  // that paint, and in dark mode the page's buttons were then drawn light and
+  // faded to dark over their 0.15 s colour transition (v0.61.0). When the
+  // stamp moves the page into dark or out of it, transitions are held off for
+  // this one stamp. When the script did run the value is already right: the
+  // same value is written again, nothing is held and no attribute is added.
+  // Light stamped on a page with no theme changes no `dark:` style, so
+  // nothing is held there either. An effect never runs on the server.
+  useLayoutEffect(() => {
+    const mode = readMode(storageKey);
+    const wasDark = document.documentElement.dataset.theme === "dark";
+    if (wasDark !== (resolved(mode) === "dark")) holdTransitionsForThisStamp();
+    apply(mode);
+  }, [storageKey]);
+
+  // While in system mode, follow live browser-appearance changes. Like a
+  // click on the toggle, such a change keeps its fade.
   useEffect(() => {
-    apply(readMode(storageKey));
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
       if (readMode(storageKey) === "system") apply("system");

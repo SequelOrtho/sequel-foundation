@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { THEME_STAMP_HOLD_ATTRIBUTE } from "../theme/theme";
 
 // brand/theme.css is plain CSS, so these are source-text invariants: the rules
 // that make dark mode safe by default for every consumer. If one disappears,
@@ -27,6 +28,27 @@ describe("theme.css page ground", () => {
     expect(rule?.[1]).toContain("color: var(--foreground)");
     const base = css.match(/@layer base \{([\s\S]*?)\n\}/)?.[1] ?? "";
     expect(base).not.toContain("option");
+  });
+});
+
+// v0.61.0: ThemeToggle puts THEME_STAMP_HOLD_ATTRIBUTE on <html> for the one
+// stamp it makes on a page the inline script did not stamp; this rule is the
+// other half. Without it the attribute holds nothing and the controls fade.
+describe("the first theme stamp holds transitions off", () => {
+  it("answers the hold attribute with transition: none, on everything, unlayered and !important", () => {
+    const hold = `:root[${THEME_STAMP_HOLD_ATTRIBUTE}]`;
+    const at = css.indexOf(`\n${hold},\n${hold} *,\n${hold} *::before,\n${hold} *::after {`);
+    expect(at).toBeGreaterThan(-1);
+    expect(css.slice(at, css.indexOf("}", at))).toMatch(/\{\s*transition: none !important;\s*$/);
+    // Outside every @layer: a layered rule loses to no utility only when !important, and this one is both.
+    const before = css.slice(0, at);
+    let depth = 0;
+    for (const ch of before.replace(/\/\*[\s\S]*?\*\//g, "")) depth += ch === "{" ? 1 : ch === "}" ? -1 : 0;
+    expect(depth).toBe(0);
+  });
+
+  it("is the only rule that names the attribute", () => {
+    expect(css.split(`[${THEME_STAMP_HOLD_ATTRIBUTE}]`).length - 1).toBe(4);
   });
 });
 

@@ -374,6 +374,20 @@
   }
 }
 
+/* The first theme stamp on a page drawn in the browser (v0.61.0). On a page
+ * where the inline script did not run, ThemeToggle stamps data-theme at mount
+ * and puts data-theme-stamping on <html> for that one stamp
+ * (THEME_STAMP_HOLD_ATTRIBUTE in theme/theme.ts), taking it off two frames
+ * later. While it is there nothing transitions, so a control is not drawn
+ * fading from its light colours to its dark ones. Unlayered and !important,
+ * so no utility outranks it. A theme switch by the person never sets it. */
+:root[data-theme-stamping],
+:root[data-theme-stamping] *,
+:root[data-theme-stamping] *::before,
+:root[data-theme-stamping] *::after {
+  transition: none !important;
+}
+
 /* color-scheme keeps NATIVE chrome (scrollbars, date pickers, select popups,
  * form-control defaults) in step with the app theme — without it a dark page
  * still gets light scrollbars and light native pickers. */

@@ -3,6 +3,9 @@ import {
   A11Y_TAGS,
   blockingViolations,
   findBrokenLinks,
+  pageAtRest,
+  waitForPageAtRest,
+  type PageAtRestEnv,
   formatBrokenLinks,
   formatViolations,
   sameOriginLinks,
@@ -67,6 +70,88 @@ describe("a11y CI helpers (UX audit Q5 / FND-22)", () => {
     const localStorage = { setItem: (k: string, val: string) => store.set(k, val) };
     new Function("localStorage", themeInitFor('sch.theme"', "dark"))(localStorage);
     expect(store.get('sch.theme"')).toBe("dark");
+  });
+});
+
+// v0.61.0. A scan that reads a control part-way through a colour fade reports
+// a contrast pair that is on screen for a frame. The scan waits for the page
+// to be at rest; the rule is a function of what the page holds, tested here on
+// a stand-in for the page.
+describe("a scan reads the page at rest", () => {
+  class CSSTransition {}
+  class CSSAnimation {}
+  const env = (theme: string | null, stored: string | null, running: object[] = [], extra: Partial<PageAtRestEnv> = {}): PageAtRestEnv => ({
+    localStorage: { getItem: (key) => (key === "hub.theme" ? stored : "dark") },
+    document: { documentElement: { getAttribute: (name) => (name === "data-theme" ? theme : "x") }, getAnimations: () => running },
+    CSSTransition,
+    ...extra,
+  });
+  const ask = { storageKey: "hub.theme" };
+
+  it("needs the stored light or dark theme on <html>", () => {
+    expect(pageAtRest(ask, env("dark", "dark"))).toBe(true);
+    expect(pageAtRest(ask, env("light", "light"))).toBe(true);
+    expect(pageAtRest(ask, env("light", "dark"))).toBe(false);
+    expect(pageAtRest(ask, env(null, "dark"))).toBe(false);
+    expect(pageAtRest(ask, env("dark", "light"))).toBe(false);
+  });
+
+  it("takes either stamped theme for the Browser mode or nothing stored, and no other value", () => {
+    for (const stored of ["system", null, "blue"]) {
+      expect(pageAtRest(ask, env("dark", stored))).toBe(true);
+      expect(pageAtRest(ask, env("light", stored))).toBe(true);
+      expect(pageAtRest(ask, env(null, stored))).toBe(false);
+      expect(pageAtRest(ask, env("", stored))).toBe(false);
+    }
+  });
+
+  it("a mode given by the check decides, whatever is stored", () => {
+    expect(pageAtRest({ ...ask, mode: "dark" }, env("dark", "light"))).toBe(true);
+    expect(pageAtRest({ ...ask, mode: "dark" }, env("light", "light"))).toBe(false);
+    expect(pageAtRest({ ...ask, mode: "light" }, env("light", null))).toBe(true);
+    expect(pageAtRest({ ...ask, mode: null }, env("dark", "dark"))).toBe(true);
+  });
+
+  it("waits out a CSS transition and never a CSS animation", () => {
+    expect(pageAtRest(ask, env("dark", "dark", [new CSSTransition()]))).toBe(false);
+    expect(pageAtRest(ask, env("dark", "dark", [new CSSAnimation(), new CSSTransition()]))).toBe(false);
+    expect(pageAtRest(ask, env("dark", "dark", [new CSSAnimation(), {}]))).toBe(true);
+    // The theme is asked first: a wrong theme with nothing running is not rest.
+    expect(pageAtRest(ask, env("light", "dark", []))).toBe(false);
+  });
+
+  it("reads the theme alone where the page cannot list its animations, or storage refuses", () => {
+    expect(pageAtRest(ask, env("dark", "dark", [], { CSSTransition: undefined }))).toBe(true);
+    const bare = env("dark", "dark");
+    delete bare.document.getAnimations;
+    expect(pageAtRest(ask, bare)).toBe(true);
+    const refused: PageAtRestEnv = { ...env("dark", null), localStorage: { getItem: () => { throw new Error("denied"); } } };
+    expect(pageAtRest(ask, refused)).toBe(true);
+    expect(pageAtRest(ask, { ...refused, document: env(null, null).document })).toBe(false);
+  });
+
+  it("is sent to the page whole: its text names nothing outside itself", () => {
+    // Playwright sends the function's text. Rebuilt from that text alone, with a stand-in for the page's globals, it answers the same.
+    const rebuilt = new Function("globalThis", `return (${pageAtRest.toString()});`);
+    expect(rebuilt(env("dark", "dark"))({ storageKey: "hub.theme", mode: null })).toBe(true);
+    expect(rebuilt(env("dark", "dark", [new CSSTransition()]))({ storageKey: "hub.theme", mode: null })).toBe(false);
+    expect(rebuilt(env("light", "dark"))({ storageKey: "hub.theme", mode: null })).toBe(false);
+  });
+
+  it("waitForPageAtRest hands the page that function, the key and the mode, and changes nothing else", async () => {
+    const calls: unknown[][] = [];
+    const page = { waitForFunction: async (...args: unknown[]) => void calls.push(args) };
+    await waitForPageAtRest(page, "hub.theme");
+    await waitForPageAtRest(page, "hub.theme", { mode: "dark", timeout: 5000 });
+    expect(calls).toEqual([
+      [pageAtRest, { storageKey: "hub.theme", mode: null }, undefined],
+      [pageAtRest, { storageKey: "hub.theme", mode: "dark" }, { timeout: 5000 }],
+    ]);
+  });
+
+  it("rejects when the page never comes to rest, as Playwright's wait does", async () => {
+    const page = { waitForFunction: async () => Promise.reject(new Error("Timeout 30000ms exceeded")) };
+    await expect(waitForPageAtRest(page, "hub.theme")).rejects.toThrow(/Timeout/);
   });
 });
 

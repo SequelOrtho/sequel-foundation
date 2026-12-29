@@ -63,3 +63,45 @@ export declare function formatBrokenLinks(broken: LinkResult[], foundOn: string)
  * `storageKey` is the app's theme key (lib/theme.ts).
  */
 export declare function themeInitFor(storageKey: string, mode: "light" | "dark"): string;
+/** What `pageAtRest` reads; a browser's `globalThis` has all of it. */
+export interface PageAtRestEnv {
+    localStorage: {
+        getItem(key: string): string | null;
+    };
+    document: {
+        documentElement: {
+            getAttribute(name: string): string | null;
+        };
+        getAnimations?: () => unknown[];
+    };
+    CSSTransition?: unknown;
+}
+/**
+ * Runs in the page (Playwright sends its text there): true when the page is
+ * at rest for a scan. `<html data-theme>` is the theme asked for (`mode` when
+ * given; else the "light" or "dark" stored under `storageKey`; else, for the
+ * Browser mode or nothing stored, either stamped value), and no CSS
+ * transition is running. CSS animations are not looked at: a spinner would
+ * never end. It reads only. `env` is for a unit test, which has no browser.
+ */
+export declare function pageAtRest(asked: {
+    storageKey: string;
+    mode?: "light" | "dark" | null;
+}, env?: PageAtRestEnv): boolean;
+/** The one method of a Playwright `Page` that `waitForPageAtRest` calls. */
+export interface PageLike {
+    waitForFunction(pageFunction: any, arg?: any, options?: {
+        timeout?: number;
+    }): Promise<unknown>;
+}
+/**
+ * Waits until the page is at rest (`pageAtRest`), so a scan reads colours
+ * that stay: `await waitForPageAtRest(page, key)` before axe reads, in every
+ * scan. `storageKey` is the app's theme key; `mode` names the theme when the
+ * check did not store one. It changes nothing on the page, and rejects with
+ * Playwright's timeout when the page never comes to rest.
+ */
+export declare function waitForPageAtRest(page: PageLike, storageKey: string, options?: {
+    mode?: "light" | "dark";
+    timeout?: number;
+}): Promise<void>;
