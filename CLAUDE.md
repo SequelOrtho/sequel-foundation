@@ -577,11 +577,11 @@ Notes only: no shipped code, test or workflow changed. DESIGN-CONVENTIONS §4 "A
 - **Not checked on any deploy:** an image resized under `/_next/image`; Next's bare 500; any signed-in page or signed-in API answer; whether the path-tidying 308 occurs on the platform for a doubled slash or for a path the proxy lets through.
 - **Two more answers without the header, seen under `next start` only:** Next's bare 500 and the HTTP server's own refusals before Next is reached (400, 417, 431). §4 lists them; the list is what has been found, not a claim that there are no others.
 
-## Lessons learned (Dec 2026, the link check and a connection reset: v0.60.6)
+## Lessons learned (Dec 2026, a browser check's server and idle connections: v0.60.6)
 
-`findBrokenLinks` asks a link once more when the fetcher throws a connection reset, and after nothing else (a status, a timeout and a refused connection stand the first time). The rule, what counts as a reset and the measurements: DESIGN-CONVENTIONS §8; ADOPTING "At the v0.60.6 pin". *An engineering choice, not an owner ruling.*
+A hub's browser check starts `next start` with a keep-alive timeout longer than the run, on Playwright's `webServer` command only: `keepAliveFlag()` from `testing/browser`. See DESIGN-CONVENTIONS §8; ADOPTING "At the v0.60.6 pin". *An engineering choice, not an owner ruling.*
 
-- **The fault.** On one hub's main the link check failed once with "read ECONNRESET" and passed on its retry, which with `failOnFlakyTests` skips the deploy. A keep-alive race: the server `next start` runs closes an idle connection after about 6 s, and Playwright's `page.request` reuses an idle socket in that instant.
-- **The cost.** A genuine single reset by the server on a link GET is retried once and not reported.
-- **One layer:** no `maxRetries` in the documented fetcher (up to four asks).
-- **Not verified:** whether CI's Node has the same 1 s buffer; the rate on a real runner; the second ask in a browser run.
+- **The fault.** On one hub's main the link check failed once with "read ECONNRESET" and passed on its retry, which with `failOnFlakyTests` skips the deploy. A keep-alive race: the default server closes an idle connection after about 6 s, and Playwright's `page.request` reuses an idle socket in that instant.
+- **Never answer such a failure with a retry.** One in the link helper was built and withdrawn before release: two hubs of the family already ran with the flag.
+- **The cost.** The test server differs from a default `next start` in this one setting.
+- **Not verified:** whether CI's Node has the same 1 s buffer; the rate on a real runner.
