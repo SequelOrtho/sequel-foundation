@@ -374,6 +374,37 @@
   }
 }
 
+/* The first theme stamp on a page drawn in the browser (v0.61.0). On a page
+ * where the inline script did not run, ThemeToggle stamps data-theme at mount
+ * and puts data-theme-stamping on <html> for that one stamp
+ * (THEME_STAMP_HOLD_ATTRIBUTE in theme/theme.ts), taking it off two frames
+ * later. While it is there nothing transitions, so a control is not drawn
+ * fading from its light colours to its dark ones. A theme switch by the
+ * person never sets it.
+ *
+ * In @layer theme, and !important. Tailwind's order is
+ * `@layer theme, base, components, utilities;`, and when an app uses a
+ * utility that registers a --tw-* variable (`border`, `shadow-sm`) it puts
+ * `@layer properties;` before those four. For !important declarations CSS
+ * turns the layer order round: the EARLIEST layer wins, and an unlayered
+ * !important rule loses to every layered one. `theme` is the earliest of
+ * Tailwind's layers that carries rules of this kind (`properties` holds only
+ * --tw-* defaults, no transition), so here this outranks an important
+ * transition utility (`transition-colors!`, which compiles into `utilities`)
+ * and an important rule in `components` or `base`.
+ * Unlayered, as it was first written, it lost to such a utility. What still
+ * outranks it: another !important transition in `theme` that is more specific
+ * or comes later, an !important inline style, and a layer an app declares
+ * before `theme`. */
+@layer theme {
+  :root[data-theme-stamping],
+  :root[data-theme-stamping] *,
+  :root[data-theme-stamping] *::before,
+  :root[data-theme-stamping] *::after {
+    transition: none !important;
+  }
+}
+
 /* color-scheme keeps NATIVE chrome (scrollbars, date pickers, select popups,
  * form-control defaults) in step with the app theme — without it a dark page
  * still gets light scrollbars and light native pickers. */

@@ -117,3 +117,35 @@ export function formatBrokenLinks(broken, foundOn) {
 export function themeInitFor(storageKey, mode) {
     return `try{localStorage.setItem(${JSON.stringify(storageKey)},${JSON.stringify(mode)})}catch(e){}`;
 }
+/**
+ * Runs in the page (Playwright sends its text there): true when the page is
+ * at rest for a scan. `<html data-theme>` is the theme asked for (`mode` when
+ * given; else the "light" or "dark" stored under `storageKey`; else, for the
+ * Browser mode or nothing stored, either stamped value), and no CSS
+ * transition is running. CSS animations are not looked at: a spinner would
+ * never end. It reads only. `env` is for a unit test, which has no browser.
+ */
+export function pageAtRest({ storageKey, mode }, env = globalThis) {
+    let stored = null;
+    try {
+        stored = env.localStorage.getItem(storageKey);
+    }
+    catch (e) { }
+    const asked = mode === "light" || mode === "dark" ? mode : stored === "light" || stored === "dark" ? stored : null;
+    const theme = env.document.documentElement.getAttribute("data-theme");
+    if (asked ? theme !== asked : theme !== "light" && theme !== "dark")
+        return false;
+    if (typeof env.document.getAnimations !== "function" || typeof env.CSSTransition !== "function")
+        return true;
+    return !env.document.getAnimations().some((a) => a instanceof env.CSSTransition);
+}
+/**
+ * Waits until the page is at rest (`pageAtRest`), so a scan reads colours
+ * that stay: `await waitForPageAtRest(page, key)` before axe reads, in every
+ * scan. `storageKey` is the app's theme key; `mode` names the theme when the
+ * check did not store one. It changes nothing on the page, and rejects with
+ * Playwright's timeout when the page never comes to rest.
+ */
+export async function waitForPageAtRest(page, storageKey, options = {}) {
+    await page.waitForFunction(pageAtRest, { storageKey, mode: options.mode ?? null }, options.timeout === undefined ? undefined : { timeout: options.timeout });
+}
