@@ -38,10 +38,13 @@ describe("theme.css page ground", () => {
 //
 // WHERE IT SITS. For !important declarations CSS turns the layer order round:
 // the earliest layer wins and an unlayered !important rule loses to every
-// layered one. Tailwind's order is theme, base, components, utilities, so the
-// rule is in @layer theme, where it outranks an important transition utility
-// (`transition-colors!`, compiled into utilities). The second test reads that
-// from the compiled sheet; unlayered, as the rule was first written, it fails.
+// layered one. Tailwind's order is theme, base, components, utilities, with
+// `properties` put before them when an app uses a utility that registers a
+// --tw-* variable (`border`). The rule is in @layer theme, where it outranks
+// an important transition utility (`transition-colors!`, compiled into
+// utilities); `properties` is earlier still and must hold no transition. The
+// second test reads that from the sheet an app gets (compiled with `border`
+// too); unlayered, as the rule was first written, it fails.
 describe("the first theme stamp holds transitions off", () => {
   const hold = `:root[${THEME_STAMP_HOLD_ATTRIBUTE}]`;
 
@@ -61,9 +64,10 @@ describe("the first theme stamp holds transitions off", () => {
   });
 
   it("outranks an important transition utility in the compiled sheet: its layer comes first", async () => {
-    const out = await compileThemeCss(["transition-colors!"]);
-    const order = out.match(/@layer ([a-z, ]+);/)?.[1].split(", ");
-    expect(order).toEqual(["theme", "base", "components", "utilities"]);
+    const out = await compileThemeCss(["transition-colors!", "border"]);
+    // Every layer-order statement of the sheet, in order: `properties` alone first, then Tailwind's four.
+    const order = [...out.matchAll(/@layer ([a-z, ]+);/g)].flatMap((m) => m[1].split(", "));
+    expect(order).toEqual(["properties", "theme", "base", "components", "utilities"]);
     const rules = flattenCss(out);
     const layerOf = (r: { within: string[] }) => r.within.find((w) => w.startsWith("@layer "))?.slice(7) ?? "(unlayered)";
     const held = rules.filter((r) => r.selector.includes(`[${THEME_STAMP_HOLD_ATTRIBUTE}]`));
@@ -78,6 +82,11 @@ describe("the first theme stamp holds transitions off", () => {
     const rank = (layer: string) => order!.indexOf(layer);
     expect(rank(layerOf(held[0]))).toBeGreaterThan(-1);
     expect(rank(layerOf(held[0]))).toBeLessThan(rank(layerOf(utility[0])));
+    // Nothing in a layer earlier than the hold's sets a transition at all (`properties` holds --tw-* defaults only).
+    for (const r of rules) {
+      if (layerOf(r) === "(unlayered)" || rank(layerOf(r)) >= rank(layerOf(held[0]))) continue;
+      expect(r.decls.filter((d) => /^transition/.test(d)), `${layerOf(r)} ${r.selector}`).toEqual([]);
+    }
     // And no other layered !important transition in the sheet sits in a layer as early as the hold's (an unlayered one loses to it).
     for (const r of rules) {
       if (r === held[0] || layerOf(r) === "(unlayered)" || !r.decls.some((d) => /^transition(-[a-z-]+)?:.*!important$/.test(d))) continue;

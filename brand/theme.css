@@ -383,11 +383,15 @@
  * person never sets it.
  *
  * In @layer theme, and !important. Tailwind's order is
- * `@layer theme, base, components, utilities;`. For !important declarations
- * CSS turns the layer order round: the EARLIEST layer wins, and an unlayered
- * !important rule loses to every layered one. So in `theme`, the first layer,
- * this outranks an important transition utility (`transition-colors!`, which
- * compiles into `utilities`) and an important rule in `components` or `base`.
+ * `@layer theme, base, components, utilities;`, and when an app uses a
+ * utility that registers a --tw-* variable (`border`, `shadow-sm`) it puts
+ * `@layer properties;` before those four. For !important declarations CSS
+ * turns the layer order round: the EARLIEST layer wins, and an unlayered
+ * !important rule loses to every layered one. `theme` is the earliest of
+ * Tailwind's layers that carries rules of this kind (`properties` holds only
+ * --tw-* defaults, no transition), so here this outranks an important
+ * transition utility (`transition-colors!`, which compiles into `utilities`)
+ * and an important rule in `components` or `base`.
  * Unlayered, as it was first written, it lost to such a utility. What still
  * outranks it: another !important transition in `theme` that is more specific
  * or comes later, an !important inline style, and a layer an app declares
