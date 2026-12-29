@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { THEME_STAMP_HOLD_ATTRIBUTE } from "../theme/theme";
+import { compileThemeCss, flattenCss } from "./_tailwind";
 
 // brand/theme.css is plain CSS, so these are source-text invariants: the rules
 // that make dark mode safe by default for every consumer. If one disappears,
@@ -34,17 +35,54 @@ describe("theme.css page ground", () => {
 // v0.61.0: ThemeToggle puts THEME_STAMP_HOLD_ATTRIBUTE on <html> for the one
 // stamp it makes on a page the inline script did not stamp; this rule is the
 // other half. Without it the attribute holds nothing and the controls fade.
+//
+// WHERE IT SITS. For !important declarations CSS turns the layer order round:
+// the earliest layer wins and an unlayered !important rule loses to every
+// layered one. Tailwind's order is theme, base, components, utilities, so the
+// rule is in @layer theme, where it outranks an important transition utility
+// (`transition-colors!`, compiled into utilities). The second test reads that
+// from the compiled sheet; unlayered, as the rule was first written, it fails.
 describe("the first theme stamp holds transitions off", () => {
-  it("answers the hold attribute with transition: none, on everything, unlayered and !important", () => {
-    const hold = `:root[${THEME_STAMP_HOLD_ATTRIBUTE}]`;
-    const at = css.indexOf(`\n${hold},\n${hold} *,\n${hold} *::before,\n${hold} *::after {`);
+  const hold = `:root[${THEME_STAMP_HOLD_ATTRIBUTE}]`;
+
+  it("answers the hold attribute with transition: none, on everything, inside @layer theme and !important", () => {
+    const at = css.indexOf(`\n  ${hold},\n  ${hold} *,\n  ${hold} *::before,\n  ${hold} *::after {`);
     expect(at).toBeGreaterThan(-1);
     expect(css.slice(at, css.indexOf("}", at))).toMatch(/\{\s*transition: none !important;\s*$/);
-    // Outside every @layer: a layered rule loses to no utility only when !important, and this one is both.
-    const before = css.slice(0, at);
-    let depth = 0;
-    for (const ch of before.replace(/\/\*[\s\S]*?\*\//g, "")) depth += ch === "{" ? 1 : ch === "}" ? -1 : 0;
-    expect(depth).toBe(0);
+    // The block the rule is in is `@layer theme {`, itself at the top level.
+    const before = css.slice(0, at).replace(/\/\*[\s\S]*?\*\//g, "");
+    const open: number[] = [];
+    for (let i = 0; i < before.length; i += 1) {
+      if (before[i] === "{") open.push(i);
+      else if (before[i] === "}") open.pop();
+    }
+    expect(open).toHaveLength(1);
+    expect(before.slice(0, open[0]).trimEnd().split("\n").pop()).toBe("@layer theme");
+  });
+
+  it("outranks an important transition utility in the compiled sheet: its layer comes first", async () => {
+    const out = await compileThemeCss(["transition-colors!"]);
+    const order = out.match(/@layer ([a-z, ]+);/)?.[1].split(", ");
+    expect(order).toEqual(["theme", "base", "components", "utilities"]);
+    const rules = flattenCss(out);
+    const layerOf = (r: { within: string[] }) => r.within.find((w) => w.startsWith("@layer "))?.slice(7) ?? "(unlayered)";
+    const held = rules.filter((r) => r.selector.includes(`[${THEME_STAMP_HOLD_ATTRIBUTE}]`));
+    expect(held).toHaveLength(1);
+    expect(held[0].decls).toEqual(["transition: none !important"]);
+    const utility = rules.filter((r) => r.selector === ".transition-colors\\!");
+    expect(utility).toHaveLength(1);
+    const important = utility[0].decls.filter((d) => /^transition-/.test(d));
+    expect(important.length).toBeGreaterThan(0);
+    for (const d of important) expect(d).toMatch(/!important$/);
+    // Both !important: the one in the earlier layer wins. -1 would be an unlayered rule, which loses.
+    const rank = (layer: string) => order!.indexOf(layer);
+    expect(rank(layerOf(held[0]))).toBeGreaterThan(-1);
+    expect(rank(layerOf(held[0]))).toBeLessThan(rank(layerOf(utility[0])));
+    // And no other layered !important transition in the sheet sits in a layer as early as the hold's (an unlayered one loses to it).
+    for (const r of rules) {
+      if (r === held[0] || layerOf(r) === "(unlayered)" || !r.decls.some((d) => /^transition(-[a-z-]+)?:.*!important$/.test(d))) continue;
+      expect(rank(layerOf(r)), r.selector).toBeGreaterThan(rank(layerOf(held[0])));
+    }
   });
 
   it("is the only rule that names the attribute", () => {

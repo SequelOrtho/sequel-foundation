@@ -379,13 +379,26 @@
  * and puts data-theme-stamping on <html> for that one stamp
  * (THEME_STAMP_HOLD_ATTRIBUTE in theme/theme.ts), taking it off two frames
  * later. While it is there nothing transitions, so a control is not drawn
- * fading from its light colours to its dark ones. Unlayered and !important,
- * so no utility outranks it. A theme switch by the person never sets it. */
-:root[data-theme-stamping],
-:root[data-theme-stamping] *,
-:root[data-theme-stamping] *::before,
-:root[data-theme-stamping] *::after {
-  transition: none !important;
+ * fading from its light colours to its dark ones. A theme switch by the
+ * person never sets it.
+ *
+ * In @layer theme, and !important. Tailwind's order is
+ * `@layer theme, base, components, utilities;`. For !important declarations
+ * CSS turns the layer order round: the EARLIEST layer wins, and an unlayered
+ * !important rule loses to every layered one. So in `theme`, the first layer,
+ * this outranks an important transition utility (`transition-colors!`, which
+ * compiles into `utilities`) and an important rule in `components` or `base`.
+ * Unlayered, as it was first written, it lost to such a utility. What still
+ * outranks it: another !important transition in `theme` that is more specific
+ * or comes later, an !important inline style, and a layer an app declares
+ * before `theme`. */
+@layer theme {
+  :root[data-theme-stamping],
+  :root[data-theme-stamping] *,
+  :root[data-theme-stamping] *::before,
+  :root[data-theme-stamping] *::after {
+    transition: none !important;
+  }
 }
 
 /* color-scheme keeps NATIVE chrome (scrollbars, date pickers, select popups,

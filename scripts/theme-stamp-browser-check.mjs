@@ -5,7 +5,7 @@
 // can only be seen here.
 //
 //   node scripts/theme-stamp-browser-check.mjs              20 loads of each scenario
-//   node scripts/theme-stamp-browser-check.mjs --loads=50   another count
+//   node scripts/theme-stamp-browser-check.mjs --loads=50   another count (`--loads 50` is read the same)
 //   node scripts/theme-stamp-browser-check.mjs --json       the tallies as JSON
 //
 // WHAT THE PAGE IS, PLAINLY. Not a Next app. It is an empty document with the
@@ -37,6 +37,17 @@
 //                         and waitForPageAtRest (testing/a11y) resolves only
 //                         once no transition is running
 //   the browser's appearance changes in Browser mode: the same
+//   dark, shell, a control with `transition-colors!` already drawn light
+//                         before the stamp: no transition, and no frame after
+//                         the stamp in another colour than its last. This is
+//                         the row that shows the hold rule outranks an
+//                         !important transition utility (it is in @layer
+//                         theme; brand/theme.css says why). The control is in
+//                         the document from the start, outside what React
+//                         draws, so its light colours are computed and drawn
+//                         before the toggle mounts: only then can a fade start.
+// A count that is not a whole number of 1 or more is refused (exit 1) before
+// Playwright is looked for: with no load every row would read "0 of 0" and pass.
 // Not gated, reported as "info": the ground of the empty document before the
 // page is drawn. With dark stored and a light browser it is light until the
 // toggle mounts; nothing in this package runs before that on such a page.
@@ -56,11 +67,26 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const require = createRequire(import.meta.url);
 const asJson = process.argv.includes("--json");
-const loads = Number(process.argv.find((a) => a.startsWith("--loads="))?.slice(8) ?? 20);
+
+/** `--loads=N` or `--loads N`; 20 when the flag is absent. Anything but a whole number of 1 or more is refused. */
+function loadsAsked(argv) {
+  const at = argv.findIndex((a) => a === "--loads" || a.startsWith("--loads="));
+  if (at === -1) return 20;
+  const text = argv[at] === "--loads" ? (argv[at + 1] ?? "") : argv[at].slice(8);
+  return /^[0-9]+$/.test(text) && Number(text) >= 1 && Number.isSafeInteger(Number(text)) ? Number(text) : null;
+}
+const loads = loadsAsked(process.argv.slice(2));
+if (loads === null) {
+  console.error("theme-stamp-browser-check: --loads takes a whole number, 1 or more (--loads=50). Nothing was run.");
+  process.exit(1);
+}
 const KEY = "check.theme";
 const HOLD = "data-theme-stamping";
 const ORIGIN = "http://theme-stamp.test";
 const PAGE = "tests/browser/theme-stamp-page.tsx";
+// The !important transition utility of the last dark row, and the control that carries it.
+const IMPORTANT_CLASS = "transition-colors!";
+const IMPORTANT = `<style>#important{background-color:var(--background);color:var(--foreground);border:1px solid var(--foreground)}</style><button id="important" type="button" class="${IMPORTANT_CLASS}">Already drawn</button>`;
 
 let chromium;
 try {
@@ -105,6 +131,7 @@ async function stylesheet() {
   });
   const sources = [...["ui", "theme"].flatMap((d) => readdirSync(join(root, d)).filter((f) => /\.tsx?$/.test(f)).map((f) => join(root, d, f))), join(root, PAGE)];
   const words = new Set(sources.flatMap((f) => readFileSync(f, "utf8").split(/[\s"'`{}()<>=,;]+/)));
+  words.add(IMPORTANT_CLASS);
   return compiler.build([...words]);
 }
 
@@ -114,7 +141,7 @@ const RECORDER = `(() => {
   const HOLD = ${JSON.stringify(HOLD)};
   new MutationObserver(() => R.hold.push({ t: performance.now(), on: document.documentElement.hasAttribute(HOLD) }))
     .observe(document.documentElement, { attributes: true, attributeFilter: [HOLD] });
-  const SEL = { primary: "#primary", outline: "#outline", home: "[data-access-notice] a:nth-of-type(1)", second: "[data-access-notice] a:nth-of-type(2)", toggle: "header button", heading: "h1" };
+  const SEL = { primary: "#primary", outline: "#outline", home: "[data-access-notice] a:nth-of-type(1)", second: "[data-access-notice] a:nth-of-type(2)", toggle: "header button", heading: "h1", important: "#important" };
   const pick = (el) => { if (!el) return null; const c = getComputedStyle(el); return c.backgroundColor + " | " + c.color + " | " + c.borderTopColor; };
   const tick = () => {
     const t = performance.now();
@@ -137,9 +164,10 @@ const { themeInitScript } = await (async () => {
   return { themeInitScript: new Function("storageKey", `return ${body[1]};`) };
 })();
 
-const html = (inline) =>
+const html = ({ inline, important }) =>
   `<!doctype html><html lang="en" data-entity="SEQ"><head><meta charset="utf-8"><title>Theme stamp check</title><script>${RECORDER}</script><style>${css}</style></head><body>` +
   (inline ? `<script>${themeInitScript(KEY)}</script>` : "") +
+  (important ? IMPORTANT : "") +
   `<div id="root"></div><script>window.process = { env: { NODE_ENV: "production" } };</script><script>${script.replaceAll("</script", "<\\/script")}</script>` +
   // The empty document has two frames, then the page is drawn in a task of its own.
   `<script>requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__rec.mounted = performance.now(); window.mountThemeStampPage(${JSON.stringify(KEY)}); }, 0)));</script></body></html>`;
@@ -147,9 +175,9 @@ const html = (inline) =>
 const browser = await chromium.launch(chromiumLaunchOptions(chromium.executablePath()));
 const CONTROLS = ["primary", "outline", "home", "second", "toggle", "heading", "ground"];
 
-async function open({ stored, inline, scheme = "light" }) {
+async function open({ stored, inline, important = false, scheme = "light" }) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme });
-  await context.route(`${ORIGIN}/**`, (route) => route.fulfill({ contentType: "text/html", body: html(inline) }));
+  await context.route(`${ORIGIN}/**`, (route) => route.fulfill({ contentType: "text/html", body: html({ inline, important }) }));
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -244,6 +272,41 @@ async function switched(name, opts, act, expectTheme) {
   record(name, `switches that did not end in the ${expectTheme} theme`, `${wrong} of ${loads}`, wrong === 0, "0");
 }
 
+/**
+ * Dark stored, no inline script, and a control with an !important transition utility in the document from the start.
+ * Its light colours are drawn before the toggle mounts, so the stamp changes colours that have a transition to run:
+ * the hold has to outrank the utility for nothing to fade.
+ */
+async function importantUtility(name) {
+  let drawnLightFirst = 0;
+  let transitioned = 0;
+  let between = 0;
+  let important = 0;
+  let wrong = 0;
+  for (let i = 0; i < loads; i += 1) {
+    const { context, page, errors } = await open({ stored: "dark", inline: false, important: true });
+    await page.waitForFunction(() => window.__rec.done === true);
+    await waitForPageAtRest(page, KEY);
+    const rec = await page.evaluate(() => window.__rec);
+    const duration = await page.evaluate(() => getComputedStyle(document.querySelector("#important")).transitionDuration);
+    const theme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+    await context.close();
+    const stampedAt = rec.hold.find((h) => h.on)?.t ?? null;
+    const last = rec.frames[rec.frames.length - 1].important;
+    if (rec.frames.some((f) => f.t < (stampedAt ?? 0) && f.important !== null && f.important !== last)) drawnLightFirst += 1;
+    if (rec.frames.some((f) => f.transitions > 0)) transitioned += 1;
+    if (stampedAt === null || rec.frames.some((f) => f.t > stampedAt && f.important !== last)) between += 1;
+    // At rest the utility is what the control's transition reads: it really is there, and really has a duration.
+    if (duration !== "0s") important += 1;
+    if (theme !== "dark" || errors.length) wrong += 1;
+  }
+  record(name, "loads in which the control was drawn in its light colours before the stamp (without this the row shows nothing)", `${drawnLightFirst} of ${loads}`, drawnLightFirst === loads, "every load");
+  record(name, "loads in which the control, at rest, has the utility's transition", `${important} of ${loads}`, important === loads, "every load");
+  record(name, "loads in which a CSS transition ran", `${transitioned} of ${loads}`, transitioned === 0, "0");
+  record(name, "loads in which the control had a frame after the stamp in another colour than its last", `${between} of ${loads}`, between === 0, "0");
+  record(name, "loads that did not end in the dark theme, or had a page error", `${wrong} of ${loads}`, wrong === 0, "0");
+}
+
 let version = "";
 try {
   version = browser.version();
@@ -252,6 +315,7 @@ try {
   await tally("Browser mode with a dark browser, shell", { stored: null, inline: false, scheme: "dark" }, { theme: "dark", held: true }, light.last);
   await tally("light, the inline script ran first", { stored: "light", inline: true }, { theme: "light", held: false });
   await tally("dark, the inline script ran first", { stored: "dark", inline: true }, { theme: "dark", held: false }, light.last);
+  await importantUtility("dark, shell, a control with `transition-colors!` drawn light before the stamp");
   // Dark is stored; one click moves to Browser, which a light browser resolves to light.
   await switched("a click on the toggle (dark to Browser, a light browser), shell", { stored: "dark", inline: false }, (page) => page.click("header button"), "light");
   await switched("the browser's appearance changes in Browser mode (light to dark), the inline script ran first", { stored: null, inline: true, scheme: "light" }, (page) => page.emulateMedia({ colorScheme: "dark" }), "dark");
