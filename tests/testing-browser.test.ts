@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHECK_SERVER_KEEP_ALIVE_MS,
   CHROMIUM_PATH_ENV,
   CLOUD_CHROMIUM_PATH,
   chromiumLaunchOptions,
   fallbackChromiumPath,
+  keepAliveFlag,
 } from "../testing/browser.mjs";
 
 const PINNED = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome";
@@ -56,5 +58,28 @@ describe("chromiumLaunchOptions", () => {
 
   it("reads the real machine by default", () => {
     expect(chromiumLaunchOptions(process.execPath)).toEqual({});
+  });
+});
+
+// v0.60.6: the server a browser check starts keeps an idle connection for the
+// whole run, so no request is written to a socket the server is closing.
+describe("the browser check's server keep-alive", () => {
+  it("is a whole number of milliseconds, at least 30 minutes", () => {
+    expect(Number.isInteger(CHECK_SERVER_KEEP_ALIVE_MS)).toBe(true);
+    expect(CHECK_SERVER_KEEP_ALIVE_MS).toBeGreaterThanOrEqual(30 * 60 * 1000);
+    expect(CHECK_SERVER_KEEP_ALIVE_MS).toBe(3_600_000);
+  });
+
+  it("is written as next start's own flag, digits only", () => {
+    expect(keepAliveFlag()).toBe("--keepAliveTimeout 3600000");
+    expect(keepAliveFlag()).toBe(`--keepAliveTimeout ${CHECK_SERVER_KEEP_ALIVE_MS}`);
+  });
+
+  it("ships matching JS and types", async () => {
+    const { readFileSync } = await import("node:fs");
+    const runtime = Object.keys(await import("../testing/browser.mjs")).sort();
+    const dts = readFileSync(new URL("../testing/browser.d.mts", import.meta.url), "utf8");
+    const declared = [...dts.matchAll(/export declare (?:const|function) (\w+)/g)].map((m) => m[1]).sort();
+    expect(declared).toEqual(runtime);
   });
 });

@@ -52,3 +52,20 @@ export function chromiumLaunchOptions(pinnedPath, options) {
   const executablePath = fallbackChromiumPath(pinnedPath, options);
   return executablePath ? { executablePath } : {};
 }
+
+/**
+ * The keep-alive timeout of the server a browser check starts, in
+ * milliseconds: one hour, longer than a whole run (DESIGN-CONVENTIONS §8
+ * "The browser check's server keeps its connections for the whole run").
+ */
+export const CHECK_SERVER_KEEP_ALIVE_MS = 3_600_000;
+
+/**
+ * The flag for the `next start` of Playwright's `webServer` command, and of
+ * nothing else: "--keepAliveTimeout 3600000".
+ *
+ *   webServer: { command: `npx next start -p 3100 ${keepAliveFlag()}`, … }
+ */
+export function keepAliveFlag() {
+  return `--keepAliveTimeout ${CHECK_SERVER_KEEP_ALIVE_MS}`;
+}
