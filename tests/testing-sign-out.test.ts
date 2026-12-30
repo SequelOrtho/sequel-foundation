@@ -123,6 +123,15 @@ describe("signOutHoldsIssues, and the leftover of a held Sign Out", () => {
     await only({ ...hub({ leftover: { ...LEFTOVER, getToken: async () => null } }), refused }, /still changes this browser's cookies.*does not open the hub's own session cookie/);
     await only({ ...hub({ leftover: { ...LEFTOVER, secret: undefined } }), refused }, /does not open the hub's own session cookie/);
   });
+  it("the hub's cookie under another name, which the library's reader does not open: whichever message comes names that cause", async () => {
+    const renamed = (claims: Record<string, unknown>) => sealed(claims).replace("authjs.session-token=", "next-auth.session-token=");
+    const cause = /a name the library's reader does not open \(it opens authjs\.session-token, with or without __Secure-\).*keep the library's own/;
+    // The proxy asks with the same reader, so what a refused person is told goes wrong first.
+    await only({ ...hub(), refused: { signInAddress, sessionCookie: renamed } }, cause);
+    // A proxy that reads the cookie by itself gets past that, and the route's leftover is what is left.
+    const byItself = (cookie: string) => signInAddress(cookie.replace("next-auth.session-token=", "authjs.session-token="));
+    await only({ ...hub(), refused: { signInAddress: byItself, sessionCookie: renamed } }, new RegExp(`still changes this browser's cookies.*${cause.source}`));
+  });
   it("a route that changes nothing for a session still live", async () => {
     const { POST, ...rest } = hub();
     const never = Object.assign((req: Request) => (req.url.includes("page-went") ? new Response(null, { status: 204 }) : POST(req)), { [TAKES_LEFTOVER]: true });

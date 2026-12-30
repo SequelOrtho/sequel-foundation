@@ -110,7 +110,7 @@ async function leftoverIssues(POST: SignOutWiring["POST"], sessionCookie: NonNul
   };
   const issues: string[] = [];
   if (await changes({ [SIGNED_IN_AT_CLAIM]: now - 60_000 })) {
-    issues.push(`The leftover of a Sign Out that carries the ended session still changes this browser's cookies: the \`secret\` or \`getToken\` in \`leftover\` does not open the hub's own session cookie. ${PASS_LEFTOVER}.`);
+    issues.push(`The leftover of a Sign Out that carries the ended session still changes this browser's cookies: the \`secret\` or \`getToken\` in \`leftover\` does not open the hub's own session cookie, or that cookie has a name the library's reader does not open (it opens authjs.session-token, with or without __Secure-). ${PASS_LEFTOVER}, and keep the library's own cookie name.`);
   }
   if (!(await changes({ [SIGNED_IN_AT_CLAIM]: now - 500, [SIGNED_OUT_SEEN_CLAIM]: time }))) {
     issues.push("A sign-out sent as the page went leaves a session that is still live signed in: build the route with signOutRoute and change nothing in it.");
@@ -119,7 +119,7 @@ async function leftoverIssues(POST: SignOutWiring["POST"], sessionCookie: NonNul
 }
 
 const USE_SIGNED_OUT_HERE =
-  "pass `sayEnded: !(await signedOutHere(req, { getToken, secret }))` to signedOutResponse (session/policy), and delete a file of the hub's own that did this";
+  "pass `sayEnded: !(await signedOutHere(req, { getToken, secret }))` to signedOutResponse (session/policy), and delete a file of the hub's own that did this; where that is done, the session cookie may have a name the library's reader does not open (it opens authjs.session-token, with or without __Secure-): keep the library's own";
 
 /** What a refused person is told: four requests through the hub's proxy, each with no session. */
 async function refusedWordsIssues({ signInAddress, sessionCookie }: NonNullable<SignOutWiring["refused"]>): Promise<string[]> {
