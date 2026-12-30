@@ -23,7 +23,7 @@ type LibraryConfig = {
   callbacks: { jwt: (args: Claims) => Promise<Claims | null>; session?: (args: { session: Claims; token: Claims }) => Claims };
   events?: { signOut?: (message: object) => Promise<void> };
 };
-const COOKIE = "__Secure-authjs.session-token";
+let COOKIE = "__Secure-authjs.session-token";
 const raw = Symbol("raw");
 let subs = 0;
 const seal = (token: Claims, secret: string | string[]) => btoa(JSON.stringify([[secret].flat()[0], token]));
@@ -185,6 +185,15 @@ describe("endedSessionIssues", () => {
     const said = /^The second post of a held Sign Out was not taken for one, so what it writes on the list was not checked/;
     for (const recordEnded of [null, async () => undefined, undefined]) {
       for (const secret of ["another", undefined]) await only({ leftover: { secret, ...(recordEnded !== undefined && { recordEnded }) } }, said);
+    }
+  });
+  it("a session cookie under a name the library's reader does not open: the name is given as a cause", async () => {
+    const usual = COOKIE;
+    COOKIE = "__Secure-next-auth.session-token";
+    try {
+      await only({}, /was not checked: .*or the session cookie has a name the library's reader does not open \(it opens authjs\.session-token/);
+    } finally {
+      COOKIE = usual;
     }
   });
   it("a hub whose settings name no secret: sealed with AUTH_SECRET, as the library does", async () => {

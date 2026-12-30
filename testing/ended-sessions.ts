@@ -215,7 +215,7 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
       ends = [];
       const answer = await POST(new Request(`${HUB}${SIGN_OUT_PATH}?${SIGN_OUT_AS_PAGE_WENT_PARAM}=${SIGN_OUT_ALREADY_POSTED}`, { method: "POST", headers: { cookie: cookieHeader(back), "sec-fetch-site": "same-origin" } }));
       if (answer.status !== 204) {
-        issues.push("The second post of a held Sign Out was not taken for one, so what it writes on the list was not checked: the `secret` or `getToken` in the route's `leftover` does not open the session this test sealed. Pass the value the library gets, and set AUTH_SECRET in the test before the hub's files load.");
+        issues.push("The second post of a held Sign Out was not taken for one, so what it writes on the list was not checked: the `secret` or `getToken` in the route's `leftover` does not open the session this test sealed, or the session cookie has a name the library's reader does not open (it opens authjs.session-token, with or without __Secure-). Pass the value the library gets, set AUTH_SECRET in the test before the hub's files load, and keep the library's own cookie name.");
       } else if (!ends.some(({ key }) => key.startsWith("session:"))) {
         issues.push("The second post of a held Sign Out writes nothing on the list: pass `recordEnded: recordSignOut(store)` in the route's `leftover`, with the store the server's set-up reads. `null` is only for a hub with no list.");
       }
