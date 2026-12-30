@@ -289,7 +289,7 @@ callbacks: {
 }
 ```
 
-**2. The sign-out route** (`app/auth/sign-out/route.ts`). `leftover` (v0.62.1) is what lets it tell the second post of a held Sign Out from a person's own (DESIGN-CONVENTIONS §4 "Sign Out waits for a save under way"): the library's cookie reader, the secret the hub passes to the library (the pair its proxy hands to `signedOutHere`), and the function of its `signOut` event. `secret` is the value itself, so export it where the hub works it out (beside `authConfig` in `lib/auth/config.ts`; in a hub with no such file, a small file of its own, which the two imports then name), and pass the same name to the library:
+**2. The sign-out route** (`app/auth/sign-out/route.ts`). `leftover` (v0.62.1) is what lets it tell the second post of a held Sign Out from a person's own (DESIGN-CONVENTIONS §4 "Sign Out waits for a save under way"): the library's cookie reader, the secret the hub passes to the library (the pair its proxy hands to `signedOutHere`), and the function of its `signOut` event. `secret` is the value itself, so export it where the hub works it out (beside `authConfig` in `lib/auth/config.ts`; in a hub with no such file, a small file of its own, imported by that name below), and pass the same name to the library:
 
 ```ts
 export const secret = process.env.AUTH_SECRET; // or the hub's own list of secrets, as it stands
