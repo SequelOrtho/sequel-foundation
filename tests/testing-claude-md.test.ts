@@ -316,6 +316,44 @@ describe("splitClaudeMd and code fences", () => {
   });
 });
 
+describe("what a moved entry leaves behind", () => {
+  const long = (name: string) => `- ${name} ${"word ".repeat(4000)}`;
+  const left = (...lines: string[]) => splitClaudeMd(["# CLAUDE.md", "", "## Big", "", ...lines, ""].join("\n")).leftBehind;
+
+  it("names a sub-heading and a lead-in line, with the file and the number of entries", () => {
+    expect(left("### Choices, not rulings", "", "How to read them, **not rulings**:", "", long("One"), "", "- short", "", long("Two"))).toEqual([
+      { line: "### Choices, not rulings", kind: "heading", names: ["big"], entries: 2 },
+      { line: "How to read them, **not rulings**:", kind: "lead-in", names: ["big"], entries: 2 },
+    ]);
+  });
+  it("a heading speaks up to the next of its level or above; a deeper one stands beside it", () => {
+    expect(left("### A", "", "#### A1", "", long("One"), "", "#### A2", "", long("Two"), "", "### B", "", "- short").map(({ line, entries }) => [line, entries])).toEqual([["### A", 2], ["#### A1", 1], ["#### A2", 1]]);
+  });
+  it("a sub-heading with no blank line above it is one too: under a bullet, a paragraph or another heading", () => {
+    const seen = (...lines: string[]) => left(...lines).map(({ line, entries }) => [line, entries]);
+    expect(seen("### A, rulings", "", "- short", "### B, not rulings", "", long("One"), "", long("Two"))).toEqual([["### B, not rulings", 2]]);
+    expect(seen("Intro.", "### B, not rulings", "", long("One"))).toEqual([["### B, not rulings", 1]]);
+    expect(seen("### A", "#### B, not rulings", long("One"))).toEqual([["### A", 1], ["#### B, not rulings", 1]]);
+    expect(seen("### A", "", "- short", "  ```", "### quoted", "  ```", "", long("One"))).toEqual([["### A", 1]]);
+  });
+  it("a sub-heading that moved with its own paragraph is not named, and the one before it speaks for nothing after", () => {
+    const words = "word ".repeat(4000);
+    expect(left("### A, not rulings", "", "- short", "", `### B, rulings\n${words}`, "", long("One"), "", long("Two"))).toEqual([]);
+    expect(left("### A", "", `#### B\n${words}`, "", long("One")).map(({ line, entries }) => [line, entries])).toEqual([["### A", 2]]);
+    expect(left("### A", "", `${long("One")}\n### B`, "", long("Two")).map(({ line, entries }) => [line, entries])).toEqual([["### A", 1]]);
+  });
+  it("a lead-in speaks for its own run of bullets only", () => {
+    expect(left("Choices:", "", long("One"), "", "A paragraph of its own.", "", long("Two"))).toEqual([{ line: "Choices:", kind: "lead-in", names: ["big"], entries: 1 }]);
+    expect(left("Choices:", "", `A paragraph ${"word ".repeat(4000)}`, "", long("Two"))).toEqual([]);
+  });
+  it("a paragraph under its heading with no blank line between can be the lead-in; a marked colon counts", () => {
+    expect(left("### A", "*Choices, not rulings:*", long("One")).map(({ line }) => line)).toEqual(["### A", "*Choices, not rulings:*"]);
+  });
+  it("nothing, where no line speaks for a moved entry, and a line whose entries stay is not named", () => {
+    expect(left(long("One"), "", "### Later", "", "- short")).toEqual([]);
+  });
+});
+
 describe("scripts/slim-claude-md.mjs", () => {
   const script = join(process.cwd(), "scripts", "slim-claude-md.mjs");
   const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [script, root, ...args], { encoding: "utf8" });
@@ -334,6 +372,16 @@ describe("scripts/slim-claude-md.mjs", () => {
     expect(second.status).toBe(0);
     expect(second.stdout).toContain("Nothing to move.");
     expect(readFileSync(join(root, "CLAUDE.md"), "utf8")).toBe(after);
+  });
+
+  it("names the lines left behind, in a dry run too, and says nothing when there are none", () => {
+    const text = src.replace("## Alpha\n", "## Alpha\n\nChoices, not rulings:\n");
+    for (const args of [["--dry-run"], []]) {
+      const ran = run(checkout(text), ...args);
+      expect(ran.status).toBe(0);
+      expect(ran.stdout).toContain("say it in the file's first paragraph too:\n  Choices, not rulings:\n    2 entries now in alpha.md\n");
+    }
+    expect(run(checkout(src)).stdout).not.toContain("These lines stay");
   });
 
   it("--dry-run writes nothing", () => {
@@ -598,6 +646,15 @@ describe("claudeMdIssues", () => {
     expect(claudeMdIssues(checkout(r.claudeMd, gone))[0]).toMatch(/^big: 0 entries start "Second/);
     const twice = { big: `${r.files.big}\n${r.entries[0].text}\n` };
     expect(claudeMdIssues(checkout(r.claudeMd, twice))[0]).toMatch(/^big: 2 entries start "First/);
+  });
+
+  it("an index line that stands twice is reported, word for word or cut to another length, once for the entry", () => {
+    const r = split();
+    const line = r.entries[0].indexLine;
+    const two = [expect.stringMatching(/^big: 2 index lines in CLAUDE\.md point at the entry that starts "First .*"; keep one\.$/)];
+    expect(claudeMdIssues(checkout(r.claudeMd.replace(line, `${line}\n${line}`), r.files))).toEqual(two);
+    expect(claudeMdIssues(checkout(`${r.claudeMd}\n- First word word… → \`big\`\n`, r.files))).toEqual(two);
+    expect(claudeMdIssues(checkout(r.claudeMd, r.files))).toEqual([]);
   });
 
   it("an index line written the first way (the start of the entry's first line) passes", () => {

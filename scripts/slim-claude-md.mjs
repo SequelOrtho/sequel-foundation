@@ -10,7 +10,9 @@
 // always do (the heading's first words are enough; give it once per section).
 // --under asks for a smaller result than the usual four fifths of the limit,
 // and lets shorter entries move to get there. Without them it splits as it
-// did. An option it does not know, and a second folder, are refused (before
+// did. It also names each sub-heading and lead-in line that stays while entries
+// that stood under it moved (v0.62.2): what such a line says of them is then
+// yours to add to the notes file. An option it does not know, and a second folder, are refused (before
 // v0.58.1 an unknown option was ignored).
 //
 // The foundation's own CLAUDE.md was slimmed with (v0.58.1), and is again with:
@@ -106,6 +108,13 @@ const before = Buffer.byteLength(src);
 const after = Buffer.byteLength(result.claudeMd);
 console.log(`CLAUDE.md: ${before} -> ${after} bytes; ${result.moved} entries moved to ${Object.keys(result.files).length} new files`);
 for (const [name, content] of Object.entries(result.files)) console.log(`  ${CLAUDE_NOTES_DIR}/${name}.md  ${Buffer.byteLength(content)} bytes`);
+if (result.leftBehind.length) {
+  console.log("These lines stay in CLAUDE.md, and entries that stood under them moved. Where one says how to read its entries (\"not rulings\", a date, whose words), say it in the file's first paragraph too:");
+  for (const { line, names, entries } of result.leftBehind) {
+    const shown = line.length > 160 ? `${line.slice(0, 159)}…` : line;
+    console.log(`  ${shown}\n    ${entries} ${entries === 1 ? "entry" : "entries"} now in ${names.map((name) => `${name}.md`).join(", ")}`);
+  }
+}
 if (result.moved === 0) {
   if (before >= CLAUDE_MD_LIMIT_BYTES) fail("nothing long enough to move, and the file is still over the limit: its sections are made of short entries. Split it by hand.");
   if (under !== null && before >= under) fail(`nothing long enough to move, and the file is ${before} bytes, not under ${under}.`);

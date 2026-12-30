@@ -29,7 +29,7 @@ export interface ClaudeMdCheckOptions {
  * each; empty when nothing is. Checks the size, that every index line names
  * an existing file, that every notes file is named, that every index line is
  * the start of exactly one entry in the file it names, and that every entry
- * has its index line (an entry starts at a bullet, or at an unindented line
+ * has one index line and no second (an entry starts at a bullet, or at an unindented line
  * after a blank line). A repository with no notes folder and no layout section
  * is held to the size only. Not seen: an entry cut short after its first words.
  */
@@ -58,6 +58,13 @@ export interface SplitClaudeMdResult {
     moved: number;
     /** True when the layout section was added (first split of a file). */
     addedIndexSection: boolean;
+    /**
+     * Lines that stay in CLAUDE.md while entries that stood under them moved:
+     * a sub-heading ("### …"), or a paragraph ending in a colon directly above
+     * a run of bullets. What such a line says of its entries ("not rulings:")
+     * is no longer beside them, so the author says it in the notes file.
+     */
+    leftBehind: { line: string; kind: "heading" | "lead-in"; names: string[]; entries: number }[];
 }
 /**
  * Move every long entry out, word for word. Throws when the original cannot

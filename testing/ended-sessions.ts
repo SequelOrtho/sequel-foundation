@@ -164,7 +164,7 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
   try {
     // A sign-in that works, and what it asks of the list.
     const first = await signIn();
-    if (!sessionCookies(first).length) return [...issues, "The test's sign-in was refused, so nothing was checked: pass what the jwt callback needs in `signIn`."];
+    if (!sessionCookies(first).length) return [...issues, "The test's sign-in was refused, so nothing was checked: pass what the jwt callback needs in `signIn`; or the session cookie has a name the library's reader does not open (it opens authjs.session-token, with or without __Secure-): keep the library's own cookie name."];
     const readers: string[] = [];
     for (const [name, config] of checked) {
       finds = [];

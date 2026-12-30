@@ -120,7 +120,7 @@ function entriesOf(notes) {
  * nothing is. A repository with no docs/claude/ folder and no layout section
  * is held to the size limit only. Otherwise every index line must be the
  * start of exactly one entry in the file it names, and every entry must have
- * its index line (an entry starts at a bullet, or at an unindented line after
+ * one index line and no second (v0.62.2) (an entry starts at a bullet, or at an unindented line after
  * a blank line). Outside index lines, no line may end in an arrow and a
  * back-quoted lower-case word. It does not see an entry cut short after its first words:
  * entries are edited as rulings change, so the check keeps no copy of them.
@@ -151,12 +151,16 @@ export function claudeMdIssues(root, options = {}) {
     const entries = entriesOf(readFileSync(join(notesDir, f), "utf8"));
     const stems = lines.filter((l) => l.name === name).map((l) => plainText(l.stem));
     const pointed = entries.map(() => 0);
+    const single = entries.map(() => 0);
     for (const want of stems) {
       const at = entries.flatMap((e, i) => (want && e.startsWith(want) ? [i] : []));
+      // Only a line that fits this one entry counts towards "two lines for one entry": one that fits several is reported below.
+      if (at.length === 1) single[at[0]] += 1;
       for (const i of at) pointed[i] += 1;
       if (at.length !== 1) issues.push(`${name}: ${at.length} entries start "${want.slice(0, 60)}"; an index line must be the start of exactly one entry.`);
     }
     entries.forEach((e, i) => {
+      if (single[i] > 1) issues.push(`${name}: ${single[i]} index lines in CLAUDE.md point at the entry that starts "${e.slice(0, 60)}"; keep one.`);
       if (pointed[i] === 0) issues.push(`${name}: the entry that starts "${e.slice(0, 60)}" has no index line in CLAUDE.md. (An entry starts at a bullet, or at an unindented line after a blank line: indent a paragraph that continues the entry above it.)`);
     });
   }
@@ -218,7 +222,8 @@ const indexSection = (notesDir) =>
 /**
  * Move every long entry of `src` out, word for word. Returns the new
  * CLAUDE.md, the new files (name → content, name without ".md"), each moved
- * entry with its index line, and the count moved. `existing` holds the notes files already there (name →
+ * entry with its index line, the count moved, and `leftBehind`: the
+ * sub-headings and lead-in lines that stay while entries under them moved. `existing` holds the notes files already there (name →
  * content): a section that has some gets new numbered files after them.
  * Throws when the original cannot be rebuilt from the result.
  */
@@ -246,6 +251,7 @@ export function splitClaudeMd(src, options = {}) {
 
   /** One slot per output line: a string, or a moved entry whose index line is written last. */
   const out = [];
+  const above = []; // { line, kind, moved: [] }: the lines that stay and spoke for entries that moved
   const parts = new Map(); // ref → { heading, entries: [] }
   const used = new Set();
   for (const { heading, body } of sections) {
@@ -266,6 +272,17 @@ export function splitClaudeMd(src, options = {}) {
     let part = taken + 1;
     let size = 0;
     const refs = [];
+    /** The sub-headings over the current entry, outermost first, and the lead-in of the current run of bullets. */
+    let headings = [];
+    let leadIn = null;
+    /** Every sub-heading line of a block ("### " to "###### "), with its place: one can stand right under a bullet or another heading. */
+    const headingsIn = (blk) => {
+      const quoted = fenced(blk);
+      return blk.flatMap((ln, i) => {
+        const level = quoted[i] ? undefined : /^(#{3,6}) /.exec(ln)?.[1].length;
+        return level ? [{ level, line: ln, at: i }] : [];
+      });
+    };
     for (const blk of blocksOf(body)) {
       const tail = [];
       while (blk.length && blk[blk.length - 1] === "") tail.push(blk.pop());
@@ -274,6 +291,15 @@ export function splitClaudeMd(src, options = {}) {
       // lengthened by hand to carry a ruling is still a pointer, never an entry.
       if (!blk.length || bytes(text) <= threshold || claudeIndexLines(text).some((line) => line.name in existing)) {
         out.push(...blk, ...tail);
+        // A sub-heading speaks for what follows it, up to the next one of its level or above. A paragraph right under
+        // its heading, with no blank line between, is in the same block, and its last line can be a lead-in.
+        const found = headingsIn(blk);
+        for (const { level, line } of found) headings = [...headings.filter((h) => h.level < level), { level, line, kind: "heading", moved: [] }];
+        const rest = found.length ? blk.slice(found[found.length - 1].at + 1) : blk;
+        if (found.length || (blk.length && !blk[0].startsWith("- "))) {
+          const last = rest[rest.length - 1] ?? "";
+          leadIn = !rest[0]?.startsWith("- ") && /:[*_]*\s*$/.test(last) ? { line: last, kind: "lead-in", moved: [] } : null;
+        }
         continue;
       }
       if (size && size + bytes(text) > partBytes) {
@@ -287,6 +313,18 @@ export function splitClaudeMd(src, options = {}) {
       }
       const entry = { ref, text, bullet: blk[0].startsWith("- ") ? "- " : "" };
       parts.get(ref).entries.push(entry);
+      // A sub-heading inside a moved entry went with it, and ends the ones of its level: before this entry where the
+      // entry starts with it, after it otherwise.
+      const within = headingsIn(blk);
+      const close = (level) => (headings = headings.filter((h) => h.level < level));
+      if (within[0]?.at === 0) close(within[0].level);
+      if (!entry.bullet) leadIn = null;
+      for (const over of leadIn ? [...headings, leadIn] : headings) {
+        if (over.moved.length === 0) above.push(over);
+        over.moved.push(entry);
+      }
+      for (const { level } of within) close(level);
+      if (within.length) leadIn = null;
       size += bytes(text);
       out.push(entry, ...tail);
     }
@@ -340,5 +378,6 @@ export function splitClaudeMd(src, options = {}) {
     claudeMd = at === -1 ? `${claudeMd}\n\n${indexSection(notesDir)}` : [...outLines.slice(0, at), indexSection(notesDir), ...outLines.slice(at)].join("\n");
   }
   const entries = [...parts.values()].flatMap((p) => p.entries.map((e) => ({ name: e.ref, indexLine: e.stub, text: e.text })));
-  return { claudeMd, files, entries, moved, addedIndexSection: moved > 0 && !hasIndexSection };
+  const leftBehind = above.map(({ line, kind, moved: under }) => ({ line: line.trim(), kind, names: [...new Set(under.map((e) => e.ref))], entries: under.length }));
+  return { claudeMd, files, entries, moved, addedIndexSection: moved > 0 && !hasIndexSection, leftBehind };
 }
