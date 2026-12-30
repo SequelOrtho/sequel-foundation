@@ -41,7 +41,7 @@
 // source leaves room for another answer, so that "nothing reported" is not
 // taken for "read and long enough". ADOPTING.md step 7 lists what that misses.
 import type { EndedSession, EndedSessionStore } from "../session/ended-sessions";
-import { END_PERSON_WRITE_LIMIT_MS, LONGEST_SESSION_SECONDS, SIGN_OUT_PATH, endPersonSessions, sessionCookieNames } from "../session/policy";
+import { END_PERSON_WRITE_LIMIT_MS, LONGEST_SESSION_SECONDS, SIGNED_OUT_AT_COOKIE, SIGN_OUT_ALREADY_POSTED, SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH, TAKES_LEFTOVER, endPersonSessions, sessionCookieNames } from "../session/policy";
 import type { SourceFile } from "./scrollers.mjs";
 import { withoutComments } from "./without-comments";
 
@@ -193,13 +193,29 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
     const second = await signIn();
     ends = [];
     ahead += 1000;
-    await signOut(first);
+    const signedOut = await signOut(first);
     const recorded = ends.some(({ key, reason }) => key.startsWith("session:") && reason === "signed-out");
     if (!recorded) issues.push("Sign Out records nothing in the list: add `events: { signOut: recordSignOut(store) }` to the server's set-up.");
     if (recorded && readers.length) {
       for (const name of await stillAccepts(renewed, only(readers))) issues.push(`${name} still accepts a session after its Sign Out: the list's answer is kept from an earlier request, or not acted on.`);
     }
     if (!(await read(main, second)).signedIn) issues.push("One Sign Out also ended the person's other sign-in.");
+
+    // The leftover of a held Sign Out (v0.62.1): the route changes no cookie for it, and must still write its session on the list.
+    // Said only of a leftover the route let through (204): one it did not open acts as a Sign Out, and `signOutHoldsIssues` speaks of that and of a route given no `leftover`.
+    if (TAKES_LEFTOVER in POST) {
+      const back = new Map(first);
+      const set: Jar = new Map();
+      keepCookies(set, signedOut);
+      back.set(SIGNED_OUT_AT_COOKIE, set.get(SIGNED_OUT_AT_COOKIE) ?? "");
+      show(back);
+      setSignOut(async () => undefined);
+      ends = [];
+      const answer = await POST(new Request(`${HUB}${SIGN_OUT_PATH}?${SIGN_OUT_AS_PAGE_WENT_PARAM}=${SIGN_OUT_ALREADY_POSTED}`, { method: "POST", headers: { cookie: cookieHeader(back), "sec-fetch-site": "same-origin" } }));
+      if (answer.status === 204 && !ends.some(({ key }) => key.startsWith("session:"))) {
+        issues.push("The second post of a held Sign Out writes nothing on the list: pass `recordEnded: recordSignOut(store)` in the route's `leftover`, with the store the server's set-up reads. `null` is only for a hub with no list.");
+      }
+    }
 
     // An administrator's end: every earlier session under any address, and no later one.
     for (const address of addresses) {

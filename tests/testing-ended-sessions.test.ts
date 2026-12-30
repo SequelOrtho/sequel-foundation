@@ -7,6 +7,7 @@ import {
   type EndedSession,
   type EndedSessionStore,
   type EndedSessionsCheck,
+  type LeftoverSignOutOptions,
 } from "../session/policy";
 import { endedSessionIssues, type EndedSessionsWiring, type TestRequest } from "../testing/ended-sessions";
 
@@ -52,6 +53,10 @@ async function Auth(req: Request, c: never): Promise<unknown> {
   return answer(config.callbacks.session?.({ session, token: next }) ?? session, next);
 }
 
+/** The library's reader, stood in for. */
+const getToken = (async ({ req, secret }: { req: { headers: Headers }; secret: string | string[] }) =>
+  open(new RegExp(`${COOKIE}=([^;]+)`).exec(req.headers.get("cookie") ?? "")?.[1] ?? "", secret)) as unknown as LeftoverSignOutOptions["getToken"];
+
 const files = (more: Record<string, string> = {}) =>
   Object.entries({
     "proxy.ts": 'import { auth } from "@/lib/auth/proxy-auth";',
@@ -65,7 +70,7 @@ type Break = {
   server?: Partial<EndedSessionsCheck>; endedSessions?: EndedSessionsCheck | "proxy" | null; proxyEnded?: "proxy" | "store" | null;
   store?: (real: EndedSessionStore) => EndedSessionStore; signOut?: "none" | "person"; secret?: string; proxySecret?: string | string[];
   other?: "unchecked"; session?: (args: { session: Claims; token: Claims }) => Claims; own?: (token: Claims, signingIn: boolean) => Claims | null;
-  files?: Record<string, string>; POST?: EndedSessionsWiring["POST"];
+  files?: Record<string, string>; POST?: EndedSessionsWiring["POST"]; leftover?: Partial<LeftoverSignOutOptions> | null;
 };
 
 /** A hub in miniature, right unless told otherwise. */
@@ -97,7 +102,10 @@ function hub(wrong: Break = {}): EndedSessionsWiring {
     proxy: setUp(wrong.proxyEnded === null ? undefined : wrong.proxyEnded === "store" ? check : "proxy", wrong.proxySecret ?? wrong.secret),
     ...(wrong.other && { others: { "the connector's set-up": setUp("proxy") } }),
     library: { Auth, raw, skipCSRFCheck: Symbol("skip") },
-    POST: wrong.POST ?? signOutRoute({ endSession: () => signOut() }).POST,
+    POST: wrong.POST ?? signOutRoute({
+      endSession: () => signOut(),
+      ...(wrong.leftover !== null && { leftover: { getToken, secret: wrong.secret ?? "for-this-test-only", recordEnded: record, ...wrong.leftover } }),
+    }).POST,
     setStore: (s) => void (given = s),
     setRequest: (r) => void (request = r),
     setSignOut: (s) => void (signOut = s),
@@ -166,6 +174,14 @@ describe("endedSessionIssues", () => {
     await only({ signOut: "none" }, /^Sign Out records nothing/);
     await only({ signOut: "person" }, /^One Sign Out also ended the person's other sign-in/);
     await only({ POST: () => new Response(null, { status: 303 }) }, /^Sign Out records nothing/);
+  });
+  it("the second post of a held Sign Out that writes nothing on the list", async () => {
+    const said = /^The second post of a held Sign Out writes nothing on the list/;
+    await only({ leftover: { recordEnded: null } }, said);
+    await only({ leftover: { recordEnded: async () => undefined } }, said);
+    // Not this check's to say: a route given no `leftover`, or a secret that opens nothing (signOutHoldsIssues says both).
+    await only({ leftover: null });
+    await only({ leftover: { secret: "another" } });
   });
   it("Sign Out that fails with the list down", async () => {
     const right = hub();
