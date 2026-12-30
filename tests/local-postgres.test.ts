@@ -35,8 +35,10 @@ describe("localPostgresUrl", () => {
     expect(said).not.toMatch(/hunter2|example|203/);
   });
 
-  /** The lines of a test that name the variable, comments, test names and assertion messages aside. */
-  const namesIt = (source: string) => source.split("\n").filter((line) => line.includes("UNDO_PG_URL") && !/^\s*(\/\/|\*|\/\*)/.test(line) && !/^\s*(if \(process\.env\.CI\) )?(expect|it)\(/.test(line));
+  /** The words in which today's tests may name it: that CI has to set it. */
+  const SAID = ["(UNDO_PG_URL is set there)", "CI must set UNDO_PG_URL so"];
+  /** The lines of a test that name the variable, its comment lines and those words aside. */
+  const namesIt = (source: string) => source.split("\n").filter((line) => !/^\s*(\/\/|\*)/.test(line) && SAID.reduce((rest, words) => rest.replace(words, ""), line).includes("UNDO_PG_URL"));
 
   it("no other test names the variable: each takes the address from here", () => {
     const own = ["_local-postgres.ts", "local-postgres.test.ts", "ci-workflow.test.ts"]; // the last reads CI's file
@@ -45,7 +47,14 @@ describe("localPostgresUrl", () => {
     expect(others.filter((name) => namesIt(readFileSync(join(__dirname, name), "utf8")).length)).toEqual([]);
   });
 
-  it.each(["const URL = process.env.UNDO_PG_URL;", "const { UNDO_PG_URL } = process.env;", "const url = env?.UNDO_PG_URL;", "const url = process.env[`UNDO_PG_URL`];"])("would see %s", (line) => {
+  it.each([
+    "const URL = process.env.UNDO_PG_URL;",
+    "const { UNDO_PG_URL } = process.env;",
+    "const url = env?.UNDO_PG_URL;",
+    "const url = process.env[`UNDO_PG_URL`];",
+    'it("x", () => wipe(process.env.UNDO_PG_URL));',
+    "/* x */ const url = process.env.UNDO_PG_URL;",
+  ])("would see %s", (line) => {
     expect(namesIt(line)).toEqual([line]);
   });
 });
