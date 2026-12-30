@@ -137,7 +137,7 @@ async function refusedWordsIssues({ signInAddress, sessionCookie }: NonNullable<
   if (ended === null) return ["The proxy gave no sign-in address for a page request with no session, so what a refused person is told was not checked."];
   if (!ended) {
     return [
-      `A refused session is not told it has ended, so what a person who signed out is told was not checked: the proxy passes no \`sayEnded\`, or \`sessionCookie\` gave a cookie it does not take for a session.`,
+      `A refused session is not told it has ended, so what a person who signed out is told was not checked: the proxy passes no \`sayEnded\`, or \`sessionCookie\` gave a cookie it does not take for a session. One such is a cookie with a name the library's reader does not open (it opens authjs.session-token, with or without __Secure-): keep the library's own cookie name.`,
     ];
   }
   const issues: string[] = [];

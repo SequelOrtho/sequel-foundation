@@ -196,6 +196,15 @@ describe("endedSessionIssues", () => {
       COOKIE = usual;
     }
   });
+  it("a cookie under a name of the hub's own stops the check at its sign-in, and the message names that cause", async () => {
+    const usual = COOKIE;
+    COOKIE = "__Secure-hub.session-token";
+    try {
+      expect(await endedSessionIssues(hub())).toEqual([expect.stringMatching(/sign-in was refused.*a name the library's reader does not open.*keep the library's own cookie name/)]);
+    } finally {
+      COOKIE = usual;
+    }
+  });
   it("a hub whose settings name no secret: sealed with AUTH_SECRET, as the library does", async () => {
     vi.stubEnv("AUTH_SECRET", "from the environment");
     try {

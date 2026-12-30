@@ -275,6 +275,14 @@ export function splitClaudeMd(src, options = {}) {
     /** The sub-headings over the current entry, outermost first, and the lead-in of the current run of bullets. */
     let headings = [];
     let leadIn = null;
+    /** Every sub-heading line of a block ("### " to "###### "), with its place: one can stand right under a bullet or another heading. */
+    const headingsIn = (blk) => {
+      const quoted = fenced(blk);
+      return blk.flatMap((ln, i) => {
+        const level = quoted[i] ? undefined : /^(#{3,6}) /.exec(ln)?.[1].length;
+        return level ? [{ level, line: ln, at: i }] : [];
+      });
+    };
     for (const blk of blocksOf(body)) {
       const tail = [];
       while (blk.length && blk[blk.length - 1] === "") tail.push(blk.pop());
@@ -283,14 +291,14 @@ export function splitClaudeMd(src, options = {}) {
       // lengthened by hand to carry a ruling is still a pointer, never an entry.
       if (!blk.length || bytes(text) <= threshold || claudeIndexLines(text).some((line) => line.name in existing)) {
         out.push(...blk, ...tail);
-        // A block that is a sub-heading speaks for what follows it, up to the next one of its level. A paragraph
-        // right under its heading, with no blank line between, is in the same block: the first line is the heading,
-        // and the block's last line can be a lead-in too.
-        const level = /^(#{3,6}) /.exec(blk[0] ?? "")?.[1].length;
-        if (level) headings = [...headings.filter((h) => h.level < level), { level, line: blk[0], kind: "heading", moved: [] }];
-        if (blk.length && !blk[0].startsWith("- ")) {
-          const last = blk[blk.length - 1];
-          leadIn = (!level || blk.length > 1) && /:[*_]*\s*$/.test(last) ? { line: last, kind: "lead-in", moved: [] } : null;
+        // A sub-heading speaks for what follows it, up to the next one of its level or above. A paragraph right under
+        // its heading, with no blank line between, is in the same block, and its last line can be a lead-in.
+        const found = headingsIn(blk);
+        for (const { level, line } of found) headings = [...headings.filter((h) => h.level < level), { level, line, kind: "heading", moved: [] }];
+        const rest = found.length ? blk.slice(found[found.length - 1].at + 1) : blk;
+        if (found.length || (blk.length && !blk[0].startsWith("- "))) {
+          const last = rest[rest.length - 1] ?? "";
+          leadIn = !rest[0]?.startsWith("- ") && /:[*_]*\s*$/.test(last) ? { line: last, kind: "lead-in", moved: [] } : null;
         }
         continue;
       }
@@ -305,11 +313,18 @@ export function splitClaudeMd(src, options = {}) {
       }
       const entry = { ref, text, bullet: blk[0].startsWith("- ") ? "- " : "" };
       parts.get(ref).entries.push(entry);
+      // A sub-heading inside a moved entry went with it, and ends the ones of its level: before this entry where the
+      // entry starts with it, after it otherwise.
+      const within = headingsIn(blk);
+      const close = (level) => (headings = headings.filter((h) => h.level < level));
+      if (within[0]?.at === 0) close(within[0].level);
       if (!entry.bullet) leadIn = null;
       for (const over of leadIn ? [...headings, leadIn] : headings) {
         if (over.moved.length === 0) above.push(over);
         over.moved.push(entry);
       }
+      for (const { level } of within) close(level);
+      if (within.length) leadIn = null;
       size += bytes(text);
       out.push(entry, ...tail);
     }

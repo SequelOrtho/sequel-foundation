@@ -329,6 +329,19 @@ describe("what a moved entry leaves behind", () => {
   it("a heading speaks up to the next of its level or above; a deeper one stands beside it", () => {
     expect(left("### A", "", "#### A1", "", long("One"), "", "#### A2", "", long("Two"), "", "### B", "", "- short").map(({ line, entries }) => [line, entries])).toEqual([["### A", 2], ["#### A1", 1], ["#### A2", 1]]);
   });
+  it("a sub-heading with no blank line above it is one too: under a bullet, a paragraph or another heading", () => {
+    const seen = (...lines: string[]) => left(...lines).map(({ line, entries }) => [line, entries]);
+    expect(seen("### A, rulings", "", "- short", "### B, not rulings", "", long("One"), "", long("Two"))).toEqual([["### B, not rulings", 2]]);
+    expect(seen("Intro.", "### B, not rulings", "", long("One"))).toEqual([["### B, not rulings", 1]]);
+    expect(seen("### A", "#### B, not rulings", long("One"))).toEqual([["### A", 1], ["#### B, not rulings", 1]]);
+    expect(seen("### A", "", "- short", "  ```", "### quoted", "  ```", "", long("One"))).toEqual([["### A", 1]]);
+  });
+  it("a sub-heading that moved with its own paragraph is not named, and the one before it speaks for nothing after", () => {
+    const words = "word ".repeat(4000);
+    expect(left("### A, not rulings", "", "- short", "", `### B, rulings\n${words}`, "", long("One"), "", long("Two"))).toEqual([]);
+    expect(left("### A", "", `#### B\n${words}`, "", long("One")).map(({ line, entries }) => [line, entries])).toEqual([["### A", 2]]);
+    expect(left("### A", "", `${long("One")}\n### B`, "", long("Two")).map(({ line, entries }) => [line, entries])).toEqual([["### A", 1]]);
+  });
   it("a lead-in speaks for its own run of bullets only", () => {
     expect(left("Choices:", "", long("One"), "", "A paragraph of its own.", "", long("Two"))).toEqual([{ line: "Choices:", kind: "lead-in", names: ["big"], entries: 1 }]);
     expect(left("Choices:", "", `A paragraph ${"word ".repeat(4000)}`, "", long("Two"))).toEqual([]);

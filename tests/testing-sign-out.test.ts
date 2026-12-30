@@ -131,6 +131,11 @@ describe("signOutHoldsIssues, and the leftover of a held Sign Out", () => {
     // A proxy that reads the cookie by itself gets past that, and the route's leftover is what is left.
     const byItself = (cookie: string) => signInAddress(cookie.replace("next-auth.session-token=", "authjs.session-token="));
     await only({ ...hub(), refused: { signInAddress: byItself, sessionCookie: renamed } }, new RegExp(`still changes this browser's cookies.*${cause.source}`));
+    // A name of the hub's own, which the proxy's answer does not take for a session at all.
+    for (const name of ["hub.session-token", "__Secure-hub.session"]) {
+      const own = (claims: Record<string, unknown>) => sealed(claims).replace("authjs.session-token=", `${name}=`);
+      await only({ ...hub(), refused: { signInAddress, sessionCookie: own } }, new RegExp(`was not checked.*${cause.source}`));
+    }
   });
   it("a route that changes nothing for a session still live", async () => {
     const { POST, ...rest } = hub();
