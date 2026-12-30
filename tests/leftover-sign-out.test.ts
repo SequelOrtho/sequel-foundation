@@ -103,7 +103,7 @@ describe("everything else still signs out", () => {
     ["the same, from a tab closed while the press was held", `${cookie({ ...ended, signedInAt: NOW - 60_000, signedOutSeen: NOW - 90_000 })}; ${SIGNED_OUT_AT_COOKIE}=${NOW - 90_000}`, { sent: "1" }],
     // The only sign-out there is, whatever it carries.
     ["an ended session, from a tab closed while the press was held", `${cookie()}; ${time}`, { sent: "1" }],
-    ["an ended session, from a page of an older release", `${cookie()}; ${time}`, { sent: "" }],
+    ["an ended session, with a value no release sends", `${cookie()}; ${time}`, { sent: "" }],
     ["a press", `${cookie()}; ${time}`, { sent: null }],
     // The signed-out time.
     ["no signed-out time", cookie()],
@@ -273,6 +273,42 @@ describe("in a browser", () => {
     expect(await b.signedIn()).toBe(false);
     const sid = (JSON.parse(Buffer.from(old.split(".")[1], "base64url").toString()) as Claims)[SESSION_ID_CLAIM];
     expect(b.rows).toEqual(new Set([`session:${sid}`]));
+  });
+
+  // Before v0.62.1 the page said `page-went=1` whether or not it had posted its form. Such a page may stay open
+  // across the deploy, and its request still means a Sign Out here, though this hub passes `leftover`.
+  describe("a page from the older release, open across the deploy, sends page-went=1", () => {
+    it("the only sign-out it sends: its live session is signed out, and stays out", async () => {
+      const b = browser();
+      const live = await b.signIn("first@example.test");
+      const answer = await b.signOut("1")();
+      expect(answer.status).toBe(303);
+      expect(b.jar.has(NAME)).toBe(false);
+      expect(b.jar.has(SIGNED_OUT_AT_COOKIE)).toBe(true);
+      b.jar.set(NAME, live); // put back by a late answer
+      expect(await b.signedIn()).toBe(false);
+    });
+
+    it("after its form, with an ended session put back: it signs out as before, never taken for a leftover", async () => {
+      const b = browser();
+      const old = await b.signIn("first@example.test");
+      await b.signOut(null)();
+      const pressed = b.jar.get(SIGNED_OUT_AT_COOKIE);
+      b.jar.set(NAME, old);
+      const answer = await b.signOut("1")();
+      expect(answer.status).toBe(303);
+      expect(b.jar.has(NAME)).toBe(false);
+      expect(b.jar.get(SIGNED_OUT_AT_COOKIE)).not.toBe(pressed);
+    });
+
+    it("after its form, with no session cookie: nothing changes, as before", async () => {
+      const b = browser();
+      await b.signIn("first@example.test");
+      await b.signOut(null)();
+      const before = new Map(b.jar);
+      expect((await b.signOut("1")()).headers.getSetCookie()).toEqual([]);
+      expect(b.jar).toEqual(before);
+    });
   });
 
   it("a tab closed while the press was held signs its live session out, also with an older signed-out time in the browser", async () => {

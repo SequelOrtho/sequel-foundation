@@ -80,6 +80,8 @@ export type EndedSessionsWiring = {
 };
 
 const HUB = "https://hub.example";
+/** What the library takes when the hub's settings name no secret. */
+const secretFromTheEnvironment = () => (typeof process === "undefined" ? undefined : process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || undefined);
 const MINUTE = 60_000;
 /** Moves on with every run, so the one-line-a-minute log starts each run ready to speak. */
 let runs = 0;
@@ -122,7 +124,7 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
   const show = (jar: Jar) => setRequest({ headers: new Headers({ cookie: cookieHeader(jar) }), cookies: Object.fromEntries(jar) });
   /** The library's own answer to one of its addresses, as next-auth asks it. */
   const ask = async (config: object, path: string, jar: Jar, extra: object = {}, init: RequestInit = {}) => {
-    const { basePath = "/api/auth", secret = "for-this-test-only", ...rest } = config as { basePath?: string; secret?: unknown };
+    const { basePath = "/api/auth", secret = secretFromTheEnvironment() ?? "for-this-test-only", ...rest } = config as { basePath?: string; secret?: unknown };
     const request = new Request(`${HUB}${basePath}${path}`, { ...init, headers: { cookie: cookieHeader(jar) } });
     return library.Auth(request, { ...rest, basePath, secret, trustHost: true, logger: { error() {}, warn() {}, debug() {} }, ...extra } as never);
   };
@@ -202,7 +204,7 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
     if (!(await read(main, second)).signedIn) issues.push("One Sign Out also ended the person's other sign-in.");
 
     // The leftover of a held Sign Out (v0.62.1): the route changes no cookie for it, and must still write its session on the list.
-    // Said only of a leftover the route let through (204): one it did not open acts as a Sign Out, and `signOutHoldsIssues` speaks of that and of a route given no `leftover`.
+    // One the route did not open acts as a Sign Out (303), and then nothing is known of the list: that is said too, never passed over. `signOutHoldsIssues` speaks of a route given no `leftover`.
     if (TAKES_LEFTOVER in POST) {
       const back = new Map(first);
       const set: Jar = new Map();
@@ -212,7 +214,9 @@ export async function endedSessionIssues(wiring: EndedSessionsWiring): Promise<s
       setSignOut(async () => undefined);
       ends = [];
       const answer = await POST(new Request(`${HUB}${SIGN_OUT_PATH}?${SIGN_OUT_AS_PAGE_WENT_PARAM}=${SIGN_OUT_ALREADY_POSTED}`, { method: "POST", headers: { cookie: cookieHeader(back), "sec-fetch-site": "same-origin" } }));
-      if (answer.status === 204 && !ends.some(({ key }) => key.startsWith("session:"))) {
+      if (answer.status !== 204) {
+        issues.push("The second post of a held Sign Out was not taken for one, so what it writes on the list was not checked: the `secret` or `getToken` in the route's `leftover` does not open the session this test sealed. Pass the value the library gets, and set AUTH_SECRET in the test before the hub's files load.");
+      } else if (!ends.some(({ key }) => key.startsWith("session:"))) {
         issues.push("The second post of a held Sign Out writes nothing on the list: pass `recordEnded: recordSignOut(store)` in the route's `leftover`, with the store the server's set-up reads. `null` is only for a hub with no list.");
       }
     }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   holdSignOut,
   recordSignOut,
@@ -179,9 +179,22 @@ describe("endedSessionIssues", () => {
     const said = /^The second post of a held Sign Out writes nothing on the list/;
     await only({ leftover: { recordEnded: null } }, said);
     await only({ leftover: { recordEnded: async () => undefined } }, said);
-    // Not this check's to say: a route given no `leftover`, or a secret that opens nothing (signOutHoldsIssues says both).
-    await only({ leftover: null });
-    await only({ leftover: { secret: "another" } });
+    await only({ leftover: null }); // a route given no `leftover`: signOutHoldsIssues says so
+  });
+  it("a leftover the route can't open: the list was not checked, and it says so, whatever `recordEnded` is", async () => {
+    const said = /^The second post of a held Sign Out was not taken for one, so what it writes on the list was not checked/;
+    for (const recordEnded of [null, async () => undefined, undefined]) {
+      for (const secret of ["another", undefined]) await only({ leftover: { secret, ...(recordEnded !== undefined && { recordEnded }) } }, said);
+    }
+  });
+  it("a hub whose settings name no secret: sealed with AUTH_SECRET, as the library does", async () => {
+    vi.stubEnv("AUTH_SECRET", "from the environment");
+    try {
+      await only({ leftover: { secret: "from the environment" } });
+      await only({ leftover: { secret: "from the environment", recordEnded: null } }, /writes nothing on the list/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("Sign Out that fails with the list down", async () => {
     const right = hub();
