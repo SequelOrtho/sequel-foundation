@@ -360,7 +360,7 @@ describe("the answer arrives while the question is up", () => {
     expect(posted).toEqual(["/auth/sign-out"]);
     await act(async () => void fireEvent.change(screen.getByLabelText("Entry"), { target: { value: "one more" } }));
     window.dispatchEvent(new Event("pagehide"));
-    expect(beacon.mock.calls.map(([url]) => url)).toEqual(["/auth/sign-out?page-went=1"]);
+    expect(beacon.mock.calls.map(([url]) => url)).toEqual(["/auth/sign-out?page-went=posted"]);
   });
 
   it("two forms being sent: the first answer changes nothing, the second finishes it", async () => {

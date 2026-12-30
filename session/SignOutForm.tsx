@@ -8,7 +8,7 @@ import { clearRememberedViews } from "../ui/remembered-view";
 import { allowNextUnload, hasUnsavedChanges, holdLeaveAgreed, onUnsavedChange, onlySavedSince, unsavedState, withdrawLeaveAgreement } from "../ui/unsaved-guard";
 import { UnsavedQuestion } from "./UnsavedQuestion";
 import { announceSignOut } from "./channel";
-import { SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
+import { SIGN_OUT_ALREADY_POSTED, SIGN_OUT_AS_PAGE_WENT_PARAM, SIGN_OUT_PATH } from "./policy";
 import { SIGNED_OUT_AS_PAGE_WENT_KEY, SAVE_SETTLE_MS, SIGN_OUT_SAVE_WAIT_MS, flushBeforeSignOut, onSaveNews, restoreSaveCounting, savesFailed, savesInFlight, savesRefusedSignedOut, savesUnanswered, signOutMustWait, waitForSaves } from "./saves";
 
 // The header's Sign Out control (DESIGN-CONVENTIONS §4 "Signing out"). A plain
@@ -253,7 +253,7 @@ export function SignOutForm({
       } catch {
         // No storage: the next refused call, or a return to the tab, says so.
       }
-      sendAsThePageGoes(action);
+      sendAsThePageGoes(action, posted);
     };
     window.addEventListener("pagehide", onHide);
     // Everything the wait set up is taken down when the page has gone, or has plainly stayed.
@@ -489,9 +489,11 @@ function signedOutScreenShows(): boolean {
 // that cannot be told from a tab closed with the post still in the air. So an
 // ordinary held Sign Out posts twice, the form and then this. The second one
 // reaches the route with the session cookie gone and the signed-out time set,
-// and the route changes nothing for it (signOutRoute).
-function sendAsThePageGoes(action: string): void {
-  const marked = `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=1`;
+// and the route changes nothing for it (signOutRoute). It says that the form was
+// posted, so that the route can tell it from the only sign-out there is, also
+// when a late answer has put the ended session's cookie back (v0.62.1).
+function sendAsThePageGoes(action: string, posted: boolean): void {
+  const marked = `${action}${action.includes("?") ? "&" : "?"}${SIGN_OUT_AS_PAGE_WENT_PARAM}=${posted ? SIGN_OUT_ALREADY_POSTED : "1"}`;
   try {
     if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon(marked)) return;
   } catch {

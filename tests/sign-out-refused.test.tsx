@@ -593,7 +593,7 @@ describe("the page goes", () => {
       expect(posted).toEqual(["/auth/sign-out"]);
       expect(dialog()).toBeNull();
       await leavePage();
-      expect(beacon.mock.calls).toEqual([[MARKED]]); // the second of the pair, as after any held post
+      expect(beacon.mock.calls).toEqual([["/auth/sign-out?page-went=posted"]]); // the second of the pair, as after any held post
     });
 
     it.each(["is lost", "is refused"])("and the save %s after that: signed out as before", async (way) => {

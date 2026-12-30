@@ -13,7 +13,11 @@
 // browser signed out of must land on the plain sign-in page, and a session the
 // hub refused for another reason on its "Your session has ended" state: the
 // proxy asks `signedOutHere` (session/policy) before it passes `sayEnded`.
-import { SESSION_ENDED_PARAM } from "../session/policy";
+//
+// Since v0.62.1 it says so when the route was not given `leftover`, with or
+// without `refused`; with it, it also sends the route the leftover of a held
+// Sign Out (session/leftover-sign-out) and reads which cookies the answer changes.
+import { SESSION_ENDED_PARAM, SIGN_OUT_ALREADY_POSTED, SIGN_OUT_AS_PAGE_WENT_PARAM, TAKES_LEFTOVER } from "../session/policy";
 import { SIGNED_IN_AT_CLAIM, SIGNED_OUT_AT_COOKIE, SIGNED_OUT_SEEN_CLAIM } from "../session/signed-out-marker";
 
 export type SignOutWiring = {
@@ -84,7 +88,33 @@ export async function signOutHoldsIssues({ config, POST, setCookies, signIn, ref
   const next = await call(signInArgs());
   if (!next || !(await call({ token: { ...next } }))) issues.push("A sign-in after Sign Out is refused.");
   setCookies({});
-  if (refused) issues.push(...(await refusedWordsIssues(refused)));
+  const words = refused ? await refusedWordsIssues(refused) : [];
+  issues.push(...words);
+  if (!(TAKES_LEFTOVER in POST)) issues.push(`The sign-out route was not given \`leftover\`, so the second post of a held Sign Out can sign out somebody who has signed in since: ${PASS_LEFTOVER}.`);
+  // Only with a session cookie known to be taken for one: the words above have just shown it.
+  else if (refused && words.length === 0) issues.push(...(await leftoverIssues(POST, refused.sessionCookie)));
+  return issues;
+}
+
+const PASS_LEFTOVER =
+  "pass signOutRoute `leftover: { getToken, secret, recordEnded }` (ADOPTING.md \"At the v0.62.1 pin\"), and export its POST as it is";
+
+/** The leftover of a held Sign Out, sent to the hub's route: it changes no cookie for an ended session, and acts for a live one. */
+async function leftoverIssues(POST: SignOutWiring["POST"], sessionCookie: NonNullable<SignOutWiring["refused"]>["sessionCookie"]): Promise<string[]> {
+  const now = Date.now();
+  const time = now - 1_000;
+  const changes = async (claims: Record<string, unknown>) => {
+    const cookie = `${await sessionCookie({ email: "person@example.test", sub: "foundation-check", ...claims })}; ${SIGNED_OUT_AT_COOKIE}=${time}`;
+    const address = `https://hub.example/auth/sign-out?${SIGN_OUT_AS_PAGE_WENT_PARAM}=${SIGN_OUT_ALREADY_POSTED}`;
+    return (await POST(new Request(address, { method: "POST", headers: { cookie } }))).headers.getSetCookie().length > 0;
+  };
+  const issues: string[] = [];
+  if (await changes({ [SIGNED_IN_AT_CLAIM]: now - 60_000 })) {
+    issues.push(`The leftover of a Sign Out that carries the ended session still changes this browser's cookies: the \`secret\` or \`getToken\` in \`leftover\` does not open the hub's own session cookie. ${PASS_LEFTOVER}.`);
+  }
+  if (!(await changes({ [SIGNED_IN_AT_CLAIM]: now - 500, [SIGNED_OUT_SEEN_CLAIM]: time }))) {
+    issues.push("A sign-out sent as the page went leaves a session that is still live signed in: build the route with signOutRoute and change nothing in it.");
+  }
   return issues;
 }
 

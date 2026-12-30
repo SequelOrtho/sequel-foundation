@@ -25,7 +25,7 @@ That single constant drives the theme (`<html data-entity>`), the header logo, f
 **1. Install** (public repo — no tokens needed anywhere):
 
 ```bash
-npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.62.0"
+npm i "@sequel/foundation@github:SequelOrtho/sequel-foundation#v0.62.1"
 ```
 
 ```ts
@@ -67,7 +67,7 @@ transpilePackages: ["@sequel/foundation"],
 | `…/testing/fonts` | One unit test keeps `next/font/google` out for good: `const hits = findGoogleFontImports(collectSourceFiles(process.cwd(), ["app", "components", "lib"])); expect(hits, formatGoogleFontImports(hits)).toEqual([])` — catches static, dynamic and `require` imports in any quote style (v0.36.0) |
 | `…/testing/model-lock` | One unit test keeps every Anthropic SDK call inside the model lock: `expect(findUnlockedModelCalls(collectSourceFiles(process.cwd(), ["app", "lib", "scripts", "netlify"]), { lockWrappers: ["tracedModelCall"] })).toEqual([])` — each `messages.create` / `parse` / `stream` / `toolRunner` / `batches.create` must sit inside a `withModelFallback` callback (or a wrapper named in `lockWrappers` whose own definition hands its callback to `withModelFallback(primary, call)`) and use that callback's `model`, with no later spread, second `model` key or reassignment that could replace it; `.mts` Netlify functions are scanned; a reviewed exception goes in `allow` with a reason (v0.34.0) |
 | `…/testing/claude-md` | One unit test keeps `CLAUDE.md` small enough to load: `expect(claudeMdIssues(process.cwd())).toEqual([])` — under 150 KB, and its index lines and the files under `docs/claude/` in step. When it fails on size, run `node node_modules/@sequel/foundation/scripts/slim-claude-md.mjs` in the app's folder: it moves the long entries to `docs/claude/` word for word, leaves one index line each, adds a short section that explains the layout, and writes nothing it cannot check. Review the change like any other; nothing is reworded. A new long note then goes straight into the `docs/claude/` file where its neighbours are, with one index line in `CLAUDE.md`: the check fails an entry that has none (a paragraph that continues an entry is indented, or it reads as a new entry). Since v0.53.6 an index line keeps an underscore that has a letter or digit on both sides, so a search for `user_id` finds it (the back-quotes are still dropped); lines written before still pass, and nothing rewrites them. (v0.49.0) Since v0.58.1 the script takes `--keep "A section's heading"` (repeatable) for a section that must stay in `CLAUDE.md` whole, and `--under <bytes>` for a smaller result; without them it splits as it did. An option it does not know, and a second folder, are now refused, where an unknown option used to be ignored. |
-| `…/testing/sign-out` | One unit test proves a hub's Sign Out is wired to hold: `expect(await signOutHoldsIssues({ config, POST, setCookies })).toEqual([])`, required on every hub that signs in through Auth.js ("Making Sign Out hold" below, step 4; v0.54.0). `signOutWaitIssues(files)` reads the hub's source for a Sign Out that would not wait for a save (v0.58.3; "Sign Out waits for a save" below) |
+| `…/testing/sign-out` | One unit test proves a hub's Sign Out is wired to hold: `expect(await signOutHoldsIssues({ config, POST, setCookies })).toEqual([])`, required on every hub that signs in through Auth.js ("Making Sign Out hold" below, step 4; v0.54.0); since v0.62.1 it fails until the route is given `leftover` ("At the v0.62.1 pin" below). `signOutWaitIssues(files)` reads the hub's source for a Sign Out that would not wait for a save (v0.58.3; "Sign Out waits for a save" below) |
 | `…/testing/ended-sessions` | One unit test proves a hub's list of ended sessions is wired everywhere it must be: `expect(await endedSessionIssues({ config, proxy, library, POST, … })).toEqual([])`, required on every hub that keeps one ("Ending a session on the server" below, step 7; v0.56.0) |
 | `…/testing/sign-in-start` | One unit test proves a hub's sign-in button works across a deploy: `expect(await signInStartIssues({ POST, config, library, setSignIn, files })).toEqual([])`, required on every hub that signs in through Auth.js ("Making the sign-in button survive a deploy" below, step 3; v0.55.0) |
 | `…/testing/unread-badge` | Tests that mount `UnreadBadge` call `resetUnreadBadgeForTests()` from here between cases; a restore test that sets "(2) Page · Hub" by hand marks it with `rememberBadgedTitleForTests` first (v0.31.0) |
@@ -289,11 +289,18 @@ callbacks: {
 }
 ```
 
-**2. The sign-out route** (`app/auth/sign-out/route.ts`). Nothing to add for a hub on its own page:
+**2. The sign-out route** (`app/auth/sign-out/route.ts`). `leftover` (v0.62.1) is what lets it tell the second post of a held Sign Out from a person's own (DESIGN-CONVENTIONS §4 "Sign Out waits for a save under way"): the library's cookie reader, the secret the hub passes to the library (the pair its proxy hands to `signedOutHere`), and the function of its `signOut` event. A hub with no list of ended sessions passes `recordEnded: null`.
 
 ```ts
+import { getToken } from "next-auth/jwt";
+import { recordSignOut, signOutRoute } from "@sequel/foundation/session/policy";
+import { signOut } from "@/lib/auth";
+import { secret } from "@/lib/auth/config";
+import { endedSessionStore } from "@/lib/auth/ended-session-store"; // the hub's own store
+
 export const { GET, POST } = signOutRoute({
   endSession: () => signOut({ redirect: false }),
+  leftover: { getToken, secret, recordEnded: recordSignOut(endedSessionStore) },
   onError: (error) => console.error("[auth] sign-out failed; session cookie cleared by hand", error),
 });
 ```
@@ -1004,7 +1011,13 @@ Test on a draft deploy before switching it on.
 - **Every action confirms; no page dead-ends.** Mutations pop a `toastSaved` confirmation — with an action link (`{ action: { label, href } }`) when there's a natural next step, or `toastUndo(message, restore)` when the action is reversible — and every leaf page links onward. Before shipping a PR that adds or moves a screen, run the §5a nav/flow review checklist in DESIGN-CONVENTIONS.md.
 - **An in-flight button says busy.** A button whose request is on its way uses `<Button busy>` or sets `aria-busy` next to `disabled` — never `disabled` alone. From v0.30.0 a disabled button that isn't busy turns grey (a neutral zinc ground, muted label), so after taking this pin a `disabled={saving}` control without `aria-busy` greys out while it saves: grep your app for `disabled={saving` / `disabled={busy` / `disabled={pending` on `buttonClasses` or `Button` and switch them to `busy` (or add `aria-busy`). §1 in DESIGN-CONVENTIONS.md.
 - **Never copy foundation code into your app.** To change anything shared, make the change in this repo with a version bump (CI tags the release on merge), then bump the pin in each app with `scripts/pin-foundation.sh <app-dir> vX.Y.Z`. That's what keeps every tool consistent.
-- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.62.0`), so foundation changes never reach your app until you choose to take them.
+- **At the v0.62.1 pin (the second post of a held Sign Out never ends a new sign-in).** *Engineering choices, not owner rulings.* **The pin alone does not cure this: step 1 does.** An app that skips it behaves as before: in a rare order (a late answer, then a sign-in within moments of a Sign Out that had to wait) the person who signed in lands on the plain sign-in page and signs in once more. Nothing else is lost.
+  1. In `app/auth/sign-out/route.ts`, pass `signOutRoute` the setting `leftover: { getToken, secret, recordEnded: recordSignOut(store) }` ("Making Sign Out hold", step 2, has the file). `getToken` is the library's (`next-auth/jwt`); `secret` is the very value the app passes to the library, a list included; `store` is the app's own list of ended sessions. An app with no such list passes `recordEnded: null`. Export the route's `POST` as it is, not a function around it.
+  2. Run the app's "Sign Out holds" test (`signOutHoldsIssues`). **It fails at this pin until step 1 is done**, and says so. With `refused` it also sends the route both kinds of session, sealed as the library seals them, and says when the secret or the reader does not open the app's own cookie. No change to the test is needed. (The test calls `recordEnded`: an app whose test stands in for its store already needs nothing.)
+  3. Search the app's tests for `page-went` and for a 303 expected from a sign-out sent as the page goes. The page now sends `?page-went=posted` after its form and `?page-went=1` when a tab closes during the wait, and a request that changes nothing is answered 204, not 303.
+  - An app with a session cookie of its own, not Auth.js's, has nothing to pass: such a request acts there as before.
+  - **Who stays signed in.** Only the person who signed in after the Sign Out. The session that was signed out stays refused in that browser and is on the app's list. End Sessions, the list and the seven days are as they were.
+- **Pin a tag, not main.** Your `package.json` references a version tag (e.g. `#v0.62.1`), so foundation changes never reach your app until you choose to take them.
 - **AI calls follow the pattern.** Models come from configuration (`modelFor` + `withModelFallback`), input passes the gate (`gateLlmInput`) before the call, responses stream with progress stages (`streamJob` / `consumeLlmStream`), structured output passes the contract (`parseLlmJson` + your type guard), errors are typed, and every call has a time budget. The template's `ai-demo` route is the reference. Before an AI feature reaches beta, it passes the 5-gate audit in [AI-CRAFT.md](docs/AI-CRAFT.md) — identity-filtered retrieval, a golden eval set (`runGoldenSet` + your cases), a rendered failure path, known unit economics with the route metered (`checkRateBudget` + your store), and replayable traces (`startLlmTrace` + your sink).
 
 ## Links
