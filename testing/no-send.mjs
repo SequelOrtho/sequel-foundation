@@ -231,7 +231,8 @@ function refusalText(found) {
   const steps = [];
   if (plain.length > 0) {
     const safe = words.map(([name, word]) => `${name} may be "${word}" instead`).join("; ");
-    steps.push(`Unset it for this run (in the shell: \`unset <NAME>\`; in a file: comment the line out${safe && `; ${safe}`}).`);
+    const names = [...new Set(plain.map((f) => f.name))].join(", ");
+    steps.push(`Unset ${names} for this run (in the shell: \`unset <NAME>\`; in a file: comment out each line that gives one a value${safe && `; ${safe}`}).`);
   }
   if (files.length > 0) {
     steps.push(

@@ -147,15 +147,21 @@ describe("the check refuses to start: the env files", () => {
 });
 
 describe("what a refused run is told", () => {
-  const UNSET = "Unset it for this run (in the shell: `unset <NAME>`; in a file: comment the line out";
+  const unset = (names: string) => `Unset ${names} for this run (in the shell: \`unset <NAME>\`; in a file: comment out each line that gives one a value`;
   const SEPARATOR = "holds an invisible line or paragraph separator character (U+2028 or U+2029, which a paste from a web page can carry), and such a file is refused whenever it names one of these settings, even on a commented-out or empty line.";
 
   it("a setting with a value", () => {
-    expect(inEnv({ PROVIDER_TOKEN: MADE_UP })).toBe(`The browser check did not start, because a setting that can switch a real send on has a value, and the servers it starts must never be able to send anything: PROVIDER_TOKEN (in the environment). ${UNSET}). Then start the check again.`);
+    expect(inEnv({ PROVIDER_TOKEN: MADE_UP })).toBe(`The browser check did not start, because a setting that can switch a real send on has a value, and the servers it starts must never be able to send anything: PROVIDER_TOKEN (in the environment). ${unset("PROVIDER_TOKEN")}). Then start the check again.`);
+  });
+
+  it("several settings: each is named once, wherever it was found", () => {
+    const message = sends.refusal({ PROVIDER_TOKEN: MADE_UP, ALERT_URL: MADE_UP }, dirWith({ ".env": `PROVIDER_TOKEN=${MADE_UP}` }));
+    expect(message).toContain(`${unset("PROVIDER_TOKEN, ALERT_URL")}).`);
+    expect(message).not.toContain(MADE_UP);
   });
 
   it("a mode switch: its safe word is offered too", () => {
-    expect(inEnv({ MESSAGE_MODE: MADE_UP })).toBe(`The browser check did not start, because a setting that can switch a real send on has a value, and the servers it starts must never be able to send anything: MESSAGE_MODE (in the environment). ${UNSET}; MESSAGE_MODE may be "off" instead). Then start the check again.`);
+    expect(inEnv({ MESSAGE_MODE: MADE_UP })).toBe(`The browser check did not start, because a setting that can switch a real send on has a value, and the servers it starts must never be able to send anything: MESSAGE_MODE (in the environment). ${unset("MESSAGE_MODE")}; MESSAGE_MODE may be "off" instead). Then start the check again.`);
   });
 
   it("only an invisible separator character: says that and what clears it, not advice that would clear nothing", () => {
@@ -168,7 +174,7 @@ describe("what a refused run is told", () => {
     for (const [name, word] of [["PROVIDER_TOKEN", ""], ["MESSAGE_MODE", "off"]]) {
       const message = sends.refusal({}, dirWith({ ".env": `# a\u2028\n${name}=${MADE_UP}` }));
       expect(message).toContain(`${name} (in .env, a file that holds an invisible separator character). .env ${SEPARATOR} In .env, where a setting also has a value, delete every mention of each setting listed above, or delete that character and comment out each line that gives one a value. Then start the check again.`);
-      expect(message).not.toContain("Unset it");
+      expect(message).not.toContain("Unset ");
       expect(message).not.toContain("instead");
       // What the message does not offer, and why: each alone is refused again.
       expect(refuses(`# a\u2028\n# ${name}=${MADE_UP}`), "the line commented out").toBe(true);
@@ -194,7 +200,7 @@ describe("what a refused run is told", () => {
   it("each cause gets its own advice, and each file its own", () => {
     const all = sends.refusal({ MESSAGE_MODE: MADE_UP }, dirWith({ ".env": `# a\u2028\nPROVIDER_TOKEN=${MADE_UP}`, ".env.local": "# ALERT_URL\u2029" }));
     expect(all).toContain("has a value, or such a setting is named in a file that holds an invisible separator character, and the servers");
-    expect(all).toContain(`${UNSET}; MESSAGE_MODE may be "off" instead). .env and .env.local hold an invisible`);
+    expect(all).toContain(`${unset("MESSAGE_MODE")}; MESSAGE_MODE may be "off" instead). .env and .env.local hold an invisible`);
     expect(all).toContain("In .env.local, delete that character, or every mention of each setting listed above. In .env, where a setting also has a value, delete every mention of each setting listed above, or delete that character and comment out each line that gives one a value. Then start the check again.");
     expect(all).not.toContain(MADE_UP);
   });
