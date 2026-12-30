@@ -121,6 +121,8 @@ function checkLists({ off = {}, blank = [], prefixes = [], quiet = [], ...unknow
   };
   const [stray] = Object.keys(unknown);
   if (stray !== undefined) fail(`"${stray}" is not one of its lists (off, blank, prefixes, quiet)`);
+  // Written like the other three (`off: ["MODE"]`) it would hold no name at all, and no lock would look for the switch.
+  if (Object.prototype.toString.call(off) !== "[object Object]") fail('off takes an object, each mode switch with the word that switches it off: { MESSAGE_MODE: "off" }');
   for (const [list, names] of Object.entries({ blank, prefixes, quiet })) if (!Array.isArray(names)) fail(`${list} takes an array of names`);
   const names = [...Object.keys(off), ...blank, ...quiet];
   for (const name of [...names, ...prefixes]) if (typeof name !== "string" || !/^[\w.-]+$/.test(name)) fail(`"${name}" is not a setting's name`);
@@ -172,7 +174,8 @@ export function noSend(lists) {
   }
 
   function refusal(given, dir) {
-    if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error("noSend: refusal(env, dir) needs the app's own folder, to read its env files");
+    // Another folder holds no env file and would read as clean.
+    if (!statSync(join(dir, "package.json"), { throwIfNoEntry: false })?.isFile()) throw new Error("noSend: refusal(env, dir) needs the app's own folder, the one with its package.json, where `next start` reads the env files");
     const found = [];
     // `value`: does it have one, or is it only named in a file that holds a separator?
     const add = (name, where, { word, separator = false, value = true }) => {
@@ -215,21 +218,27 @@ export function noSend(lists) {
 function refusalText(found) {
   const list = found.map(({ name, where, separator }) => `${name} (in ${where}${separator ? ", a file that holds an invisible separator character" : ""})`).join(", ");
   const valued = found.filter((f) => f.value);
-  const words = [...new Map(valued.filter((f) => f.word !== undefined).map((f) => [f.name, f.word]))];
+  // In a file that holds a separator, commenting the line out or setting the safe word clears nothing by itself.
+  const plain = valued.filter((f) => !f.separator);
+  const words = [...new Map(plain.filter((f) => f.word !== undefined).map((f) => [f.name, f.word]))];
   const files = [...new Set(found.filter((f) => f.separator).map((f) => f.where))];
+  const withValue = files.filter((file) => valued.some((f) => f.where === file));
+  const named = files.filter((file) => !withValue.includes(file));
   const reasons = [
     ...(valued.length > 0 ? ["a setting that can switch a real send on has a value"] : []),
     ...(files.length > 0 ? [`${valued.length > 0 ? "such a setting" : "a setting that can switch a real send on"} is named in a file that holds an invisible separator character`] : []),
   ].join(", or ");
   const steps = [];
-  if (valued.length > 0) {
+  if (plain.length > 0) {
     const safe = words.map(([name, word]) => `${name} may be "${word}" instead`).join("; ");
     steps.push(`Unset it for this run (in the shell: \`unset <NAME>\`; in a file: comment the line out${safe && `; ${safe}`}).`);
   }
   if (files.length > 0) {
     steps.push(
-      `${files.join(" and ")} ${files.length === 1 ? "holds" : "hold"} an invisible line or paragraph separator character (U+2028 or U+2029, which a paste from a web page can carry), and such a file is refused whenever it names one of these settings, even on a commented-out or empty line: delete that character from the file, or every mention of the setting.`,
+      `${files.join(" and ")} ${files.length === 1 ? "holds" : "hold"} an invisible line or paragraph separator character (U+2028 or U+2029, which a paste from a web page can carry), and such a file is refused whenever it names one of these settings, even on a commented-out or empty line.`,
     );
   }
+  if (named.length > 0) steps.push(`In ${named.join(" and ")}, delete that character, or every mention of the setting.`);
+  if (withValue.length > 0) steps.push(`In ${withValue.join(" and ")}, where a setting also has a value, delete every mention of the setting, or delete that character and comment the line out.`);
   return `The browser check did not start, because ${reasons}, and the servers it starts must never be able to send anything: ${list}. ${steps.join(" ")} Then start the check again.`;
 }

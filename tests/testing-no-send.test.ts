@@ -15,6 +15,7 @@ const dirs: string[] = [];
 function dirWith(files: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "no-send-"));
   dirs.push(dir);
+  writeFileSync(join(dir, "package.json"), "{}");
   for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
   return dir;
 }
@@ -98,6 +99,11 @@ describe("the check refuses to start: the env files", () => {
   it("needs the app's own folder: a wrong one throws and is not read as clean", () => {
     expect(() => sends.refusal({}, join(dirWith(), "none"))).toThrow("needs the app's own folder");
     expect(() => sends.refusal({}, undefined as unknown as string)).toThrow();
+    // A folder that exists and is not the app's (the config's, say, when it stands in a subfolder) holds no env file.
+    const app = dirWith({ ".env.local": "PROVIDER_TOKEN=live" });
+    mkdirSync(join(app, "e2e"));
+    expect(() => sends.refusal({}, join(app, "e2e"))).toThrow("the one with its package.json");
+    expect(sends.refusal({}, app)).toContain("PROVIDER_TOKEN (in .env.local)");
   });
 
   it("passes over a folder with an env file's name, as the loader does", () => {
@@ -142,7 +148,7 @@ describe("the check refuses to start: the env files", () => {
 
 describe("what a refused run is told", () => {
   const UNSET = "Unset it for this run (in the shell: `unset <NAME>`; in a file: comment the line out";
-  const SEPARATOR = "holds an invisible line or paragraph separator character (U+2028 or U+2029, which a paste from a web page can carry), and such a file is refused whenever it names one of these settings, even on a commented-out or empty line: delete that character from the file, or every mention of the setting.";
+  const SEPARATOR = "holds an invisible line or paragraph separator character (U+2028 or U+2029, which a paste from a web page can carry), and such a file is refused whenever it names one of these settings, even on a commented-out or empty line.";
 
   it("a setting with a value", () => {
     expect(inEnv({ PROVIDER_TOKEN: MADE_UP })).toBe(`The browser check did not start, because a setting that can switch a real send on has a value, and the servers it starts must never be able to send anything: PROVIDER_TOKEN (in the environment). ${UNSET}). Then start the check again.`);
@@ -154,15 +160,32 @@ describe("what a refused run is told", () => {
 
   it("only an invisible separator character: says that and what clears it, not advice that would clear nothing", () => {
     expect(sends.refusal({}, dirWith({ ".env.local": `# a\u2028b\n# PROVIDER_TOKEN=${MADE_UP}` }))).toBe(
-      `The browser check did not start, because a setting that can switch a real send on is named in a file that holds an invisible separator character, and the servers it starts must never be able to send anything: PROVIDER_TOKEN (in .env.local, a file that holds an invisible separator character). .env.local ${SEPARATOR} Then start the check again.`,
+      `The browser check did not start, because a setting that can switch a real send on is named in a file that holds an invisible separator character, and the servers it starts must never be able to send anything: PROVIDER_TOKEN (in .env.local, a file that holds an invisible separator character). .env.local ${SEPARATOR} In .env.local, delete that character, or every mention of the setting. Then start the check again.`,
     );
   });
 
-  it("both: both pieces of advice, and both files named", () => {
-    const both = sends.refusal({}, dirWith({ ".env": `# a\u2028\nPROVIDER_TOKEN=${MADE_UP}`, ".env.local": "# ALERT_URL\u2029" }));
-    expect(both).toContain("has a value, or such a setting is named in a file that holds an invisible separator character, and the servers");
-    expect(both).toContain(`${UNSET}). .env and .env.local hold an invisible`);
-    expect(both).not.toContain(MADE_UP);
+  it("a value in such a file: no advice that is refused again when it is followed", () => {
+    for (const [name, word] of [["PROVIDER_TOKEN", ""], ["MESSAGE_MODE", "off"]]) {
+      const message = sends.refusal({}, dirWith({ ".env": `# a\u2028\n${name}=${MADE_UP}` }));
+      expect(message).toContain(`${name} (in .env, a file that holds an invisible separator character). .env ${SEPARATOR} In .env, where a setting also has a value, delete every mention of the setting, or delete that character and comment the line out. Then start the check again.`);
+      expect(message).not.toContain("Unset it");
+      expect(message).not.toContain("instead");
+      // What the message does not offer, and why: each alone is refused again.
+      expect(refuses(`# a\u2028\n# ${name}=${MADE_UP}`), "the line commented out").toBe(true);
+      expect(refuses(`# a\u2028\n${name}=${word}`), "the safe value").toBe(true);
+      expect(refuses(`# a\n${name}=${MADE_UP}`), "the character deleted").toBe(true);
+      // What it does offer.
+      expect(refuses("# a\u2028\n"), "every mention deleted").toBe(false);
+      expect(refuses(`# a\n# ${name}=${MADE_UP}`), "the character deleted and the line commented out").toBe(false);
+    }
+  });
+
+  it("each cause gets its own advice, and each file its own", () => {
+    const all = sends.refusal({ MESSAGE_MODE: MADE_UP }, dirWith({ ".env": `# a\u2028\nPROVIDER_TOKEN=${MADE_UP}`, ".env.local": "# ALERT_URL\u2029" }));
+    expect(all).toContain("has a value, or such a setting is named in a file that holds an invisible separator character, and the servers");
+    expect(all).toContain(`${UNSET}; MESSAGE_MODE may be "off" instead). .env and .env.local hold an invisible`);
+    expect(all).toContain("In .env.local, delete that character, or every mention of the setting. In .env, where a setting also has a value, delete every mention of the setting, or delete that character and comment the line out. Then start the check again.");
+    expect(all).not.toContain(MADE_UP);
   });
 
   it("a word in such a file that only starts like a setting may be part of a value: it is not repeated", () => {
@@ -176,6 +199,12 @@ describe("a list that would switch a lock off without a word is refused", () => 
   it.each([
     [{ blank: ["A"], blanks: ["B"] }, '"blanks" is not one of its lists'],
     [{ blank: "PROVIDER_TOKEN" }, "blank takes an array"],
+    // Written like the other three it would hold no name, and both locks would pass the switch by.
+    [{ off: ["MESSAGE_MODE"] }, "off takes an object"],
+    [{ off: "MESSAGE_MODE", blank: ["A"] }, "off takes an object"],
+    [{ off: new Map([["MESSAGE_MODE", "off"]]), blank: ["A"] }, "off takes an object"],
+    [{ off: null, blank: ["A"] }, "off takes an object"],
+    [{ off: true, blank: ["A"] }, "off takes an object"],
     [{ prefixes: ["PROVIDER_*"] }, '"PROVIDER_*" is not a setting\'s name'],
     [{ prefixes: [""] }, "is not a setting's name"],
     [{ off: { MODE: "" } }, "MODE needs the word that switches it off"],

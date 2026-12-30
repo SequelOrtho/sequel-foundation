@@ -39,14 +39,15 @@ export interface NoSend {
     /**
      * Why the browser check may not start, or null when it may: a setting that
      * could switch a send on, in `env` (the environment the check passes on) or
-     * in an env file of `dir` (the app's own folder). Names the setting and
-     * where, never its value. Throws when `dir` is not a folder.
+     * in an env file of `dir`: the app's own folder, where `next start` runs and
+     * reads them. Names the setting and where, never its value. Throws when
+     * `dir` holds no package.json.
      */
     refusal(env: Record<string, string | undefined>, dir: string): string | null;
 }
 /**
  * The two locks that keep an app's browser check from sending anything
  * (DESIGN-CONVENTIONS §8 "The browser check sends nothing"). Throws on a list
- * it does not know, a name listed twice, and lists that name no send setting.
+ * it does not know or of the wrong kind, a name listed twice, and lists that name no send setting.
  */
 export declare function noSend(lists: NoSendLists): NoSend;
