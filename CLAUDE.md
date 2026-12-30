@@ -589,3 +589,7 @@ A hub's browser check starts `next start` with a keep-alive timeout longer than 
 ## Lessons learned (Dec 2026, the first theme stamp and a scan at rest: v0.61.0)
 
 - A theme stamped after the page is painted fades every control, and a scan can read the fade. ThemeToggle stamps before the paint and holds transitions off for that one stamp… → `lessons-learned-s17-02`
+
+## Lessons learned (Dec 2026, the browser check sends nothing: v0.62.0)
+
+- A browser check starts real servers, and they take the developer's settings unless the check says otherwise. noSend (testing/no-send) holds two locks: every server the check… → `lessons-learned-s17-03`
