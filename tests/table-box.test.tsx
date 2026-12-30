@@ -13,7 +13,7 @@ import { STACK_SIZES } from "../ui/column-window";
 // The markup of "No table scrolls sideways" (DESIGN-CONVENTIONS §3, v0.51.0).
 // jsdom lays nothing out and reads no container query, so these pin what the
 // theme's rules select and what the controls do with the count the theme
-// reports; the layout itself was checked in a browser (docs/claude/lessons-learned-s28.md).
+// reports; the layout itself was checked in a browser (docs/claude/lessons-learned-2026-2.md).
 
 afterEach(() => {
   cleanup();

@@ -4,9 +4,10 @@
 // fake executor would prove nothing about it — and CI fails (the guard below).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import pg from "pg";
+import { localPostgresUrl } from "./_local-postgres";
 import { captureDelete, isRestoreConflict, orderForInsert, restoreSnapshot, snapshotCounts, type SqlExecutor } from "../undo/postgres";
 
-const URL = process.env.UNDO_PG_URL;
+const URL = localPostgresUrl();
 const SCHEMA = "undo_engine_test";
 
 const SETUP = `

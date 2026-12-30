@@ -618,6 +618,17 @@ describe("this repository's CLAUDE.md", () => {
       expect(text).toContain(`\n## ${kept}\n`);
     }
   });
+  it("a long entry added under any open dated heading can still be moved: the file name it is given is free", () => {
+    const existing = Object.fromEntries(readdirSync(join("docs", "claude")).map((name) => [name.slice(0, -3), readFileSync(join("docs", "claude", name), "utf8")]));
+    // A folded section is closed: its one line points at the file that holds it whole.
+    const headings = text.split("\n").filter((line, i, all) => line.startsWith("## Lessons learned (") && !/→ `lessons-learned-2026-\d`$/.test(all[i + 2] ?? ""));
+    expect(headings.length).toBeGreaterThan(30);
+    for (const heading of headings) {
+      const grown = text.replace(`${heading}\n`, `${heading}\n\n- A new lesson of this section. ${"word ".repeat(400)}\n`);
+      const moved = splitClaudeMd(grown, { existing, sectionBytes: 0, entryBytes: 1500 }).entries.map((e) => e.text);
+      expect(moved.filter((entry) => entry.startsWith("- A new lesson of this section.")), heading).toHaveLength(1);
+    }
+  });
   it("every notes file says where its links start", () => {
     const names = readdirSync(join("docs", "claude"));
     expect(names.length).toBeGreaterThan(0);

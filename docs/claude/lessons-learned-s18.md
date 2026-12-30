@@ -1,5 +1,0 @@
-# Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page) (lessons-learned-s18)
-
-Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
-
-- **A key a seed owns is renamed by that seed.** The Audit Hub's entity code is the seed's upsert key and the seed runs on every deploy, so a hand rename would have made a second entity on the next push. The rename went into the seed, in one transaction with the upsert, stopping (never merging) on any row it did not expect, look-alike spellings included, and with a written warning that an older deploy must not be re-run afterwards. The deploy job's own result (`gh api …/actions/runs/<id>/jobs`) showed the seed step pass; that is as close as a cloud session gets to seeing production.

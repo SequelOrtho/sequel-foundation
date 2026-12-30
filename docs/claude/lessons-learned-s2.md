@@ -1,5 +1,0 @@
-# Lessons learned (Aug 2026, AI production rollout) (lessons-learned-s2)
-
-Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Aug 2026, AI production rollout)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
-
-- **The trace/rate seams have three wiring shapes — pick by the app's own bundle doctrine, never one-size-fits-all.** (1) Direct DB sink where everything is one bundle (Incident Hub). (2) Pluggable sink defaulting to `consoleTraceSink`, upgraded from the file the repo already decrees Next-side (Project Hub: `jobs/guards.ts` registers the Prisma sink; the AI-job function keeps the console floor). (3) A hard-constrained courier (no DB imports allowed) times its own calls and posts `{model, latencyMs, tokens}` on the result it already sends over its token-gated channel; the Next side writes the row (Doc Hub).
