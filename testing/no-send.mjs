@@ -238,7 +238,7 @@ function refusalText(found) {
       `${files.join(" and ")} ${files.length === 1 ? "holds" : "hold"} an invisible line or paragraph separator character (U+2028 or U+2029, which a paste from a web page can carry), and such a file is refused whenever it names one of these settings, even on a commented-out or empty line.`,
     );
   }
-  if (named.length > 0) steps.push(`In ${named.join(" and ")}, delete that character, or every mention of the setting.`);
-  if (withValue.length > 0) steps.push(`In ${withValue.join(" and ")}, where a setting also has a value, delete every mention of the setting, or delete that character and comment the line out.`);
+  if (named.length > 0) steps.push(`In ${named.join(" and ")}, delete that character, or every mention of each setting listed above.`);
+  if (withValue.length > 0) steps.push(`In ${withValue.join(" and ")}, where a setting also has a value, delete every mention of each setting listed above, or delete that character and comment out each line that gives one a value.`);
   return `The browser check did not start, because ${reasons}, and the servers it starts must never be able to send anything: ${list}. ${steps.join(" ")} Then start the check again.`;
 }
