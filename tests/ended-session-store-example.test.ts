@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import ts from "typescript";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { localPostgresUrl } from "./_local-postgres";
 import { END_PERSON_WRITE_LIMIT_MS, SIGN_OUT_WRITE_LIMIT_MS, endPersonSessions, type EndedSession, type EndedSessionStore } from "../session/policy";
 
 // ADOPTING.md's example store, run as it is printed there (v0.57.1). The wrong
@@ -10,7 +11,7 @@ import { END_PERSON_WRITE_LIMIT_MS, SIGN_OUT_WRITE_LIMIT_MS, endPersonSessions, 
 // for it: an end the database answers late is lost. This package has no Prisma:
 // a stand-in keeps what matters here, the order of the statements and the two limits.
 
-const URL = process.env.UNDO_PG_URL;
+const URL = localPostgresUrl();
 const PRISMAS_OWN = { maxWait: 2000, timeout: 5000 };
 type Row = EndedSession;
 type Statement = { update: Row } | { insert: Row };

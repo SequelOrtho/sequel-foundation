@@ -1,5 +1,0 @@
-# Lessons learned (Dec 2026, main buttons in the entity's dark blue — v0.48.0) (lessons-learned-s22)
-
-Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. CLAUDE.md's section "Lessons learned (Dec 2026, main buttons in the entity's dark blue — v0.48.0)" has one index line per entry below, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
-
-- **A hub cannot restyle what the foundation draws, so "this hub only" met "every button".** The Zilretta Order Hub's owner picked dark-blue main buttons for that hub alone. The hub moved its own buttons to `secondary`, and the independent review then found the landing cards' Open, the 403 / 404 / error pages, the idle warning and the signed-in notice still bright blue: four foundation components with no variant to pass. Asked, the owner said "Wait for all buttons". Before promising a look for one hub, list the buttons the foundation draws on its pages.

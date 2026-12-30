@@ -17,8 +17,9 @@ import {
   type EndedSessionStore,
   type EndedSessionsPool,
 } from "../session/policy";
+import { localPostgresUrl } from "./_local-postgres";
 
-const URL = process.env.UNDO_PG_URL;
+const URL = localPostgresUrl();
 const URL_ = globalThis.URL; // the name URL is this file's database address
 /** The reads of the list the database is still working on or holding open: this database's only, so two runs on one server leave each other alone. */
 const STILL_THERE = `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle' AND query LIKE '%FROM "EndedSession" WHERE%'`;
