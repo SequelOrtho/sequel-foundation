@@ -593,3 +593,7 @@ A hub's browser check starts `next start` with a keep-alive timeout longer than 
 ## Lessons learned (Dec 2026, the browser check sends nothing: v0.62.0)
 
 - A browser check starts real servers, and they take the developer's settings unless the check says otherwise. noSend (testing/no-send) holds two locks: every server the check… → `lessons-learned-s17-03`
+
+## Lessons learned (Dec 2026, the second post of a held Sign Out: v0.62.1)
+
+- An ordinary held Sign Out posts twice, and a late answer can hand the second one the ended session back. It then deleted a new sign-in's cookie. The route now opens the… → `lessons-learned-s17-04`

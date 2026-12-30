@@ -20,7 +20,7 @@
 // that, as the next paragraph says, and 116000 was used. At v0.60.0 the
 // smallest it could reach was 118138 bytes, and 118500 was used. At v0.61.0:
 // 119036 with 119500, then, with that release's entry added, 119900. At v0.62.0:
-// 119688 with 119900.)
+// 119688 with 119900. At v0.62.1: 119968 with 120100.)
 //
 // As that file grows, entries too short to move add up, and the run then says
 // the result is not under the size asked for: raise --under (to the limit at

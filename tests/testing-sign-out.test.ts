@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { holdSignOut, signOutRoute, signedOutHere, signedOutResponse, type HoldSignOutOptions } from "../session/policy";
+import { TAKES_LEFTOVER, holdSignOut, signOutRoute, signedOutHere, signedOutResponse, type HoldSignOutOptions, type LeftoverSignOutOptions } from "../session/policy";
 import { signOutHoldsIssues, type SignOutWiring } from "../testing/sign-out";
 
 type Args = { token: Record<string, unknown>; account?: object | null; profile?: { email?: string; oid?: string } };
 
+// A stand-in for the library's seal and its reader.
+const sealed = (claims: Record<string, unknown>) => `authjs.session-token=${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
+const reader = async ({ req }: { req: { headers: Headers } }) => {
+  const value = /authjs\.session-token=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
+  return value ? (JSON.parse(Buffer.from(value, "base64url").toString()) as object) : null;
+};
+const LEFTOVER: LeftoverSignOutOptions = { getToken: reader as never, secret: "s", recordEnded: null };
+
 // A hub in miniature: a cookie store in place of next/headers, and the three wirings.
-function hub({ readCookie, wrapped = true, session = "lax", marker = "lax", own = ({ token }: Args) => token as Args["token"] | null }: {
-  readCookie?: HoldSignOutOptions["readCookie"]; wrapped?: boolean; session?: string; marker?: "lax" | "none"; own?: (a: Args) => Args["token"] | null;
+function hub({ readCookie, wrapped = true, session = "lax", marker = "lax", own = ({ token }: Args) => token as Args["token"] | null, leftover = LEFTOVER }: {
+  readCookie?: HoldSignOutOptions["readCookie"]; wrapped?: boolean; session?: string; marker?: "lax" | "none"; own?: (a: Args) => Args["token"] | null; leftover?: LeftoverSignOutOptions | null;
 } = {}): SignOutWiring {
   let store: Record<string, string> = {};
   return {
@@ -14,7 +22,7 @@ function hub({ readCookie, wrapped = true, session = "lax", marker = "lax", own 
       callbacks: { jwt: wrapped ? holdSignOut({ readCookie: readCookie ?? (async (n) => store[n]), onError: () => {} }, own) : own },
       cookies: { sessionToken: { options: { sameSite: session } } },
     },
-    POST: signOutRoute({ endSession: async () => undefined, cookieSameSite: marker }).POST,
+    POST: signOutRoute({ endSession: async () => undefined, cookieSameSite: marker, ...(leftover && { leftover }) }).POST,
     setCookies: (c) => void (store = c),
   };
 }
@@ -62,11 +70,8 @@ describe("signOutHoldsIssues", () => {
 
 // v0.58.0: what a refused person is told. A proxy in miniature, and a stand-in for the library's seal.
 describe("signOutHoldsIssues, with `refused`", () => {
-  const sessionCookie = (claims: Record<string, unknown>) => `authjs.session-token=${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
-  const getToken = async ({ req }: { req: { headers: Headers } }) => {
-    const value = /authjs\.session-token=([^;]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
-    return value ? (JSON.parse(Buffer.from(value, "base64url").toString()) as object) : null;
-  };
+  const sessionCookie = sealed;
+  const getToken = reader;
   const proxy = (sayEnded: (req: Request) => boolean | Promise<boolean>) => async (cookie: string) => {
     const req = new Request("https://hub.example/projects", { headers: { cookie, "sec-fetch-mode": "navigate" } });
     return signedOutResponse(req, { sayEnded: await sayEnded(req) }).headers.get("location");
@@ -95,5 +100,32 @@ describe("signOutHoldsIssues, with `refused`", () => {
   });
   it("the first checks still come first: an unwrapped callback is the one issue", async () => {
     await only({ ...hub({ wrapped: false }), refused: { signInAddress: proxy(asked), sessionCookie } }, /not wrapped in holdSignOut/);
+  });
+});
+
+// v0.62.1: a hub cannot pin and believe the leftover of a held Sign Out is dealt with.
+describe("signOutHoldsIssues, and the leftover of a held Sign Out", () => {
+  const signInAddress = async (cookie: string) => {
+    const req = new Request("https://hub.example/projects", { headers: { cookie, "sec-fetch-mode": "navigate" } });
+    return signedOutResponse(req, { sayEnded: !(await signedOutHere(req, { getToken: reader as never, secret: "s" })) }).headers.get("location");
+  };
+  const refused = { signInAddress, sessionCookie: sealed };
+
+  it("a route that was not given `leftover` is an issue, with `refused` or without", async () => {
+    await only(hub({ leftover: null }), /was not given `leftover`.*getToken, secret, recordEnded.*At the v0\.62\.1 pin/);
+    await only({ ...hub({ leftover: null }), refused }, /was not given `leftover`/);
+  });
+  it("so is a POST of the hub's own around the route's, which hides whether it was", async () => {
+    const { POST, ...rest } = hub();
+    await only({ ...rest, POST: (req) => POST(req) }, /export its POST as it is/);
+  });
+  it("a secret or a reader that does not open the hub's own cookie", async () => {
+    await only({ ...hub({ leftover: { ...LEFTOVER, getToken: async () => null } }), refused }, /still changes this browser's cookies.*does not open the hub's own session cookie/);
+    await only({ ...hub({ leftover: { ...LEFTOVER, secret: undefined } }), refused }, /does not open the hub's own session cookie/);
+  });
+  it("a route that changes nothing for a session still live", async () => {
+    const { POST, ...rest } = hub();
+    const never = Object.assign((req: Request) => (req.url.includes("page-went") ? new Response(null, { status: 204 }) : POST(req)), { [TAKES_LEFTOVER]: true });
+    await only({ ...rest, POST: never, refused }, /leaves a session that is still live signed in/);
   });
 });

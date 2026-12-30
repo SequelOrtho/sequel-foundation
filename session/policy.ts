@@ -38,6 +38,7 @@
 // 9. A person who signed out is not told that their session "has ended": the
 //    proxy asks signedOutHere before it says so (./signed-out-here, v0.58.0).
 
+import { endedSessionIn, type LeftoverSignOutOptions } from "./leftover-sign-out";
 import { AUTHJS_SESSION_COOKIE, NEWEST_SIGN_IN_COOKIE } from "./newest-sign-in";
 import { isOwnPath } from "./own-path";
 import { isOwnHost, pressFrom } from "./own-site";
@@ -48,6 +49,7 @@ export * from "./signed-out-marker";
 // Whether a refused session is one this browser signed out of (rule 9).
 export { signedOutHere } from "./signed-out-here";
 export type { SignedOutHereOptions } from "./signed-out-here";
+export type { LeftoverSignOutOptions } from "./leftover-sign-out";
 // Lets a refused call arrive whole, so the page's record of it has its status (v0.58.0).
 export { REFUSAL_BODY_WAIT_MS, settleRefusal } from "./refused-call";
 // Ending a session on the server (rule 7). The reader is holdSignOut's own.
@@ -78,6 +80,8 @@ export const SIGN_OUT_PATH = "/auth/sign-out";
 export const SIGNED_OUT_PATH = "/auth/signin?signedOut=1";
 /** On the sign-out address when the sign-out was sent as the page went (SignOutForm, v0.58.3): `?page-went=1`. */
 export const SIGN_OUT_AS_PAGE_WENT_PARAM = "page-went";
+/** Its value when the form had already been posted (v0.62.1): `?page-went=posted`. A tab closed during the wait says `1`. */
+export const SIGN_OUT_ALREADY_POSTED = "posted";
 
 // BroadcastChannel name SignOutForm posts to and SessionWatch listens on, so a
 // sign-out in one tab tells the hub's other open tabs at once.
@@ -316,13 +320,22 @@ export type SignOutRouteOptions = {
   cookieSameSite?: SignOutSameSite;
   // Called with the error when endSession throws (the hub logs it).
   onError?: (error: unknown) => void;
+  // Lets the route tell the leftover of a held Sign Out that a late answer has
+  // handed the ended session back to (v0.62.1; the table below). Every hub on
+  // Auth.js passes it; `signOutHoldsIssues` (testing/sign-out) says so when it is
+  // missing. Left out, such a request acts, as before.
+  leftover?: LeftoverSignOutOptions;
 };
 
-function isSentAsPageWent(req: Request): boolean {
+/** On the POST of a route that was given `leftover`, for the check in testing/sign-out. */
+export const TAKES_LEFTOVER = Symbol.for("sequel.sign-out.takes-leftover");
+
+// null: a press. "posted": the page had posted its form before it sent this.
+function sentAsPageWent(req: Request): string | null {
   try {
-    return new URL(req.url).searchParams.has(SIGN_OUT_AS_PAGE_WENT_PARAM);
+    return new URL(req.url).searchParams.get(SIGN_OUT_AS_PAGE_WENT_PARAM);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -367,9 +380,25 @@ function withCallback(location: string, back: string): string {
 // cookie changed and endSession not called. Every other request is as before:
 //
 //   session cookie | signed-out time | unmarked (a press) | marked (page went)
-//   yes            | no or yes       | acts               | acts
+//   yes            | no              | acts               | acts
+//   yes            | yes             | acts               | acts, but for a leftover (below)
 //   no             | no              | acts               | acts
 //   no             | yes             | acts               | changes nothing
+//
+// The leftover (v0.62.1; ./leftover-sign-out). A late answer to an older request
+// can put the ended session's cookie back between the two posts. The second then
+// carries a session that the signed-out time has ended already, and it changes no
+// cookie either, when all of this is so: the page says it had posted its form
+// (`?page-went=posted`), the hub passed `leftover`, and the session opens and was
+// ended by that very time (endedSessionIn has the conditions). A tab closed while
+// a press was still being held says `1`: that request is the only sign-out there
+// is, and it acts whatever it carries. The leftover's session is still written on
+// the hub's list of ended sessions, as before.
+//
+// "Changes nothing" is a 204: no cookie, and no address. It was a 303 until
+// v0.62.1, and a browser follows that: the page it asked for next was answered by
+// the sign-in library, which deletes a refused session's cookie by name, and so a
+// new sign-in's with it.
 //
 // Only the marked request is let through: a person's press always acts, so a
 // hub whose own session cookie is not named to this route (`sessionCookie`)
@@ -380,7 +409,7 @@ export function signOutRoute(options: SignOutRouteOptions): {
 } {
   const redirectTo = options.redirectTo ?? SIGNED_OUT_PATH;
   const sameSite = options.cookieSameSite ?? "lax";
-  return {
+  const route = {
     GET: () =>
       new Response(null, { status: 303, headers: { location: SIGN_IN_PATH, "cache-control": NO_STORE } }),
     POST: async (req: Request) => {
@@ -389,13 +418,22 @@ export function signOutRoute(options: SignOutRouteOptions): {
       }
       const now = Date.now();
       const earlier = signedOutAtFrom(req.headers.get("cookie"), now);
-      if (
-        earlier !== null &&
-        isSentAsPageWent(req) &&
-        sessionCookieNames(req.headers.get("cookie"), options.sessionCookie).length === 0
-      ) {
+      const pageWent = sentAsPageWent(req);
+      if (earlier !== null && pageWent !== null) {
         // The form's own post got here first: this browser is signed out already.
-        return new Response(null, { status: 303, headers: { location: redirectTo, "cache-control": NO_STORE } });
+        const nothing = () => new Response(null, { status: 204, headers: { "cache-control": NO_STORE } });
+        const cookies = req.headers.get("cookie");
+        if (sessionCookieNames(cookies, options.sessionCookie).length === 0) return nothing();
+        const { leftover } = options;
+        const token = leftover && pageWent === SIGN_OUT_ALREADY_POSTED ? await endedSessionIn(cookies, earlier, leftover, options.sessionCookie) : null;
+        if (token) {
+          try {
+            await leftover?.recordEnded?.({ token });
+          } catch (error) {
+            options.onError?.(error);
+          }
+          return nothing();
+        }
       }
       const signedOutAt = signOutStamp(now, earlier);
       const headers = new Headers({
@@ -418,6 +456,8 @@ export function signOutRoute(options: SignOutRouteOptions): {
       return new Response(null, { status: 303, headers });
     },
   };
+  if (options.leftover) Object.assign(route.POST, { [TAKES_LEFTOVER]: true });
+  return route;
 }
 
 // On the hub's own host, an address that means the library did not start: its

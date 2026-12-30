@@ -39,15 +39,17 @@ describe("signOutRoute: the table of cases", () => {
     ["a press with no session and no time (a signed-out person, a crawler)", "", false, true],
     ["a press with no session, a time already set", TIME, false, true],
     ["sent as the page went, with a session (a tab closed during the wait)", SESSION, true, true],
-    ["sent as the page went, with a session and a time", `${SESSION}; ${TIME}`, true, true],
+    ["sent as the page went, with a session and a time, in a route not given `leftover`", `${SESSION}; ${TIME}`, true, true],
     ["sent as the page went, no session and no time", "", true, true],
     ["sent as the page went, no session, a time already set (the second of a held Sign Out)", TIME, true, false],
   ];
 
   it.each(cases)("%s", async (_name, cookie, marked, acts) => {
     const { res, endSession, set, newTime } = await run(cookie, marked);
-    expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe(SIGNED_OUT_PATH);
+    // A request that changes nothing gives no address either: a browser would follow it, and the
+    // sign-in library deletes a refused session's cookie by name on the page asked for next.
+    expect(res.status).toBe(acts ? 303 : 204);
+    expect(res.headers.get("location")).toBe(acts ? SIGNED_OUT_PATH : null);
     expect(res.headers.get("cache-control")).toBe("no-store");
     if (acts) {
       expect(endSession).toHaveBeenCalledTimes(1);

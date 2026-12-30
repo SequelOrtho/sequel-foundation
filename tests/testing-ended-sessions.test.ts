@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   holdSignOut,
   recordSignOut,
@@ -7,6 +7,7 @@ import {
   type EndedSession,
   type EndedSessionStore,
   type EndedSessionsCheck,
+  type LeftoverSignOutOptions,
 } from "../session/policy";
 import { endedSessionIssues, type EndedSessionsWiring, type TestRequest } from "../testing/ended-sessions";
 
@@ -22,7 +23,7 @@ type LibraryConfig = {
   callbacks: { jwt: (args: Claims) => Promise<Claims | null>; session?: (args: { session: Claims; token: Claims }) => Claims };
   events?: { signOut?: (message: object) => Promise<void> };
 };
-const COOKIE = "__Secure-authjs.session-token";
+let COOKIE = "__Secure-authjs.session-token";
 const raw = Symbol("raw");
 let subs = 0;
 const seal = (token: Claims, secret: string | string[]) => btoa(JSON.stringify([[secret].flat()[0], token]));
@@ -52,6 +53,10 @@ async function Auth(req: Request, c: never): Promise<unknown> {
   return answer(config.callbacks.session?.({ session, token: next }) ?? session, next);
 }
 
+/** The library's reader, stood in for. */
+const getToken = (async ({ req, secret }: { req: { headers: Headers }; secret: string | string[] }) =>
+  open(new RegExp(`${COOKIE}=([^;]+)`).exec(req.headers.get("cookie") ?? "")?.[1] ?? "", secret)) as unknown as LeftoverSignOutOptions["getToken"];
+
 const files = (more: Record<string, string> = {}) =>
   Object.entries({
     "proxy.ts": 'import { auth } from "@/lib/auth/proxy-auth";',
@@ -65,7 +70,7 @@ type Break = {
   server?: Partial<EndedSessionsCheck>; endedSessions?: EndedSessionsCheck | "proxy" | null; proxyEnded?: "proxy" | "store" | null;
   store?: (real: EndedSessionStore) => EndedSessionStore; signOut?: "none" | "person"; secret?: string; proxySecret?: string | string[];
   other?: "unchecked"; session?: (args: { session: Claims; token: Claims }) => Claims; own?: (token: Claims, signingIn: boolean) => Claims | null;
-  files?: Record<string, string>; POST?: EndedSessionsWiring["POST"];
+  files?: Record<string, string>; POST?: EndedSessionsWiring["POST"]; leftover?: Partial<LeftoverSignOutOptions> | null;
 };
 
 /** A hub in miniature, right unless told otherwise. */
@@ -97,7 +102,10 @@ function hub(wrong: Break = {}): EndedSessionsWiring {
     proxy: setUp(wrong.proxyEnded === null ? undefined : wrong.proxyEnded === "store" ? check : "proxy", wrong.proxySecret ?? wrong.secret),
     ...(wrong.other && { others: { "the connector's set-up": setUp("proxy") } }),
     library: { Auth, raw, skipCSRFCheck: Symbol("skip") },
-    POST: wrong.POST ?? signOutRoute({ endSession: () => signOut() }).POST,
+    POST: wrong.POST ?? signOutRoute({
+      endSession: () => signOut(),
+      ...(wrong.leftover !== null && { leftover: { getToken, secret: wrong.secret ?? "for-this-test-only", recordEnded: record, ...wrong.leftover } }),
+    }).POST,
     setStore: (s) => void (given = s),
     setRequest: (r) => void (request = r),
     setSignOut: (s) => void (signOut = s),
@@ -166,6 +174,36 @@ describe("endedSessionIssues", () => {
     await only({ signOut: "none" }, /^Sign Out records nothing/);
     await only({ signOut: "person" }, /^One Sign Out also ended the person's other sign-in/);
     await only({ POST: () => new Response(null, { status: 303 }) }, /^Sign Out records nothing/);
+  });
+  it("the second post of a held Sign Out that writes nothing on the list", async () => {
+    const said = /^The second post of a held Sign Out writes nothing on the list/;
+    await only({ leftover: { recordEnded: null } }, said);
+    await only({ leftover: { recordEnded: async () => undefined } }, said);
+    await only({ leftover: null }); // a route given no `leftover`: signOutHoldsIssues says so
+  });
+  it("a leftover the route can't open: the list was not checked, and it says so, whatever `recordEnded` is", async () => {
+    const said = /^The second post of a held Sign Out was not taken for one, so what it writes on the list was not checked/;
+    for (const recordEnded of [null, async () => undefined, undefined]) {
+      for (const secret of ["another", undefined]) await only({ leftover: { secret, ...(recordEnded !== undefined && { recordEnded }) } }, said);
+    }
+  });
+  it("a session cookie under a name the library's reader does not open: the name is given as a cause", async () => {
+    const usual = COOKIE;
+    COOKIE = "__Secure-next-auth.session-token";
+    try {
+      await only({}, /was not checked: .*or the session cookie has a name the library's reader does not open \(it opens authjs\.session-token/);
+    } finally {
+      COOKIE = usual;
+    }
+  });
+  it("a hub whose settings name no secret: sealed with AUTH_SECRET, as the library does", async () => {
+    vi.stubEnv("AUTH_SECRET", "from the environment");
+    try {
+      await only({ leftover: { secret: "from the environment" } });
+      await only({ leftover: { secret: "from the environment", recordEnded: null } }, /writes nothing on the list/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("Sign Out that fails with the list down", async () => {
     const right = hub();

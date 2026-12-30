@@ -541,7 +541,7 @@ describe("the wait cannot keep a person signed in", () => {
     await act(async () => new Promise((r) => setTimeout(r, SETTLE)));
     window.dispatchEvent(new Event("pagehide")); // the signed-out page replaces this one
     expect(log.filter((line) => line.startsWith("sign-out posted"))).toEqual(["sign-out posted to /auth/sign-out?from=menu"]);
-    expect(beacon.mock.calls).toEqual([["/auth/sign-out?from=menu&page-went=1"]]);
+    expect(beacon.mock.calls).toEqual([["/auth/sign-out?from=menu&page-went=posted"]]);
   });
 
   it("signs out from a form of its own when the header is taken off the page during the wait", async () => {
