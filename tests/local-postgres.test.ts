@@ -18,6 +18,9 @@ describe("localPostgresUrl", () => {
     "postgresql://owner:hunter2@localhost/main?host=db.example.com",
     "postgresql://owner:hunter2@localhost/main?hostaddr=203.0.113.7",
     "postgresql://owner:hunter2@localhost/main?service=live",
+    "postgresql://owner:hunter2@localhost/main?connectionString=postgresql%3A%2F%2Fdb.example.com%2Flive",
+    " postgresql://owner:hunter2@localhost:5432/main",
+    "postgresql://owner:hunter2@localhost:5432/main\n",
     "mysql://owner:hunter2@localhost/main",
     "postgresql:///main",
     "hunter2",
@@ -32,10 +35,17 @@ describe("localPostgresUrl", () => {
     expect(said).not.toMatch(/hunter2|example|203/);
   });
 
-  it("no test reads the variable another way", () => {
-    const reads = readdirSync(__dirname, { recursive: true, encoding: "utf8" })
-      .filter((name) => /\.(ts|tsx|mjs)$/.test(name) && !/(^|\/)_?local-postgres/.test(name))
-      .filter((name) => /process\.env\.UNDO_PG_URL|env\[["']UNDO_PG_URL/.test(readFileSync(join(__dirname, name), "utf8")));
-    expect(reads).toEqual([]);
+  /** The lines of a test that name the variable, comments, test names and assertion messages aside. */
+  const namesIt = (source: string) => source.split("\n").filter((line) => line.includes("UNDO_PG_URL") && !/^\s*(\/\/|\*|\/\*)/.test(line) && !/^\s*(if \(process\.env\.CI\) )?(expect|it)\(/.test(line));
+
+  it("no other test names the variable: each takes the address from here", () => {
+    const own = ["_local-postgres.ts", "local-postgres.test.ts", "ci-workflow.test.ts"]; // the last reads CI's file
+    const others = readdirSync(__dirname, { recursive: true, encoding: "utf8" }).filter((name) => /\.(ts|tsx|mjs)$/.test(name) && !own.includes(name));
+    expect(others.length).toBeGreaterThan(50);
+    expect(others.filter((name) => namesIt(readFileSync(join(__dirname, name), "utf8")).length)).toEqual([]);
+  });
+
+  it.each(["const URL = process.env.UNDO_PG_URL;", "const { UNDO_PG_URL } = process.env;", "const url = env?.UNDO_PG_URL;", "const url = process.env[`UNDO_PG_URL`];"])("would see %s", (line) => {
+    expect(namesIt(line)).toEqual([line]);
   });
 });

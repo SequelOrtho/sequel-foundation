@@ -1,8 +1,8 @@
 # Lessons learned, whole sections (lessons-learned-2026-2)
 
-Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. Each entry below is one whole section of CLAUDE.md, every lesson in it in full, inside a fence so that it stays one entry; CLAUDE.md's section "Lessons learned (Aug to Dec 2026, one line per section)" has one index line per section, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. Each entry below is one whole section of CLAUDE.md, every lesson in it in full, inside a fence so that it stays one entry; CLAUDE.md keeps that section's heading with one index line under it. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
 
-- Lessons learned (Dec 2026, a list's two events — v0.46.3): A <select> sends input, then change, and state set in between loses the pick / The documented example was the defect, and no test could see it / Audit the fleet before deciding how far a fix goes
+- A `<select>` sends `input`, then `change`, and state set in between loses the pick / The documented example was the defect, and no test could see it / Audit the fleet before deciding how far a fix goes
 ~~~~md
 ## Lessons learned (Dec 2026, a list's two events — v0.46.3)
 
@@ -11,14 +11,14 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Audit the fleet before deciding how far a fix goes.** A search of all seven other hubs at their `origin/main` (for `onInput` props, `input` listeners and `useFormDirty`; a search, not a reading of every form) found no form-level `onInput` at all, so the release is preventive and needed no sweep: hubs take it at their next pin bump. Project Hub keeps its local guard until then (`lib/forms/recheck-on-input.ts`, to be replaced by the foundation's `isListEvent`).
 ~~~~
 
-- Lessons learned (Dec 2026, lifting a hub's guard — v0.46.4): A lifted guard is compared with the rule it guards over a generated set
+- A lifted guard is compared with the rule it guards over a generated set before it lands
 ~~~~md
 ## Lessons learned (Dec 2026, lifting a hub's guard — v0.46.4)
 
 - **A lifted guard is compared with the rule it guards over a generated set before it lands.** The Scheduler Hub's guard for "Avery, Dr. MD" (which greeted "MD") was lifted with its tests, and all of them passed. A comparison of old rule, hub guard and new rule over 1.5 million generated names (scratch script, not kept) then showed the guard reaching past its shape: "MS" is on the title list and the credential list, so the guard greeted "Jordan Avery, MS RN" as "Ms. Jordan Avery", where the old rule greeted Jordan. The lift reads "MS" in capitals with no dot as the degree and leaves those names as they were. A word on two lists is checked in every rule that reads either.
 ~~~~
 
-- Lessons learned (Dec 2026, two marks on the landing card — v0.47.0): The owner's words / A question about a hub's page is checked against that page on the day of the / Additive, so no sweep / A list entry's name puts the number back / What a browser showed that jsdom cannot
+- The owner's words / A question about a hub's page is checked against that page on the day of the build / Additive, so no sweep / A list entry's name puts the number back / What a browser showed that jsdom cannot
 ~~~~md
 ## Lessons learned (Dec 2026, two marks on the landing card — v0.47.0)
 
@@ -29,7 +29,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **What a browser showed that jsdom cannot.** Headless Chromium against the compiled theme with Montserrat loaded, light and dark, at 390px and 1280px, in a two-card and a three-card grid (no script kept): "Your Current Role" and "Opened Last" are 140px and 114px wide; they share a row where the text column is 262px or more and sit one under the other in a 244px column (a phone) and a 227px column (three cards across at 1280px); no sideways scroll and nothing past a card's edge in any of the eight views. A mark stays on one line, so a long label can still push past a narrow column: "a few words" is the rule, not something the card enforces.
 ~~~~
 
-- Lessons learned (Dec 2026, the empty searchable dropdown — v0.47.1): Reproduce before fixing, and scan every state, not the one in the report / The suspected cause was half right / "No listbox" is a smaller change than "an empty listbox done right" / A presentational row must carry no aria-. aria-disabled beside / The same scan found a contrast failure in a state with options, and it went / A class a hub's test queries is part of the markup, and "no hub test asserts / Expanded is tied to the list being drawn, by the same condition / A note that is not a live region is tied to the control / One thing the scan found is left alone / A default's format follows the thing drawn beside it
+- Reproduce before fixing, and scan every state, not the one in the report / The suspected cause was half right / "No listbox" is a smaller change than "an empty listbox done right" / A presentational row must carry no `aria-*` / The same scan found a contrast failure in a state with options, and it went into the same release / A class a hub's test queries is part of the markup, and "no hub test asserts this text" is not the same search / Expanded is tied to the list being drawn, by the same condition / A note that is not a live region is tied to the control / One thing the scan found is left alone / A default's format follows the thing drawn beside it
 ~~~~md
 ## Lessons learned (Dec 2026, the empty searchable dropdown — v0.47.1)
 
@@ -45,7 +45,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A default's format follows the thing drawn beside it.** The card's badge grouped thousands and its default words did not ("1,500" beside "1500 items waiting for you"); the Scheduler had patched it locally. `waitingWords` now uses the badge's format from 1,000 up and is unchanged below, so no hub's test of a small count moves.
 ~~~~
 
-- Lessons learned (Dec 2026, main buttons in the entity's dark blue — v0.48.0): A hub cannot restyle what the foundation draws, so "this hub only" met "every / One token beats a prop per component / A token used by one switch is declared in exactly two places / A class a test queries is markup
+- A hub cannot restyle what the foundation draws, so "this hub only" met "every button" / One token beats a prop per component / A token used by one switch is declared in exactly two places / A class a test queries is markup
 ~~~~md
 ## Lessons learned (Dec 2026, main buttons in the entity's dark blue — v0.48.0)
 
@@ -55,7 +55,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A class a test queries is markup.** The `primary` class string changed (`bg-brand` to `bg-brand-button`), with the same colours by default. Three foundation tests asserted the old class. A hub test that finds a main button by `.bg-brand` fails at the pin bump; find it by role and name.
 ~~~~
 
-- Lessons learned (Dec 2026, the landing page on the hubs): A server-rendered home can drop a side effect of the fetch it replaces / A card follows the hub's own rulings, not the foundation's defaults / Card, tile and menu must come from one list / A new limit on a value needs every writer found first / "One per X" without a schema change is an advisory lock plus a check in the / Ask the question the right way round / A restarted session loses its publish history, not its files / Many builders at once make local timeouts
+- A server-rendered home can drop a side effect of the fetch it replaces / A card follows the hub's own rulings, not the foundation's defaults / Card, tile and menu must come from one list / A new limit on a value needs every writer found first / "One per X" without a schema change is an advisory lock plus a check in the same transaction / Ask the question the right way round / A restarted session loses its publish history, not its files / Many builders at once make local timeouts
 ~~~~md
 ## Lessons learned (Dec 2026, the landing page on the hubs)
 
@@ -69,7 +69,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Many builders at once make local timeouts.** With six builds running, full local suites showed 5-second timeouts in untouched files, and each passed alone. Re-run the file alone, report which run was which, and let CI decide; never raise a timeout or skip the test to get a green local run.
 ~~~~
 
-- Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0): A file every session loads has a size limit, and nothing was holding it / A move of rulings proves it lost nothing before it writes / Byte for byte is not the same as rightly filed / A moved entry keeps its links, so the file says where they start / A task that reads many repositories attaches none of them
+- A file every session loads has a size limit, and nothing was holding it / A move of rulings proves it lost nothing before it writes / Byte for byte is not the same as rightly filed / A moved entry keeps its links, so the file says where they start (v0.49.1) / A task that reads many repositories attaches none of them
 ~~~~md
 ## Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0)
 
@@ -83,7 +83,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A task that reads many repositories attaches none of them.** Attaching a repository loads its `CLAUDE.md`. A task that only needs to look clones during the run and reads with `grep` or a bounded range.
 ~~~~
 
-- Lessons learned (Dec 2026, a hover colour with no dark twin: v0.49.2): A plain hover: colour beats a dark: colour by specificity, wherever it is / The grep was small, and that is the finding
+- A plain `hover:` colour beats a `dark:` colour by specificity, wherever it is emitted / The grep was small, and that is the finding
 ~~~~md
 ## Lessons learned (Dec 2026, a hover colour with no dark twin: v0.49.2)
 
@@ -91,7 +91,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **The grep was small, and that is the finding.** Every `hover:text-*` in `ui/` without a `dark:hover:` twin: four class strings, one defect. The others hover to a token that follows the theme (`hover:text-brand` in `tabs.ts`) or to white on a fill that is the same in both themes (`Toast.tsx`). A raw palette step in a `hover:` beside a `dark:` resting colour is the shape to look for.
 ~~~~
 
-- Lessons learned (Dec 2026, the chosen card in a table cell: v0.49.3): white-space is inherited, so a component's text lives under its host's rule / Fixing the overlap alone uncovers the next defect / A flex line breaks on the basis, not on the text / "Looks exactly as today" is a pixel comparison, not a reading / An id passed to a wrapper must land somewhere in every rendering / An id on a button lets a label rename it / Why no test caught any of it
+- `white-space` is inherited, so a component's text lives under its host's rule / Fixing the overlap alone uncovers the next defect / A flex line breaks on the basis, not on the text / "Looks exactly as today" is a pixel comparison, not a reading / An id passed to a wrapper must land somewhere in every rendering / An id on a button lets a label rename it / Why no test caught any of it: the seeded lists never passed 12 names
 ~~~~md
 ## Lessons learned (Dec 2026, the chosen card in a table cell: v0.49.3)
 
@@ -104,7 +104,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Why no test caught any of it: the seeded lists never passed 12 names.** The hubs' fixtures and browser seeds stayed under the searchable threshold, so the searchable card was never drawn in a table cell and the id was only ever read off a native select. The Project Hub's browser suite even has a searchable branch for `#pm-off-picker-<id>` that could not have run (the id matched nothing). When a control switches rendering at a size, seed one list past the size.
 ~~~~
 
-- Lessons learned (Dec 2026, the floating Save bar — v0.50.0): Make the real row sticky / "Held at the bottom" needs no scroll listener / The scroll-padding is what keeps focus clear, and the browser proved it / A row that wraps is a tall bar / A jsdom overflow shorthand does not fill overflowX / overflowY / A base utility on a wrapper beats a caller's colour by compiled order / A fix that infers intent from class names grew two defects in one round / The third read's three advisories are known limits, not more cases / Lift what sits at the same corner in the same release
+- Make the real row sticky; do not float a copy / "Held at the bottom" needs no scroll listener / The scroll-padding is what keeps focus clear, and the browser proved it / A row that wraps is a tall bar / A jsdom `overflow` shorthand does not fill `overflowX` / `overflowY` / A base utility on a wrapper beats a caller's colour by compiled order / A fix that infers intent from class names grew two defects in one round / The third read's three advisories are known limits, not more cases / Lift what sits at the same corner in the same release
 ~~~~md
 ## Lessons learned (Dec 2026, the floating Save bar — v0.50.0)
 
@@ -119,7 +119,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Lift what sits at the same corner in the same release.** `BackToTop` and the toast stack add `--seq-floating-save-h` to their `bottom` (classes changed from `bottom-6` / `bottom-4`); the registry keeps the tallest bar and puts the page's own inline values back exactly, so two forms cannot overwrite each other the way the two hand-rolled hub copies would have.
 ~~~~
 
-- Lessons learned (Dec 2026, tables without sideways scroll — v0.51.0): The owner's words / Two patterns, both CSS over one DOM, both keyed to the box's width / A container query cannot read a variable, so the rules are generated / What the browser showed / A container query measures the content box, which is how a grid says how much / Two max-width / min-width bands that meet leave a gap / The end of the axis is clamped in CSS, or the first paint is wrong / overflow-wrap: anywhere makes a column the first to give up width. In a / A cell spanning a windowed grid keeps the hidden columns' room under / aria-disabled keeps focus and makes Playwright wait / A size container did not capture position / Not done, and said in the docs / Three advisories from the independent review, each settled in the browser / The review's second round
+- The owner's words / Two patterns, both CSS over one DOM, both keyed to the box's width / A container query cannot read a variable, so the rules are generated / What the browser showed / A container query measures the content box, which is how a grid says how much room its held columns take / Two `max-width` / `min-width` bands that meet leave a gap / The end of the axis is clamped in CSS, or the first paint is wrong / `overflow-wrap: anywhere` makes a column the first to give up width / A cell spanning a windowed grid keeps the hidden columns' room under `table-fixed` / `aria-disabled` keeps focus and makes Playwright wait / A size container did not capture `position: fixed` in the Chromium checked / Not done, and said in the docs / Three advisories from the independent review, each settled in the browser before the release / The review's second round: the fix for the wide box took the whole grid from an axis that fits, and a console line broke a page with no `process`
 ~~~~md
 ## Lessons learned (Dec 2026, tables without sideways scroll — v0.51.0)
 
@@ -149,7 +149,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
   - *`process.env.NODE_ENV` read bare.* The development-only console line in `ColumnWindowBox` threw `ReferenceError: process is not defined` on first render in a bundle that defines no `process` (the Continuity Hub builds its offline file from `ui/` with its own script) and drew nothing. It is read behind `typeof process`, as `FloatingSaveBar` does. **The first browser bundle could not have shown it:** the bundler folded `process.env.NODE_ENV` into a constant by default, so the read was gone before the page loaded. The check bundle now names React's production builds directly and keeps the expression as written; with the guard taken out of that bundle by hand the page threw and drew 0 cells, with it four fixtures drew, stepped and fitted with `typeof process` "undefined". A jsdom test deletes `globalThis.process` for a render and fails on the unguarded read. A bundle that defines things for you hides what a bundle that does not will meet.
 ~~~~
 
-- Lessons learned (Dec 2026, print as a table and cards in columns: v0.52.0): The owner's words / Owning the rules changes the answer / Taking the container away also answers the hub's own classes, which is the / A hub rule written for one stack width is generalised by its bounds, and one / What the browser showed / Two faults were the fixtures', and are worth the note / Not done: no screen reader, no Safari or Firefox, no paper from a printer
+- The owner's words / Owning the rules changes the answer / Taking the container away also answers the hub's own classes, which is the better print / A hub rule written for one stack width is generalised by its bounds, and one of them makes it a no-op / What the browser showed / Two faults were the fixtures', and are worth the note / Not done
 ~~~~md
 ## Lessons learned (Dec 2026, print as a table and cards in columns: v0.52.0)
 

@@ -1,8 +1,8 @@
 # Lessons learned, whole sections (lessons-learned-2026-1)
 
-Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. Each entry below is one whole section of CLAUDE.md, every lesson in it in full, inside a fence so that it stays one entry; CLAUDE.md's section "Lessons learned (Aug to Dec 2026, one line per section)" has one index line per section, in the same order. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
+Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md stays small enough to load. It binds exactly as CLAUDE.md does. Each entry below is one whole section of CLAUDE.md, every lesson in it in full, inside a fence so that it stays one entry; CLAUDE.md keeps that section's heading with one index line under it. Links and paths in it are written from the repository root, as they were in CLAUDE.md.
 
-- Lessons learned (Aug 2026, HomeLink rollout): Reuse the pure predicates / Audit the fleet before shipping a convention / Stale pins are usually safe to jump when every intervening release was / A wedged Actions re-run doesn't heal itself
+- Reuse the pure predicates / Audit the fleet before shipping a convention / Stale pins are usually safe to jump / A wedged Actions re-run doesn't heal itself
 ~~~~md
 ## Lessons learned (Aug 2026, HomeLink rollout)
 
@@ -12,7 +12,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A wedged Actions re-run doesn't heal itself.** A PR run that hangs and gets cancelled can leave its requested re-run stuck pre-queue for hours — cancel returns 409 "not yet queued" and the UI offers no Re-run button — while *fresh* `pull_request` runs schedule fine. Retrigger by pushing the next real commit to the branch (never an empty commit) instead of waiting on the re-run.
 ~~~~
 
-- Lessons learned (Aug 2026, AI production rollout): Check for repo-specific schema guards before adding models / The trace/rate seams have three wiring shapes / §6 works in practice / Golden sets select fixtures, never hardcode them
+- Check for repo-specific schema guards before adding models / The trace/rate seams have three wiring shapes — pick by the app's own bundle doctrine, never one-size-fits-all / §6 works in practice / Golden sets select fixtures, never hardcode them
 ~~~~md
 ## Lessons learned (Aug 2026, AI production rollout)
 
@@ -22,7 +22,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Golden sets select fixtures, never hardcode them.** Derive cases from the app's own deterministic generators/taxonomies (work items by topic regex, categories from the taxonomy module) with loud-fail selectors, so template drift breaks the run visibly instead of silently emptying the set. Enforce distinct fixtures per case — one catch-all item will otherwise absorb several topics.
 ~~~~
 
-- Lessons learned (Sep 2026, searchable-dropdown rollout — v0.11.0): Encode a size rule as an adaptive control, not a per-site judgment / A hidden <input> fires no DOM event / <label htmlFor> is slow in jsdom / Foundation label geometry is fixed / Live validation from a remote session
+- Encode a size rule as an adaptive control, not a per-site judgment / A hidden `<input>` fires no DOM event / `<label htmlFor>` is slow in jsdom / Foundation label geometry is fixed / Live validation from a remote session
 ~~~~md
 ## Lessons learned (Sep 2026, searchable-dropdown rollout — v0.11.0)
 
@@ -33,7 +33,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Live validation from a remote session:** Netlify's `get-project` → `currentDeploy` plus `get-deploy` `title` ("gh-actions: <sha> on main") proves which commit is live; fetch the deploy permalink, not the apex — Cloudflare bot-challenges the container (403) on some hub domains while the site is healthy.
 ~~~~
 
-- Lessons learned (Sep 2026, v0.11.1 label pass + release automation): A hand-edited git-dep spec does not re-resolve / CI tags, humans don't / "Required status check 'test' is expected" on a green PR means the branch is / Squash-merged branches read "1 ahead, 1 behind" forever / Match sibling label typography, don't restyle the control / Hub Field labels vs / Two primitives, one geometry
+- A hand-edited git-dep spec does not re-resolve / CI tags, humans don't / "Required status check 'test' is expected" on a green PR means the branch is behind main / Squash-merged branches read "1 ahead, 1 behind" forever / Match sibling label typography, don't restyle the control / Hub `Field` labels vs. foundation control labels differ by design / Two primitives, one geometry
 ~~~~md
 ## Lessons learned (Sep 2026, v0.11.1 label pass + release automation)
 
@@ -46,7 +46,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Two primitives, one geometry.** `Field` shipped as a flex column (`gap-1`) while `AdaptiveSelect`/`SearchCombobox` kept the hubs' inline-label + `mt-0.5` idiom (v0.7.1); the first form to mix them (Project Hub, Onboard a Resource) had its pickers ~5px lower than its inputs. Every label-bearing primitive now uses the native idiom (DESIGN-CONVENTIONS §3 "Field label geometry") — when adding one, copy that stack, never invent a gap.
 ~~~~
 
-- Lessons learned (Sep 2026, dark select options — v0.15.1): color-scheme: dark does not darken a native <select> popup everywhere. / Match the app's npm major before running pin-foundation.sh / The targeted install skips postinstall codegen / next/font/google "module-not-found" on Montserrat is a network fetch, not the
+- `color-scheme: dark` does not darken a native `<select>` popup everywhere / Match the app's npm major before running `pin-foundation.sh` / The targeted install skips postinstall codegen / `next/font/google` "module-not-found" on Montserrat is a network fetch, not the pin
 ~~~~md
 ## Lessons learned (Sep 2026, dark `<select>` options — v0.15.1)
 
@@ -56,7 +56,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **`next/font/google` "module-not-found" on Montserrat is a network fetch, not the pin.** `next build` downloads the font files. A blip fails the build with `module-not-found` pointing at `[next]/internal/font/google/montserrat_*.module.css` (template CI and an Acquisition Hub local build, same day). One re-run on the same commit went green. It is the one legitimate re-run, not a reason to touch code.
 ~~~~
 
-- Lessons learned (Sep 2026, INPUTCLASS rollout — v0.16.0 / v0.16.1): A shared class constant beats N local copies, and the survey finds the bug / Tailwind v4 has no class-order precedence / Three independent agents found the w- bug from compiled CSS before any hub / Seeded local Postgres makes hub screenshots possible / Proxy/API outages are transient / A permission-classifier refusal is not a GitHub refusal
+- A shared class constant beats N local copies, and the survey finds the bug / Tailwind v4 has no class-order precedence — the stylesheet decides / Three independent agents found the `w-*` bug from compiled CSS / Seeded local Postgres makes hub screenshots possible / Proxy/API outages are transient; build retries into agent briefs / A permission-classifier refusal is not a GitHub refusal
 ~~~~md
 ## Lessons learned (Sep 2026, `INPUT_CLASS` rollout — v0.16.0 / v0.16.1)
 
@@ -68,7 +68,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A permission-classifier refusal is not a GitHub refusal.** `add_repo` for two fleet repos was denied by the session's auto-mode classifier while GitHub access was fine; the owner's explicit "attach X and Y" in chat cleared it. Read `read_documentation github.access` only when GitHub itself refuses.
 ~~~~
 
-- Lessons learned (Oct 2026, entity brands — v0.17.0): One app, one entity, asked first / Equal-specificity theme blocks leak across modes / A custom property resolves its var()s where it is declared / The dark-mode contrast rescue also hits intentional dark ink / Watch template media against the 6 MB function cap / Brand guides without logo packages
+- One app, one entity, asked first / Equal-specificity theme blocks leak across modes / A custom property resolves its `var()`s where it is declared / The dark-mode contrast rescue also hits intentional dark ink / Watch template media against the 6 MB function cap / Brand guides without logo packages
 ~~~~md
 ## Lessons learned (Oct 2026, entity brands — v0.17.0)
 
@@ -80,7 +80,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Brand guides without logo packages:** cut logos from the guide PDF's vector pages (`pdftocairo -transp -r 1200`) and recolor to the published HEX — poppler's CMYK→RGB drifts (FVO light green rendered `#4CC06D` against the stated `#14C579`). `scripts/extract-entity-logos.py` records the crop boxes. Don't commit the guides themselves; this repo is public.
 ~~~~
 
-- Lessons learned (Oct 2026, no-role gate — v0.19.0): A status set in proxy.ts does not survive Netlify / Auth.js signIn can redirect, and jwt can end a session / Lazy-import DB code from callbacks in lib/auth/index.ts / "Has a role" is per hub, and "unmapped → default role" was a design, not an / Throwaway Postgres in the container
+- A status set in `proxy.ts` does not survive Netlify / Auth.js signIn can redirect, and jwt can end a session / Lazy-import DB code from callbacks in `lib/auth/index.ts` / "Has a role" is per hub, and "unmapped → default role" was a design, not an accident / Throwaway Postgres in the container
 ~~~~md
 ## Lessons learned (Oct 2026, no-role gate — v0.19.0)
 
@@ -91,7 +91,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Throwaway Postgres in the container**: `runuser -u postgres -- initdb` needs a directory the postgres user can traverse — the session scratchpad sits under a root-only `/tmp/claude-0`, so use `/var/tmp/<name>` and delete it after. And never `pkill -f "next start …"`: the pattern matches the invoking shell's own command line and kills it; kill `next-server` PIDs from `ps` instead.
 ~~~~
 
-- Lessons learned (Oct 2026, sign-out on Netlify — v0.24.1): The proxy's rolling-session refresh undid every sign-out on Netlify / Read the platform adapter, not just Next
+- The proxy's rolling-session refresh undid every sign-out on Netlify / Read the platform adapter, not just Next
 ~~~~md
 ## Lessons learned (Oct 2026, sign-out on Netlify — v0.24.1)
 
@@ -99,7 +99,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Read the platform adapter, not just Next.** The ordering lives in Netlify's runtime, not in Next.js; `npm pack @netlify/plugin-nextjs@<version>` and reading `edge-runtime/lib/middleware.ts` settled it in minutes where a local repro could not.
 ~~~~
 
-- Lessons learned (Nov 2026, Graph sender + in-app alerts lift — v0.39.0): "Copy now, lift later" has a date / Lift the rules, not the routes / A client feed is module state, so it is a factory
+- "Copy now, lift later" has a date / Lift the rules, not the routes / A client feed is module state, so it is a factory
 ~~~~md
 ## Lessons learned (Nov 2026, Graph sender + in-app alerts lift — v0.39.0)
 
@@ -108,7 +108,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A client feed is module state, so it is a factory.** `createAlertsFeed()` is called once per hub in a module of its own; a second call for the same endpoint would poll twice and the bell and the list would disagree. Tests call `feed.resetForTests()` and `resetUnreadBadgeForTests()` between cases.
 ~~~~
 
-- Lessons learned (Nov 2026, the dirty baseline — v0.39.3): "Loaded" means what the server sent, not what the form holds at mount / Test it the way it happens / A default is not always what the control reads back / A controlled field needs its own step / The DOM cannot say whether a form came from server HTML, and one case needs
+- "Loaded" means what the server sent, not what the form holds at mount / Test it the way it happens / A default is not always what the control reads back / A controlled field needs its own step / The DOM cannot say whether a form came from server HTML, and one case needs to know
 ~~~~md
 ## Lessons learned (Nov 2026, the dirty baseline — v0.39.3)
 
@@ -119,7 +119,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **The DOM cannot say whether a form came from server HTML, and one case needs to know.** A select with no option marked `selected` starts on the browser's first option when it came from the server, and on its state's value when React drew it in the browser with `value=`. The hook asks React (`useSyncExternalStore`'s server snapshot is used only while hydrating) and passes `hydrating` to `serverSnapshot`; a caller outside the hook passes it too when it knows.
 ~~~~
 
-- Lessons learned (Nov 2026, frozen table headers — v0.40.0): A sticky header cannot follow the page out of a sideways scroller / Lifting a hub's CSS means reading the other hubs' markup first / "Every table" includes the tables the source hub's own check never met / A bar fixed to the top of the window has to be marked, and no hub is yet / jsdom cannot see any of it
+- A sticky header cannot follow the page out of a sideways scroller / Lifting a hub's CSS means reading the other hubs' markup first / "Every table" includes the tables the source hub's own check never met / A bar fixed to the top of the window has to be marked, and no hub is yet / jsdom cannot see any of it
 ~~~~md
 ## Lessons learned (Nov 2026, frozen table headers — v0.40.0)
 
@@ -130,7 +130,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **jsdom cannot see any of it.** The component test drives the real listeners with stubbed boxes; the stacking, the held column and the focus scroll were checked in headless Chromium against the compiled theme (a bundle of the real component, light and dark), with no script kept for it. Each hub's own browser suite is where a lasting check lives.
 ~~~~
 
-- Lessons learned (Nov 2026, the browser check in a cloud session — v0.41.0): A pinned Playwright asks for one exact Chromium build, and a cloud session / Don't chase the machine's version with the pin / The helper takes the pinned path as an argument
+- A pinned Playwright asks for one exact Chromium build, and a cloud session has a different one / Don't chase the machine's version with the pin / The helper takes the pinned path as an argument
 ~~~~md
 ## Lessons learned (Nov 2026, the browser check in a cloud session — v0.41.0)
 
@@ -139,7 +139,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **The helper takes the pinned path as an argument.** The foundation does not depend on Playwright, and a config-time helper must load from node_modules as plain JavaScript (`.mjs` + `.d.mts`, like `a11y`), so the hub passes `chromium.executablePath()` in.
 ~~~~
 
-- Lessons learned (Dec 2026, status tones — v0.44.0): Lift a hub helper onto the theme's tokens, not its palette picks / The audit decides what "adopt" means per hub / A security fix in one hub is a grep in the others, and "none found" is a / A greeting helper returns nothing when in doubt
+- Lift a hub helper onto the theme's tokens, not its palette picks / The audit decides what "adopt" means per hub / A security fix in one hub is a grep in the others, and "none found" is a finding / A greeting helper returns nothing when in doubt
 ~~~~md
 ## Lessons learned (Dec 2026, status tones — v0.44.0)
 
@@ -149,7 +149,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **A greeting helper returns nothing when in doubt.** The first `firstNameOf` here still greeted "Nguyen" for "Nguyen, Do" and "ONC" for "DANA LEE, ONC" (independent read of the release PR, before merge). A wrong name is worse than "Welcome", so one word then only credentials, or several words then two capitals, is null. Same read: a class detector that knew `text-zinc-800` missed `text-(--x)`, `md:text-zinc-800` and `border-l-zinc-300`; name the palette instead of matching `word-number`, and look through breakpoints.
 ~~~~
 
-- Lessons learned (Dec 2026, the v0.44.0 fleet sweep): A pin diff can be four lines once / The review-gate pin line makes every pin-bump a full review / Give each builder its own database port / A colour change is a screen change where a hub keeps pictures / Do not delete a helper another branch imports
+- A pin diff can be four lines once / The review-gate pin line makes every pin-bump a full review / Give each builder its own database port / A colour change is a screen change where a hub keeps pictures / Do not delete a helper another branch imports
 ~~~~md
 ## Lessons learned (Dec 2026, the v0.44.0 fleet sweep)
 
@@ -160,7 +160,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Do not delete a helper another branch imports.** The Scheduler Hub kept `lib/status-tone.ts` as a re-export of the foundation's, so thirty-five importing files and an open pull request on another branch kept working; the overlap came down to four lines of `CLAUDE.md` and six test assertions, named to the other session before the merge.
 ~~~~
 
-- Lessons learned (Dec 2026, landing band and cards — v0.45.0): A gradient passes at both ends and fails in between, or under what is drawn / A primitive has no default words for a claim only a hub's data can back / Run the source hub's test table against the lift before promising a swap with / A card's inner layout follows the card's width, not the window's / A screenshot taken at load can catch a colour transition halfway / Never point vitest at /. A throwaway test run with --root / to reach a file
+- A gradient passes at both ends and fails in between, or under what is drawn over it / A primitive has no default words for a claim only a hub's data can back / Run the source hub's test table against the lift before promising a swap with no change / A card's inner layout follows the card's width, not the window's / A screenshot taken at load can catch a colour transition halfway / Never point vitest at `/`
 ~~~~md
 ## Lessons learned (Dec 2026, landing band and cards — v0.45.0)
 
@@ -172,14 +172,14 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Never point vitest at `/`.** A throwaway test run with `--root /` to reach a file outside the repository walked the whole disk and held 11 GB before it was killed. Put the throwaway file under `tests/`, run it by path, delete it.
 ~~~~
 
-- Lessons learned (Dec 2026, the Approved chip — v0.45.1): A convention ships with the foundation's own components brought to it
+- A convention ships with the foundation's own components brought to it
 ~~~~md
 ## Lessons learned (Dec 2026, the Approved chip — v0.45.1)
 
 - **A convention ships with the foundation's own components brought to it.** The pill-outline rule went into DESIGN-CONVENTIONS (#109) while `ApprovedBadge`, the one tinted status pill the foundation itself renders, stayed unbordered. The Scheduler Hub's sweep then outlined Denied / Pending / Cancelled beside an Approved chip it could not change, and its independent review blocked on it. When a rule about a look lands here, grep `ui/` for that look in the same pull request.
 ~~~~
 
-- Lessons learned (Dec 2026, greeting names — v0.46.0): A helper named for one thing is not asked to answer another / A ruling by example is built with its neighbours named / A word list used two ways is two lists / Port the source hub's property tests, not only its table / Four independent reads, four defects / A builder's guide sentence is a choice until the owner reads it / Keep the source hub's table as a test, with both answers in each row
+- A helper named for one thing is not asked to answer another / A ruling by example is built with its neighbours named / A word list used two ways is two lists / Port the source hub's property tests, not only its table / Four independent reads, four defects: stop widening / A builder's guide sentence is a choice until the owner reads it / Keep the source hub's table as a test, with both answers in each row
 ~~~~md
 ## Lessons learned (Dec 2026, greeting names — v0.46.0)
 
@@ -192,7 +192,7 @@ Part of this repository's CLAUDE.md, kept here word for word so that CLAUDE.md s
 - **Keep the source hub's table as a test, with both answers in each row.** The Scheduler's 63 name cases live in `tests/greeting-name.test.ts` with that hub's answer beside this one's and the reason on each row that differs (nine), so the next change to the rule shows which hub answers move.
 ~~~~
 
-- Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page): Cite a convention by where it is, not where it will be / A coloured number is a status too / Reusing a predicate brings its open branches along / Fail closed or fail open is the owner's call, asked before the build / A key a seed owns is renamed by that seed / A data sweep a session cannot run is a job a person starts / Two pull requests in one hub that both regenerate a versioned guide land one / Agents share one scratchpad
+- Cite a convention by where it is, not where it will be / A coloured number is a status too / Reusing a predicate brings its open branches along / Fail closed or fail open is the owner's call, asked before the build / A key a seed owns is renamed by that seed / A data sweep a session cannot run is a job a person starts / Two pull requests in one hub that both regenerate a versioned guide land one after the other / Agents share one scratchpad
 ~~~~md
 ## Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page)
 

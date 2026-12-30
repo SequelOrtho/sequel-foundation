@@ -75,41 +75,129 @@ The last three rows were added on 2026-12-19 (owner, Mike, asked whether the ses
 
 `workers-comp-portal` is not in the fleet (owner, 2026-11-17, Mike: it "has been moved to a new organization and IP address restricted (it's being managed by a 3rd party offshore) and can be excluded going forward"). Leave it out of pin sweeps and fleet audits.
 
-## Lessons learned (Aug to Dec 2026, one line per section)
+## Lessons learned (Aug 2026, HomeLink rollout)
 
-Each line is a whole section of lessons and names what is in it; the lessons themselves are in the file it points at.
+- Reuse the pure predicates / Audit the fleet before shipping a convention / Stale pins are usually safe to jump / A wedged Actions re-run doesn't heal itself → `lessons-learned-2026-1`
 
-- Lessons learned (Aug 2026, HomeLink rollout): Reuse the pure predicates / Audit the fleet before shipping a convention / Stale pins are usually safe to jump when every intervening release was / A wedged Actions re-run doesn't heal itself → `lessons-learned-2026-1`
-- Lessons learned (Aug 2026, AI production rollout): Check for repo-specific schema guards before adding models / The trace/rate seams have three wiring shapes / §6 works in practice / Golden sets select fixtures, never hardcode them → `lessons-learned-2026-1`
-- Lessons learned (Sep 2026, searchable-dropdown rollout — v0.11.0): Encode a size rule as an adaptive control, not a per-site judgment / A hidden <input> fires no DOM event / <label htmlFor> is slow in jsdom / Foundation label geometry is fixed / Live validation from a remote session → `lessons-learned-2026-1`
-- Lessons learned (Sep 2026, v0.11.1 label pass + release automation): A hand-edited git-dep spec does not re-resolve / CI tags, humans don't / "Required status check 'test' is expected" on a green PR means the branch is / Squash-merged branches read "1 ahead, 1 behind" forever / Match sibling label typography, don't restyle the control / Hub Field labels vs / Two primitives, one geometry → `lessons-learned-2026-1`
-- Lessons learned (Sep 2026, dark select options — v0.15.1): color-scheme: dark does not darken a native <select> popup everywhere. / Match the app's npm major before running pin-foundation.sh / The targeted install skips postinstall codegen / next/font/google "module-not-found" on Montserrat is a network fetch, not the → `lessons-learned-2026-1`
-- Lessons learned (Sep 2026, INPUTCLASS rollout — v0.16.0 / v0.16.1): A shared class constant beats N local copies, and the survey finds the bug / Tailwind v4 has no class-order precedence / Three independent agents found the w- bug from compiled CSS before any hub / Seeded local Postgres makes hub screenshots possible / Proxy/API outages are transient / A permission-classifier refusal is not a GitHub refusal → `lessons-learned-2026-1`
-- Lessons learned (Oct 2026, entity brands — v0.17.0): One app, one entity, asked first / Equal-specificity theme blocks leak across modes / A custom property resolves its var()s where it is declared / The dark-mode contrast rescue also hits intentional dark ink / Watch template media against the 6 MB function cap / Brand guides without logo packages → `lessons-learned-2026-1`
-- Lessons learned (Oct 2026, no-role gate — v0.19.0): A status set in proxy.ts does not survive Netlify / Auth.js signIn can redirect, and jwt can end a session / Lazy-import DB code from callbacks in lib/auth/index.ts / "Has a role" is per hub, and "unmapped → default role" was a design, not an / Throwaway Postgres in the container → `lessons-learned-2026-1`
-- Lessons learned (Oct 2026, sign-out on Netlify — v0.24.1): The proxy's rolling-session refresh undid every sign-out on Netlify / Read the platform adapter, not just Next → `lessons-learned-2026-1`
-- Lessons learned (Nov 2026, Graph sender + in-app alerts lift — v0.39.0): "Copy now, lift later" has a date / Lift the rules, not the routes / A client feed is module state, so it is a factory → `lessons-learned-2026-1`
-- Lessons learned (Nov 2026, the dirty baseline — v0.39.3): "Loaded" means what the server sent, not what the form holds at mount / Test it the way it happens / A default is not always what the control reads back / A controlled field needs its own step / The DOM cannot say whether a form came from server HTML, and one case needs → `lessons-learned-2026-1`
-- Lessons learned (Nov 2026, frozen table headers — v0.40.0): A sticky header cannot follow the page out of a sideways scroller / Lifting a hub's CSS means reading the other hubs' markup first / "Every table" includes the tables the source hub's own check never met / A bar fixed to the top of the window has to be marked, and no hub is yet / jsdom cannot see any of it → `lessons-learned-2026-1`
-- Lessons learned (Nov 2026, the browser check in a cloud session — v0.41.0): A pinned Playwright asks for one exact Chromium build, and a cloud session / Don't chase the machine's version with the pin / The helper takes the pinned path as an argument → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, status tones — v0.44.0): Lift a hub helper onto the theme's tokens, not its palette picks / The audit decides what "adopt" means per hub / A security fix in one hub is a grep in the others, and "none found" is a / A greeting helper returns nothing when in doubt → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, the v0.44.0 fleet sweep): A pin diff can be four lines once / The review-gate pin line makes every pin-bump a full review / Give each builder its own database port / A colour change is a screen change where a hub keeps pictures / Do not delete a helper another branch imports → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, landing band and cards — v0.45.0): A gradient passes at both ends and fails in between, or under what is drawn / A primitive has no default words for a claim only a hub's data can back / Run the source hub's test table against the lift before promising a swap with / A card's inner layout follows the card's width, not the window's / A screenshot taken at load can catch a colour transition halfway / Never point vitest at /. A throwaway test run with --root / to reach a file → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, the Approved chip — v0.45.1): A convention ships with the foundation's own components brought to it → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, greeting names — v0.46.0): A helper named for one thing is not asked to answer another / A ruling by example is built with its neighbours named / A word list used two ways is two lists / Port the source hub's property tests, not only its table / Four independent reads, four defects / A builder's guide sentence is a choice until the owner reads it / Keep the source hub's table as a test, with both answers in each row → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page): Cite a convention by where it is, not where it will be / A coloured number is a status too / Reusing a predicate brings its open branches along / Fail closed or fail open is the owner's call, asked before the build / A key a seed owns is renamed by that seed / A data sweep a session cannot run is a job a person starts / Two pull requests in one hub that both regenerate a versioned guide land one / Agents share one scratchpad → `lessons-learned-2026-1`
-- Lessons learned (Dec 2026, a list's two events — v0.46.3): A <select> sends input, then change, and state set in between loses the pick / The documented example was the defect, and no test could see it / Audit the fleet before deciding how far a fix goes → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, lifting a hub's guard — v0.46.4): A lifted guard is compared with the rule it guards over a generated set → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, two marks on the landing card — v0.47.0): The owner's words / A question about a hub's page is checked against that page on the day of the / Additive, so no sweep / A list entry's name puts the number back / What a browser showed that jsdom cannot → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, the empty searchable dropdown — v0.47.1): Reproduce before fixing, and scan every state, not the one in the report / The suspected cause was half right / "No listbox" is a smaller change than "an empty listbox done right" / A presentational row must carry no aria-. aria-disabled beside / The same scan found a contrast failure in a state with options, and it went / A class a hub's test queries is part of the markup, and "no hub test asserts / Expanded is tied to the list being drawn, by the same condition / A note that is not a live region is tied to the control / One thing the scan found is left alone / A default's format follows the thing drawn beside it → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, main buttons in the entity's dark blue — v0.48.0): A hub cannot restyle what the foundation draws, so "this hub only" met "every / One token beats a prop per component / A token used by one switch is declared in exactly two places / A class a test queries is markup → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, the landing page on the hubs): A server-rendered home can drop a side effect of the fetch it replaces / A card follows the hub's own rulings, not the foundation's defaults / Card, tile and menu must come from one list / A new limit on a value needs every writer found first / "One per X" without a schema change is an advisory lock plus a check in the / Ask the question the right way round / A restarted session loses its publish history, not its files / Many builders at once make local timeouts → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0): A file every session loads has a size limit, and nothing was holding it / A move of rulings proves it lost nothing before it writes / Byte for byte is not the same as rightly filed / A moved entry keeps its links, so the file says where they start / A task that reads many repositories attaches none of them → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, a hover colour with no dark twin: v0.49.2): A plain hover: colour beats a dark: colour by specificity, wherever it is / The grep was small, and that is the finding → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, the chosen card in a table cell: v0.49.3): white-space is inherited, so a component's text lives under its host's rule / Fixing the overlap alone uncovers the next defect / A flex line breaks on the basis, not on the text / "Looks exactly as today" is a pixel comparison, not a reading / An id passed to a wrapper must land somewhere in every rendering / An id on a button lets a label rename it / Why no test caught any of it → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, the floating Save bar — v0.50.0): Make the real row sticky / "Held at the bottom" needs no scroll listener / The scroll-padding is what keeps focus clear, and the browser proved it / A row that wraps is a tall bar / A jsdom overflow shorthand does not fill overflowX / overflowY / A base utility on a wrapper beats a caller's colour by compiled order / A fix that infers intent from class names grew two defects in one round / The third read's three advisories are known limits, not more cases / Lift what sits at the same corner in the same release → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, tables without sideways scroll — v0.51.0): The owner's words / Two patterns, both CSS over one DOM, both keyed to the box's width / A container query cannot read a variable, so the rules are generated / What the browser showed / A container query measures the content box, which is how a grid says how much / Two max-width / min-width bands that meet leave a gap / The end of the axis is clamped in CSS, or the first paint is wrong / overflow-wrap: anywhere makes a column the first to give up width. In a / A cell spanning a windowed grid keeps the hidden columns' room under / aria-disabled keeps focus and makes Playwright wait / A size container did not capture position / Not done, and said in the docs / Three advisories from the independent review, each settled in the browser / The review's second round → `lessons-learned-2026-2`
-- Lessons learned (Dec 2026, print as a table and cards in columns: v0.52.0): The owner's words / Owning the rules changes the answer / Taking the container away also answers the hub's own classes, which is the / A hub rule written for one stack width is generalised by its bounds, and one / What the browser showed / Two faults were the fixtures', and are worth the note / Not done: no screen reader, no Safari or Firefox, no paper from a printer → `lessons-learned-2026-2`
+## Lessons learned (Aug 2026, AI production rollout)
+
+- Check for repo-specific schema guards before adding models / The trace/rate seams have three wiring shapes — pick by the app's own bundle doctrine, never one-size-fits-all / §6 works in practice / Golden sets select fixtures, never hardcode them → `lessons-learned-2026-1`
+
+## Lessons learned (Sep 2026, searchable-dropdown rollout — v0.11.0)
+
+- Encode a size rule as an adaptive control, not a per-site judgment / A hidden `<input>` fires no DOM event / `<label htmlFor>` is slow in jsdom / Foundation label geometry is fixed / Live validation from a remote session → `lessons-learned-2026-1`
+
+## Lessons learned (Sep 2026, v0.11.1 label pass + release automation)
+
+- A hand-edited git-dep spec does not re-resolve / CI tags, humans don't / "Required status check 'test' is expected" on a green PR means the branch is behind main / Squash-merged branches read "1 ahead, 1 behind" forever / Match sibling label typography, don't restyle the control / Hub `Field` labels vs. foundation control labels differ by design / Two primitives, one geometry → `lessons-learned-2026-1`
+
+## Lessons learned (Sep 2026, dark `<select>` options — v0.15.1)
+
+- `color-scheme: dark` does not darken a native `<select>` popup everywhere / Match the app's npm major before running `pin-foundation.sh` / The targeted install skips postinstall codegen / `next/font/google` "module-not-found" on Montserrat is a network fetch, not the pin → `lessons-learned-2026-1`
+
+## Lessons learned (Sep 2026, `INPUT_CLASS` rollout — v0.16.0 / v0.16.1)
+
+- A shared class constant beats N local copies, and the survey finds the bug / Tailwind v4 has no class-order precedence — the stylesheet decides / Three independent agents found the `w-*` bug from compiled CSS / Seeded local Postgres makes hub screenshots possible / Proxy/API outages are transient; build retries into agent briefs / A permission-classifier refusal is not a GitHub refusal → `lessons-learned-2026-1`
+
+## Lessons learned (Oct 2026, entity brands — v0.17.0)
+
+- One app, one entity, asked first / Equal-specificity theme blocks leak across modes / A custom property resolves its `var()`s where it is declared / The dark-mode contrast rescue also hits intentional dark ink / Watch template media against the 6 MB function cap / Brand guides without logo packages → `lessons-learned-2026-1`
+
+## Lessons learned (Oct 2026, no-role gate — v0.19.0)
+
+- A status set in `proxy.ts` does not survive Netlify / Auth.js signIn can redirect, and jwt can end a session / Lazy-import DB code from callbacks in `lib/auth/index.ts` / "Has a role" is per hub, and "unmapped → default role" was a design, not an accident / Throwaway Postgres in the container → `lessons-learned-2026-1`
+
+## Lessons learned (Oct 2026, sign-out on Netlify — v0.24.1)
+
+- The proxy's rolling-session refresh undid every sign-out on Netlify / Read the platform adapter, not just Next → `lessons-learned-2026-1`
+
+## Lessons learned (Nov 2026, Graph sender + in-app alerts lift — v0.39.0)
+
+- "Copy now, lift later" has a date / Lift the rules, not the routes / A client feed is module state, so it is a factory → `lessons-learned-2026-1`
+
+## Lessons learned (Nov 2026, the dirty baseline — v0.39.3)
+
+- "Loaded" means what the server sent, not what the form holds at mount / Test it the way it happens / A default is not always what the control reads back / A controlled field needs its own step / The DOM cannot say whether a form came from server HTML, and one case needs to know → `lessons-learned-2026-1`
+
+## Lessons learned (Nov 2026, frozen table headers — v0.40.0)
+
+- A sticky header cannot follow the page out of a sideways scroller / Lifting a hub's CSS means reading the other hubs' markup first / "Every table" includes the tables the source hub's own check never met / A bar fixed to the top of the window has to be marked, and no hub is yet / jsdom cannot see any of it → `lessons-learned-2026-1`
+
+## Lessons learned (Nov 2026, the browser check in a cloud session — v0.41.0)
+
+- A pinned Playwright asks for one exact Chromium build, and a cloud session has a different one / Don't chase the machine's version with the pin / The helper takes the pinned path as an argument → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, status tones — v0.44.0)
+
+- Lift a hub helper onto the theme's tokens, not its palette picks / The audit decides what "adopt" means per hub / A security fix in one hub is a grep in the others, and "none found" is a finding / A greeting helper returns nothing when in doubt → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, the v0.44.0 fleet sweep)
+
+- A pin diff can be four lines once / The review-gate pin line makes every pin-bump a full review / Give each builder its own database port / A colour change is a screen change where a hub keeps pictures / Do not delete a helper another branch imports → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, landing band and cards — v0.45.0)
+
+- A gradient passes at both ends and fails in between, or under what is drawn over it / A primitive has no default words for a claim only a hub's data can back / Run the source hub's test table against the lift before promising a swap with no change / A card's inner layout follows the card's width, not the window's / A screenshot taken at load can catch a colour transition halfway / Never point vitest at `/` → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, the Approved chip — v0.45.1)
+
+- A convention ships with the foundation's own components brought to it → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, greeting names — v0.46.0)
+
+- A helper named for one thing is not asked to answer another / A ruling by example is built with its neighbours named / A word list used two ways is two lists / Port the source hub's property tests, not only its table / Four independent reads, four defects: stop widening / A builder's guide sentence is a choice until the owner reads it / Keep the source hub's table as a test, with both answers in each row → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, the second sweep: pill outlines, entity limits, the landing page)
+
+- Cite a convention by where it is, not where it will be / A coloured number is a status too / Reusing a predicate brings its open branches along / Fail closed or fail open is the owner's call, asked before the build / A key a seed owns is renamed by that seed / A data sweep a session cannot run is a job a person starts / Two pull requests in one hub that both regenerate a versioned guide land one after the other / Agents share one scratchpad → `lessons-learned-2026-1`
+
+## Lessons learned (Dec 2026, a list's two events — v0.46.3)
+
+- A `<select>` sends `input`, then `change`, and state set in between loses the pick / The documented example was the defect, and no test could see it / Audit the fleet before deciding how far a fix goes → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, lifting a hub's guard — v0.46.4)
+
+- A lifted guard is compared with the rule it guards over a generated set before it lands → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, two marks on the landing card — v0.47.0)
+
+- The owner's words / A question about a hub's page is checked against that page on the day of the build / Additive, so no sweep / A list entry's name puts the number back / What a browser showed that jsdom cannot → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, the empty searchable dropdown — v0.47.1)
+
+- Reproduce before fixing, and scan every state, not the one in the report / The suspected cause was half right / "No listbox" is a smaller change than "an empty listbox done right" / A presentational row must carry no `aria-*` / The same scan found a contrast failure in a state with options, and it went into the same release / A class a hub's test queries is part of the markup, and "no hub test asserts this text" is not the same search / Expanded is tied to the list being drawn, by the same condition / A note that is not a live region is tied to the control / One thing the scan found is left alone / A default's format follows the thing drawn beside it → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, main buttons in the entity's dark blue — v0.48.0)
+
+- A hub cannot restyle what the foundation draws, so "this hub only" met "every button" / One token beats a prop per component / A token used by one switch is declared in exactly two places / A class a test queries is markup → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, the landing page on the hubs)
+
+- A server-rendered home can drop a side effect of the fetch it replaces / A card follows the hub's own rulings, not the foundation's defaults / Card, tile and menu must come from one list / A new limit on a value needs every writer found first / "One per X" without a schema change is an advisory lock plus a check in the same transaction / Ask the question the right way round / A restarted session loses its publish history, not its files / Many builders at once make local timeouts → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, a CLAUDE.md too large to load: v0.49.0)
+
+- A file every session loads has a size limit, and nothing was holding it / A move of rulings proves it lost nothing before it writes / Byte for byte is not the same as rightly filed / A moved entry keeps its links, so the file says where they start (v0.49.1) / A task that reads many repositories attaches none of them → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, a hover colour with no dark twin: v0.49.2)
+
+- A plain `hover:` colour beats a `dark:` colour by specificity, wherever it is emitted / The grep was small, and that is the finding → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, the chosen card in a table cell: v0.49.3)
+
+- `white-space` is inherited, so a component's text lives under its host's rule / Fixing the overlap alone uncovers the next defect / A flex line breaks on the basis, not on the text / "Looks exactly as today" is a pixel comparison, not a reading / An id passed to a wrapper must land somewhere in every rendering / An id on a button lets a label rename it / Why no test caught any of it: the seeded lists never passed 12 names → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, the floating Save bar — v0.50.0)
+
+- Make the real row sticky; do not float a copy / "Held at the bottom" needs no scroll listener / The scroll-padding is what keeps focus clear, and the browser proved it / A row that wraps is a tall bar / A jsdom `overflow` shorthand does not fill `overflowX` / `overflowY` / A base utility on a wrapper beats a caller's colour by compiled order / A fix that infers intent from class names grew two defects in one round / The third read's three advisories are known limits, not more cases / Lift what sits at the same corner in the same release → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, tables without sideways scroll — v0.51.0)
+
+- The owner's words / Two patterns, both CSS over one DOM, both keyed to the box's width / A container query cannot read a variable, so the rules are generated / What the browser showed / A container query measures the content box, which is how a grid says how much room its held columns take / Two `max-width` / `min-width` bands that meet leave a gap / The end of the axis is clamped in CSS, or the first paint is wrong / `overflow-wrap: anywhere` makes a column the first to give up width / A cell spanning a windowed grid keeps the hidden columns' room under `table-fixed` / `aria-disabled` keeps focus and makes Playwright wait / A size container did not capture `position: fixed` in the Chromium checked / Not done, and said in the docs / Three advisories from the independent review, each settled in the browser before the release / The review's second round: the fix for the wide box took the whole grid from an axis that fits, and a console line broke a page with no `process` → `lessons-learned-2026-2`
+
+## Lessons learned (Dec 2026, print as a table and cards in columns: v0.52.0)
+
+- The owner's words / Owning the rules changes the answer / Taking the container away also answers the hub's own classes, which is the better print / A hub rule written for one stack width is generalised by its bounds, and one of them makes it a no-op / What the browser showed / Two faults were the fixtures', and are worth the note / Not done → `lessons-learned-2026-2`
 
 ## Lessons learned (Dec 2026, one set of date helpers and a clock guard: v0.53.0)
 
@@ -375,6 +463,8 @@ A hub's browser check starts `next start` with a keep-alive timeout longer than 
 
 ## Lessons learned (Dec 2026, the oldest lessons folded)
 
-The slim script moves long entries, and the file was at its test's limit (119,968 of 120,000 bytes) with none left to move. So the 31 oldest sections (Aug 2026 to v0.52.0) moved whole to two notes files, word for word, and one line each stands in their place. The two files keep a section inside a code fence, which the shipped check reads as one entry, so nothing of the package changed and there is no release. **What a session no longer reads at its start** is every short lesson of those sections: only their opening words are left here, so search `docs/claude/` before touching what they cover. **Engineering choices, not owner rulings** (folding the oldest was the session's recommendation, accepted under the owner's standing rule of 2026-12-28).
+The slim script moves long entries, and the file was at its test's limit (119,968 of 120,000 bytes) with none left to move. So the 31 oldest sections (Aug 2026 to v0.52.0) moved whole to two notes files, word for word; each keeps its heading here with one line under it. The two files keep a section inside a code fence, which the shipped check reads as one entry, so nothing of the package changed and there is no release. **Engineering choices, not owner rulings** (folding the oldest was the session's recommendation, accepted under the owner's standing rule of 2026-12-28).
 
-- **A test that empties tables names its database.** `tests/_local-postgres.ts` refuses a `UNDO_PG_URL` that is not on this machine, before a connection is made and without printing it; the Postgres suites here drop and truncate tables, and `tests/local-postgres.test.ts` fails on one that reads the variable another way.
+- **What a session no longer reads at its start:** the 108 short lessons of those sections and the 57 index lines of their long ones. The one line left gives each lesson's opening words, not the lesson, so search `docs/claude/` before touching what they cover. Rules among them that still hold for any work here: never an empty commit to start CI; never `pkill -f "next start …"`; never raise a timeout or skip a test for a green local run; never point vitest at `/`; edit a generator, never the block it writes; do not delete a helper another branch imports.
+- **The headings stay.** The slim script numbers a new notes file by its section's place among headings of the same name; with 31 headings gone it would have met file names already taken, and stopped. A folded section is closed: a new lesson goes under a heading of its own, never under a folded one, where four of the 31 would still meet a taken name.
+- **A test that empties tables names its database.** `tests/_local-postgres.ts` refuses a `UNDO_PG_URL` that is not plainly on this machine (no query, no white space, and the client's own reading of the host), before a connection is made and without printing it. `tests/local-postgres.test.ts` fails when another test names the variable outside a comment or a message.
